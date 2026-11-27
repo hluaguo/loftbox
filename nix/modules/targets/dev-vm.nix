@@ -1,4 +1,4 @@
-{ modulesPath, ... }:
+{ pkgs, modulesPath, ... }:
 {
   imports = [
     "${modulesPath}/virtualisation/qemu-vm.nix"
@@ -36,10 +36,21 @@
     };
   };
 
+  systemd.services.loftdev-ssh-key = {
+    description = "Install loftdev SSH authorized key";
+    wantedBy = [ "sshd.service" ];
+    before = [ "sshd.service" ];
+    unitConfig.RequiresMountsFor = "/mnt/loftdev";
+    serviceConfig = {
+      Type = "oneshot";
+      ExecStart = "${pkgs.coreutils}/bin/install -o root -g root -m 0600 /mnt/loftdev/authorized_keys /run/loftdev-authorized-keys";
+    };
+  };
+
   services.openssh = {
     enable = true;
     settings.PasswordAuthentication = false;
-    authorizedKeysFiles = [ "/mnt/loftdev/authorized_keys" ];
+    authorizedKeysFiles = [ "/run/loftdev-authorized-keys" ];
   };
 
   networking.hosts."127.0.0.1" = [
