@@ -23,8 +23,11 @@ import (
 const e2eTenant = "t_phe7zarl2uxaqmot"
 
 func runCheck(ctx context.Context, e *env, args []string) error {
+	if len(args) > 0 && args[0] == "host" {
+		return runCheckHost(ctx, e, args[1:])
+	}
 	if len(args) != 0 {
-		return errors.New("usage: loftdev check")
+		return errors.New("usage: loftdev check [host [-real]]")
 	}
 	if err := e.needRoot(); err != nil {
 		return err
