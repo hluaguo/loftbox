@@ -1,0 +1,24 @@
+{
+  "name": "@loftbox/loft-agent",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "bin": {
+    "loft-agent": "./src/main.ts"
+  },
+  "engines": {
+    "node": ">=24"
+  },
+  "scripts": {
+    "typecheck": "tsc -p tsconfig.json",
+    "test": "node --test --test-reporter=spec \"test/**/*.test.ts\""
+  },
+  "dependencies": {
+    "@earendil-works/pi-ai": "1.6.1"
+  },
+  "devDependencies": {
+    "@types/node": "24.19.4",
+    "typescript": "5.9.3"
+  },
+  "packageManager": "pnpm@12.9.0"
+}

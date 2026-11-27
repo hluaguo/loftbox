@@ -1,0 +1,149 @@
+package gateway
+
+import (
+	"bytes"
+	_ "embed"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io/fs"
+	"path"
+	"slices"
+	"strings"
+)
+
+//go:embed prices.json
+var embeddedPrices []byte
+
+type Tier struct {
+	InputTokensAbove int64   `json:"inputTokensAbove"`
+	Input            float64 `json:"input"`
+	Output           float64 `json:"output"`
+	CacheRead        float64 `json:"cacheRead"`
+	CacheWrite       float64 `json:"cacheWrite"`
+}
+
+type Cost struct {
+	Input      float64 `json:"input"`
+	Output     float64 `json:"output"`
+	CacheRead  float64 `json:"cacheRead"`
+	CacheWrite float64 `json:"cacheWrite"`
+	Tiers      []Tier  `json:"tiers,omitempty"`
+}
+
+func (c Cost) USD(u Usage) float64 {
+	rate := Tier{Input: c.Input, Output: c.Output, CacheRead: c.CacheRead, CacheWrite: c.CacheWrite}
+	prompt := u.In + u.CacheRead + u.CacheWrite
+	for _, t := range c.Tiers {
+		if prompt > t.InputTokensAbove {
+			rate = t
+		}
+	}
+	return (float64(u.In)*rate.Input + float64(u.Out)*rate.Output + float64(u.CacheRead)*rate.CacheRead + float64(u.CacheWrite)*rate.CacheWrite) / 1e6
+}
+
+type Model struct {
+	ID            string `json:"id"`
+	Provider      string `json:"provider"`
+	API           API    `json:"api"`
+	BaseURL       string `json:"baseUrl"`
+	Cost          *Cost  `json:"cost,omitempty"`
+	ContextWindow int64  `json:"contextWindow"`
+	MaxTokens     int64  `json:"maxTokens"`
+}
+
+func (m Model) validate() error {
+	switch {
+	case m.ID == "" || m.Provider == "":
+		return errors.New("model needs an id and a provider")
+	case !m.API.Valid():
+		return fmt.Errorf("model %s: api %q is not served", m.ID, m.API)
+	case !strings.HasPrefix(m.BaseURL, "https://") && !strings.HasPrefix(m.BaseURL, "http://"):
+		return fmt.Errorf("model %s: baseUrl %q must be an http(s) URL", m.ID, m.BaseURL)
+	case m.Cost != nil && (m.Cost.Input < 0 || m.Cost.Output < 0 || m.Cost.CacheRead < 0 || m.Cost.CacheWrite < 0):
+		return fmt.Errorf("model %s: negative price", m.ID)
+	}
+	return nil
+}
+
+type Prices struct {
+	GeneratedFrom string  `json:"generatedFrom"`
+	Models        []Model `json:"models"`
+}
+
+func LoadPrices(data []byte) (Prices, error) {
+	var p Prices
+	dec := json.NewDecoder(bytes.NewReader(data))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&p); err != nil {
+		return Prices{}, fmt.Errorf("prices.json: %w", err)
+	}
+	for _, m := range p.Models {
+		if err := m.validate(); err != nil {
+			return Prices{}, fmt.Errorf("prices.json: %w", err)
+		}
+		if m.Cost == nil {
+			return Prices{}, fmt.Errorf("prices.json: model %s has no price", m.ID)
+		}
+	}
+	return p, nil
+}
+
+func EmbeddedPrices() (Prices, error) { return LoadPrices(embeddedPrices) }
+
+type piaiModel struct {
+	Type          string `json:"type"`
+	ID            string `json:"id"`
+	API           API    `json:"api"`
+	Provider      string `json:"provider"`
+	BaseURL       string `json:"baseUrl"`
+	Cost          *Cost  `json:"cost"`
+	ContextWindow int64  `json:"contextWindow"`
+	MaxTokens     int64  `json:"maxTokens"`
+}
+
+func GeneratePrices(data fs.FS, version string) ([]byte, error) {
+	files, err := fs.Glob(data, "*.json")
+	if err != nil {
+		return nil, fmt.Errorf("list pi-ai provider data: %w", err)
+	}
+	if len(files) == 0 {
+		return nil, errors.New("no pi-ai provider data files")
+	}
+	out := Prices{GeneratedFrom: "@earendil-works/pi-ai@" + version}
+	for _, name := range files {
+		if strings.HasPrefix(path.Base(name), ".") {
+			continue
+		}
+		raw, err := fs.ReadFile(data, name)
+		if err != nil {
+			return nil, fmt.Errorf("read %s: %w", name, err)
+		}
+		var groups map[string]map[string]piaiModel
+		if err := json.Unmarshal(raw, &groups); err != nil {
+			return nil, fmt.Errorf("%s: %w", path.Base(name), err)
+		}
+		for api, models := range groups {
+			if !API(api).Valid() {
+				continue
+			}
+			for _, m := range models {
+				if m.Type != "chat" || m.Cost == nil {
+					continue
+				}
+				model := Model{ID: m.ID, Provider: m.Provider, API: m.API, BaseURL: m.BaseURL, Cost: m.Cost, ContextWindow: m.ContextWindow, MaxTokens: m.MaxTokens}
+				if model.validate() == nil {
+					out.Models = append(out.Models, model)
+				}
+			}
+		}
+	}
+	slices.SortFunc(out.Models, func(a, b Model) int {
+		return strings.Compare(a.Provider+"\x00"+a.ID, b.Provider+"\x00"+b.ID)
+	})
+	data2, err := json.MarshalIndent(out, "", "  ")
+	if err != nil {
+		return nil, fmt.Errorf("encode prices: %w", err)
+	}
+	return append(data2, '\n'), nil
+}

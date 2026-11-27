@@ -1,0 +1,6 @@
+{
+  "name": "@loftbox/web",
+  "private": true,
+  "type": "module",
+  "packageManager": "pnpm@12.9.0"
+}

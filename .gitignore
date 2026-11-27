@@ -1,0 +1,9 @@
+/.lab/
+/.lab-ssh/
+/.pnpm-store/
+/result
+/result-*
+.direnv/
+node_modules/
+*.qcow2
+*.img

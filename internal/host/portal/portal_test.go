@@ -1,0 +1,661 @@
+package portal_test
+
+import (
+	"context"
+	"crypto/rand"
+	"crypto/rsa"
+	"crypto/sha256"
+	"encoding/base64"
+	"encoding/json"
+	"fmt"
+	"io"
+	"net/http"
+	"net/http/cookiejar"
+	"net/http/httptest"
+	"net/url"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"testing"
+	"testing/fstest"
+	"time"
+
+	"github.com/go-jose/go-jose/v4"
+	"github.com/go-jose/go-jose/v4/jwt"
+
+	"loftbox/gateway"
+	"loftbox/gateway/stub"
+	"loftbox/internal/host/portal"
+	"loftbox/internal/shared/addr"
+	"loftbox/internal/shared/clock"
+	"loftbox/internal/shared/httpx"
+	"loftbox/internal/shared/secret"
+	"loftbox/internal/shared/tenant"
+)
+
+type idp struct {
+	t      *testing.T
+	srv    *httptest.Server
+	key    *rsa.PrivateKey
+	mu     sync.Mutex
+	codes  map[string]grant
+	claims map[string]map[string]any
+	nonce  string
+}
+
+type grant struct {
+	claims    map[string]any
+	nonce     string
+	challenge string
+	redirect  string
+}
+
+func newIDP(t *testing.T) *idp {
+	t.Helper()
+	key, err := rsa.GenerateKey(rand.Reader, 2048)
+	if err != nil {
+		t.Fatal(err)
+	}
+	p := &idp{t: t, key: key, codes: map[string]grant{}, claims: map[string]map[string]any{}}
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /.well-known/openid-configuration", func(w http.ResponseWriter, r *http.Request) {
+		httpx.WriteJSON(w, 200, map[string]any{
+			"issuer": p.srv.URL, "authorization_endpoint": p.srv.URL + "/authorize", "token_endpoint": p.srv.URL + "/token",
+			"jwks_uri": p.srv.URL + "/jwks", "id_token_signing_alg_values_supported": []string{"RS256"},
+		})
+	})
+	mux.HandleFunc("GET /jwks", func(w http.ResponseWriter, r *http.Request) {
+		httpx.WriteJSON(w, 200, jose.JSONWebKeySet{Keys: []jose.JSONWebKey{{Key: &key.PublicKey, KeyID: "k1", Algorithm: "RS256", Use: "sig"}}})
+	})
+	mux.HandleFunc("POST /token", p.token)
+	p.srv = httptest.NewServer(mux)
+	t.Cleanup(p.srv.Close)
+	return p
+}
+
+func (p *idp) authorize(authURL, account string) string {
+	p.t.Helper()
+	u, err := url.Parse(authURL)
+	if err != nil {
+		p.t.Fatal(err)
+	}
+	q := u.Query()
+	if q.Get("code_challenge_method") != "S256" || q.Get("code_challenge") == "" || q.Get("nonce") == "" || q.Get("client_id") != "portal-client" {
+		p.t.Fatalf("authorize request missing PKCE/nonce: %s", authURL)
+	}
+	code := fmt.Sprintf("code-%d", len(p.codes))
+	p.mu.Lock()
+	nonce := q.Get("nonce")
+	if p.nonce != "" {
+		nonce = p.nonce
+	}
+	p.codes[code] = grant{claims: p.claims[account], nonce: nonce, challenge: q.Get("code_challenge"), redirect: q.Get("redirect_uri")}
+	p.mu.Unlock()
+	return q.Get("redirect_uri") + "?state=" + url.QueryEscape(q.Get("state")) + "&code=" + code
+}
+
+func (p *idp) token(w http.ResponseWriter, r *http.Request) {
+	client, pass, ok := r.BasicAuth()
+	if !ok || client != "portal-client" || pass != "portal-secret" {
+		httpx.WriteJSON(w, 401, map[string]string{"error": "invalid_client"})
+		return
+	}
+	if err := r.ParseForm(); err != nil {
+		httpx.WriteJSON(w, 400, map[string]string{"error": "invalid_request"})
+		return
+	}
+	p.mu.Lock()
+	g, ok := p.codes[r.Form.Get("code")]
+	delete(p.codes, r.Form.Get("code"))
+	p.mu.Unlock()
+	sum := sha256.Sum256([]byte(r.Form.Get("code_verifier")))
+	if !ok || base64.RawURLEncoding.EncodeToString(sum[:]) != g.challenge || r.Form.Get("redirect_uri") != g.redirect {
+		httpx.WriteJSON(w, 400, map[string]string{"error": "invalid_grant"})
+		return
+	}
+	signer, err := jose.NewSigner(jose.SigningKey{Algorithm: jose.RS256, Key: jose.JSONWebKey{Key: p.key, KeyID: "k1"}}, nil)
+	if err != nil {
+		p.t.Error(err)
+		return
+	}
+	claims := map[string]any{"iss": p.srv.URL, "aud": "portal-client", "exp": time.Now().Add(time.Hour).Unix(), "iat": time.Now().Unix(), "nonce": g.nonce}
+	for k, v := range g.claims {
+		claims[k] = v
+	}
+	tok, err := jwt.Signed(signer).Claims(claims).Serialize()
+	if err != nil {
+		p.t.Error(err)
+		return
+	}
+	httpx.WriteJSON(w, 200, map[string]string{"id_token": tok, "token_type": "Bearer", "access_token": "x"})
+}
+
+type fakeUnits struct {
+	mu     sync.Mutex
+	active map[string]bool
+	starts []string
+}
+
+func (u *fakeUnits) Start(_ context.Context, unit string) error {
+	u.mu.Lock()
+	defer u.mu.Unlock()
+	u.active[unit] = true
+	u.starts = append(u.starts, unit)
+	return nil
+}
+
+func (u *fakeUnits) Stop(_ context.Context, unit string) error {
+	u.mu.Lock()
+	defer u.mu.Unlock()
+	u.active[unit] = false
+	return nil
+}
+
+func (u *fakeUnits) Active(_ context.Context, unit string) (bool, error) {
+	u.mu.Lock()
+	defer u.mu.Unlock()
+	return u.active[unit], nil
+}
+
+type fakeImager struct{}
+
+func (fakeImager) Create(_ context.Context, path string, mib int) error {
+	return os.WriteFile(path, []byte(fmt.Sprintf("ext4 %d", mib)), 0o600)
+}
+
+type fakeProber struct {
+	mu    sync.Mutex
+	ready map[tenant.ID]bool
+	busy  map[tenant.ID]bool
+	keys  map[tenant.ID]string
+}
+
+func (p *fakeProber) Status(_ context.Context, s addr.Slot, id tenant.ID, key secret.Value) (portal.LoftdStatus, error) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if want, ok := p.keys[id]; ok && !key.EqualString(want) {
+		return portal.LoftdStatus{}, fmt.Errorf("wrong loftd key")
+	}
+	return portal.LoftdStatus{Ready: p.ready[id], Busy: p.busy[id]}, nil
+}
+
+func (p *fakeProber) set(id tenant.ID, ready, busy bool) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.ready[id], p.busy[id] = ready, busy
+}
+
+type env struct {
+	t        *testing.T
+	idp      *idp
+	gw       *gateway.Gateway
+	gwInfer  *httptest.Server
+	cfg      portal.Config
+	srv      *portal.Server
+	portal   *httptest.Server
+	units    *fakeUnits
+	prober   *fakeProber
+	clock    *clock.Fake
+	stateDir string
+}
+
+func newEnv(t *testing.T, capacity int, mutate ...func(*portal.ProviderConfig)) *env {
+	t.Helper()
+	dir := t.TempDir()
+	write := func(name, v string) string {
+		p := filepath.Join(dir, name)
+		if err := os.WriteFile(p, []byte(v+"\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		return p
+	}
+	st := stub.New()
+	up := httptest.NewServer(st.Handler())
+	t.Cleanup(up.Close)
+	fake := clock.NewFake(time.Now().UTC().Truncate(time.Second))
+	gw, err := gateway.New(t.Context(), gateway.Config{
+		DB: filepath.Join(dir, "gateway.db"), SecretsDir: dir, AdminTokenFile: write("gw-admin", "gw-admin-token"), EgressTokenFile: write("gw-egress", "gw-egress-token"),
+		GuestURL: "http://gateway.internal",
+		Providers: []gateway.Provider{{Name: "stub", Keyless: true, Models: []gateway.Model{
+			{ID: "stub-completions", API: gateway.Completions, BaseURL: up.URL + "/v1", Cost: &gateway.Cost{Input: 1, Output: 1}, ContextWindow: 100, MaxTokens: 10},
+		}}},
+		Defaults: gateway.Defaults{Models: []string{"stub-completions"}, BudgetUSD: 5, BudgetReset: gateway.Monthly, RPM: 100},
+		Egress:   gateway.EgressPolicy{Mode: gateway.Denylist},
+	}, gateway.Options{Clock: fake, Prices: &gateway.Prices{}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { gw.Close() })
+	gwControl := httptest.NewServer(gw.Control())
+	t.Cleanup(gwControl.Close)
+	gwInfer := httptest.NewServer(gw.Inference())
+	t.Cleanup(gwInfer.Close)
+	p := newIDP(t)
+	pc := portal.ProviderConfig{Preset: portal.Generic, Issuer: p.srv.URL, ClientID: "portal-client", ClientSecretFile: write("oidc", "portal-secret"), AllowDomains: []string{"corp.test"}, AdminGroups: []string{"admins"}}
+	for _, m := range mutate {
+		m(&pc)
+	}
+	p.claims["alice"] = map[string]any{"sub": "alice-sub", "email": "alice@corp.test", "email_verified": true, "name": "Alice", "groups": []string{"admins"}}
+	p.claims["bob"] = map[string]any{"sub": "bob-sub", "email": "bob@corp.test", "email_verified": true, "name": "Bob"}
+	p.claims["mallory"] = map[string]any{"sub": "m-sub", "email": "mallory@evil.test", "email_verified": true}
+	e := &env{t: t, idp: p, gw: gw, gwInfer: gwInfer, clock: fake, stateDir: filepath.Join(dir, "state"),
+		units:  &fakeUnits{active: map[string]bool{}},
+		prober: &fakeProber{ready: map[tenant.ID]bool{}, busy: map[tenant.ID]bool{}, keys: map[tenant.ID]string{}},
+	}
+	e.cfg = portal.Config{
+		PublicURL: "http://loft.test", WorkspaceURL: "http://ws.loft.test", DB: filepath.Join(dir, "portal.db"), StateDir: e.stateDir,
+		GatewayControl: gwControl.URL, GatewayAdminTokenFile: write("gw-admin2", "gw-admin-token"), EgressAudit: filepath.Join(dir, "audit.jsonl"),
+		Capacity: capacity, StateMiB: 2048, Providers: map[string]portal.ProviderConfig{"corp": pc},
+	}
+	e.start()
+	return e
+}
+
+func (e *env) start() {
+	e.t.Helper()
+	web := fstest.MapFS{"portal/index.html": {Data: []byte("<!doctype html>portal")}, "admin/index.html": {Data: []byte("<!doctype html>admin")}}
+	srv, err := portal.New(e.t.Context(), e.cfg, portal.Deps{Units: e.units, Imager: fakeImager{}, Prober: e.prober, Clock: e.clock, Web: web, HTTP: httpx.Client(5 * time.Second)})
+	if err != nil {
+		e.t.Fatal(err)
+	}
+	e.srv = srv
+	e.portal = httptest.NewServer(srv.Handler())
+	e.t.Cleanup(func() { e.portal.Close(); srv.Close() })
+}
+
+type browser struct {
+	e   *env
+	jar *cookiejar.Jar
+	c   *http.Client
+}
+
+func (e *env) browser() *browser {
+	jar, err := cookiejar.New(nil)
+	if err != nil {
+		e.t.Fatal(err)
+	}
+	b := &browser{e: e, jar: jar}
+	b.c = httpx.ClientFor(httpx.Transport(), 5*time.Second)
+	b.c.Jar = jar
+	return b
+}
+
+func (b *browser) get(rawURL string, header ...string) (*http.Response, string) {
+	b.e.t.Helper()
+	return b.do(http.MethodGet, rawURL, header...)
+}
+
+func (b *browser) do(method, rawURL string, header ...string) (*http.Response, string) {
+	b.e.t.Helper()
+	u, err := url.Parse(rawURL)
+	if err != nil {
+		b.e.t.Fatal(err)
+	}
+	host := u.Host
+	target := b.e.portal.URL + u.RequestURI()
+	req, err := http.NewRequestWithContext(b.e.t.Context(), method, target, nil)
+	if err != nil {
+		b.e.t.Fatal(err)
+	}
+	req.Host = host
+	for _, c := range b.jar.Cookies(&url.URL{Scheme: "http", Host: host, Path: u.Path}) {
+		req.AddCookie(c)
+	}
+	for i := 0; i+1 < len(header); i += 2 {
+		req.Header.Set(header[i], header[i+1])
+	}
+	resp, err := b.c.Transport.RoundTrip(req)
+	if err != nil {
+		b.e.t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	data, _ := io.ReadAll(resp.Body)
+	b.jar.SetCookies(&url.URL{Scheme: "http", Host: host, Path: "/"}, resp.Cookies())
+	return resp, string(data)
+}
+
+func (b *browser) signIn(account string) (*http.Response, string) {
+	b.e.t.Helper()
+	resp, _ := b.get("http://loft.test/login")
+	if resp.StatusCode != http.StatusFound {
+		b.e.t.Fatalf("login: %d", resp.StatusCode)
+	}
+	callback := b.e.idp.authorize(resp.Header.Get("Location"), account)
+	return b.get(callback)
+}
+
+func (b *browser) enterWorkspace(account string) {
+	b.e.t.Helper()
+	resp, body := b.signIn(account)
+	if resp.StatusCode != http.StatusFound || !strings.HasPrefix(resp.Header.Get("Location"), "http://ws.loft.test/_loftbox/enter?code=") {
+		b.e.t.Fatalf("callback: %d %s %s", resp.StatusCode, resp.Header.Get("Location"), body)
+	}
+	resp, _ = b.get(resp.Header.Get("Location"))
+	if resp.StatusCode != http.StatusFound || resp.Header.Get("Location") != "/" {
+		b.e.t.Fatalf("enter: %d %s", resp.StatusCode, resp.Header.Get("Location"))
+	}
+}
+
+func (b *browser) auth(method string) *http.Response {
+	b.e.t.Helper()
+	resp, _ := b.get("http://ws.loft.test/auth", "X-Loftbox-Auth-Request", "1", "X-Forwarded-Method", method, "X-Forwarded-Uri", "/", "Accept", "application/json")
+	return resp
+}
+
+func (b *browser) post(path string) (*http.Response, string) {
+	b.e.t.Helper()
+	return b.do(http.MethodPost, "http://loft.test"+path, "Origin", "http://loft.test")
+}
+
+func eventually(t *testing.T, what string, cond func() bool) {
+	t.Helper()
+	deadline := time.NewTimer(5 * time.Second)
+	defer deadline.Stop()
+	tick := time.NewTicker(5 * time.Millisecond)
+	defer tick.Stop()
+	for !cond() {
+		select {
+		case <-deadline.C:
+			t.Fatalf("timed out waiting for %s", what)
+		case <-tick.C:
+		}
+	}
+}
+
+func (e *env) tenantID(account string) tenant.ID {
+	return tenant.Derive(e.idp.srv.URL, e.idp.claims[account]["sub"].(string))
+}
+
+func (e *env) vmState(b *browser) portal.VMView {
+	e.t.Helper()
+	_, body := b.get("http://loft.test/api/workspace")
+	var v portal.VMView
+	if err := json.Unmarshal([]byte(body), &v); err != nil {
+		e.t.Fatalf("workspace: %s", body)
+	}
+	return v
+}
+
+func (e *env) running(b *browser, account string) {
+	e.t.Helper()
+	e.prober.set(e.tenantID(account), true, false)
+	if resp, body := b.post("/api/wake"); resp.StatusCode != http.StatusAccepted {
+		e.t.Fatalf("wake: %d %s", resp.StatusCode, body)
+	}
+	eventually(e.t, account+" running", func() bool { return e.vmState(b).State == portal.Running })
+}
+
+func TestSignInProvisionsAndForwardAuthRoutes(t *testing.T) {
+	e := newEnv(t, 2)
+	b := e.browser()
+	b.enterWorkspace("alice")
+	alice := e.tenantID("alice")
+	if _, err := os.Stat(filepath.Join(e.stateDir, "tenants", string(alice), "state.img")); err != nil {
+		t.Fatalf("tenant volume not created: %v", err)
+	}
+	if resp := b.auth("GET"); resp.StatusCode != http.StatusServiceUnavailable {
+		t.Fatalf("auth before wake: %d", resp.StatusCode)
+	}
+	resp, _ := b.get("http://ws.loft.test/auth", "X-Loftbox-Auth-Request", "1", "X-Forwarded-Method", "GET", "Accept", "text/html")
+	if resp.StatusCode != http.StatusFound || resp.Header.Get("Location") != "http://loft.test/wake" {
+		t.Fatalf("navigation before wake: %d %s", resp.StatusCode, resp.Header.Get("Location"))
+	}
+	e.running(b, "alice")
+	resp = b.auth("GET")
+	if resp.StatusCode != 200 || resp.Header.Get("X-Loftbox-Backend") != "127.0.0.1:13080" || resp.Header.Get("X-Loftbox-Tenant") != string(alice) {
+		t.Fatalf("auth: %d %v", resp.StatusCode, resp.Header)
+	}
+	cfgDir := filepath.Join(e.stateDir, "slots", "0", "config")
+	loftdKey, err := os.ReadFile(filepath.Join(cfgDir, "loftd.key"))
+	if err != nil || strings.TrimSpace(string(loftdKey)) != resp.Header.Get("X-Loftbox-Key") {
+		t.Fatalf("loftd key mismatch: %v", err)
+	}
+	var ident struct {
+		Tenant tenant.ID `json:"tenant"`
+		Slot   int       `json:"slot"`
+	}
+	data, _ := os.ReadFile(filepath.Join(cfgDir, "identity.json"))
+	if json.Unmarshal(data, &ident) != nil || ident.Tenant != alice || ident.Slot != 0 {
+		t.Fatalf("identity.json %s", data)
+	}
+	models, _ := os.ReadFile(filepath.Join(cfgDir, "models.json"))
+	if !strings.Contains(string(models), `"baseUrl":"http://gateway.internal/v1"`) {
+		t.Fatalf("models.json %s", models)
+	}
+	env, _ := os.ReadFile(filepath.Join(cfgDir, "gateway.env"))
+	key, ok := strings.CutPrefix(strings.TrimSpace(string(env)), "LOFT_GATEWAY_KEY=")
+	if !ok {
+		t.Fatalf("gateway.env %q", env)
+	}
+	req, _ := http.NewRequestWithContext(t.Context(), "GET", e.gwInfer.URL+"/v1/models", nil)
+	req.Header.Set("Authorization", "Bearer "+key)
+	gwResp, err := e.gwInfer.Client().Do(req)
+	if err != nil || gwResp.StatusCode != 200 {
+		t.Fatalf("gateway.env key rejected by the gateway: %v %v", err, gwResp)
+	}
+	gwResp.Body.Close()
+	if resp, _ := b.get("http://ws.loft.test/auth", "X-Forwarded-Method", "GET"); resp.StatusCode != 404 {
+		t.Fatalf("auth without the Caddy marker: %d", resp.StatusCode)
+	}
+	anon := e.browser()
+	if resp := anon.auth("GET"); resp.StatusCode != 401 {
+		t.Fatalf("anonymous auth: %d", resp.StatusCode)
+	}
+}
+
+func TestAdmissionAndOIDCChecks(t *testing.T) {
+	e := newEnv(t, 1)
+	b := e.browser()
+	if resp, _ := b.signIn("mallory"); resp.StatusCode != http.StatusForbidden {
+		t.Fatalf("outsider admitted: %d", resp.StatusCode)
+	}
+	resp, _ := b.get("http://loft.test/login")
+	callback := e.idp.authorize(resp.Header.Get("Location"), "alice")
+	other := e.browser()
+	if resp, _ := other.get(callback); resp.StatusCode != http.StatusBadRequest {
+		t.Fatalf("callback without the state cookie: %d", resp.StatusCode)
+	}
+	if resp, _ := b.get(callback); resp.StatusCode != http.StatusFound {
+		t.Fatalf("callback: %d", resp.StatusCode)
+	}
+	if resp, _ := b.get(callback); resp.StatusCode != http.StatusBadRequest {
+		t.Fatalf("replayed callback: %d", resp.StatusCode)
+	}
+	e.idp.nonce = "forged"
+	if resp, _ := e.browser().signIn("alice"); resp.StatusCode != http.StatusForbidden {
+		t.Fatalf("nonce mismatch accepted: %d", resp.StatusCode)
+	}
+}
+
+func TestEnterCodeIsSingleUseAndShortLived(t *testing.T) {
+	e := newEnv(t, 1)
+	b := e.browser()
+	resp, _ := b.signIn("alice")
+	enter := resp.Header.Get("Location")
+	thief := e.browser()
+	if resp, _ := thief.get(enter); resp.StatusCode != http.StatusFound || resp.Header.Get("Location") != "/" {
+		t.Fatalf("first redeem: %d", resp.StatusCode)
+	}
+	if resp, _ := b.get(enter); resp.Header.Get("Location") != "http://loft.test/" {
+		t.Fatalf("second redeem of the same code: %s", resp.Header.Get("Location"))
+	}
+	resp, _ = b.get("http://loft.test/")
+	late := resp.Header.Get("Location")
+	e.clock.Advance(61 * time.Second)
+	if resp, _ := b.get(late); resp.Header.Get("Location") != "http://loft.test/" {
+		t.Fatalf("expired code redeemed: %s", resp.Header.Get("Location"))
+	}
+}
+
+func TestSlotsQueueIdleAndPersist(t *testing.T) {
+	e := newEnv(t, 1)
+	alice, bob := e.browser(), e.browser()
+	alice.enterWorkspace("alice")
+	bob.enterWorkspace("bob")
+	e.running(alice, "alice")
+	e.prober.set(e.tenantID("bob"), true, false)
+	bob.post("/api/wake")
+	if v := e.vmState(bob); v.State != portal.Queued || v.Queue != 1 {
+		t.Fatalf("bob %+v", v)
+	}
+	e.prober.set(e.tenantID("alice"), true, true)
+	e.clock.Advance(31 * time.Minute)
+	e.srv.Sweep(t.Context())
+	if v := e.vmState(alice); v.State != portal.Running {
+		t.Fatalf("busy VM was stopped: %+v", v)
+	}
+	e.prober.set(e.tenantID("alice"), true, false)
+	alice.auth("POST")
+	e.clock.Advance(29 * time.Minute)
+	e.srv.Sweep(t.Context())
+	if v := e.vmState(alice); v.State != portal.Running {
+		t.Fatalf("recently active VM was stopped: %+v", v)
+	}
+	e.clock.Advance(2 * time.Minute)
+	e.srv.Sweep(t.Context())
+	eventually(t, "bob running after alice idles", func() bool { return e.vmState(bob).State == portal.Running })
+	if v := e.vmState(alice); v.State != portal.Stopped {
+		t.Fatalf("alice %+v", v)
+	}
+	if _, err := os.Stat(filepath.Join(e.stateDir, "tenants", string(e.tenantID("alice")), "state.img")); err != nil {
+		t.Fatal("alice's volume did not survive the slot handoff")
+	}
+	if target, _ := os.Readlink(filepath.Join(e.stateDir, "slots", "0", "config")); !strings.Contains(target, string(e.tenantID("bob"))) {
+		t.Fatalf("slot 0 config points at %s", target)
+	}
+}
+
+func TestReadyTimeoutFailsAndReleases(t *testing.T) {
+	e := newEnv(t, 1)
+	b := e.browser()
+	b.enterWorkspace("alice")
+	b.post("/api/wake")
+	if v := e.vmState(b); v.State != portal.Starting {
+		t.Fatalf("state %+v", v)
+	}
+	for range 130 {
+		e.clock.Advance(time.Second)
+		if e.vmState(b).State == portal.Failed {
+			break
+		}
+	}
+	eventually(t, "failed", func() bool { return e.vmState(b).State == portal.Failed })
+	if active, _ := e.units.Active(t.Context(), "microvm@slot-0"); active {
+		t.Fatal("failed VM's unit still active")
+	}
+	if _, err := os.Lstat(filepath.Join(e.stateDir, "slots", "0", "config")); !os.IsNotExist(err) {
+		t.Fatal("failed VM's slot still bound")
+	}
+}
+
+func TestSuspendAndAdminAPI(t *testing.T) {
+	e := newEnv(t, 2)
+	admin, user := e.browser(), e.browser()
+	admin.enterWorkspace("alice")
+	user.enterWorkspace("bob")
+	e.running(user, "bob")
+	bob := e.tenantID("bob")
+	if resp, _ := user.get("http://loft.test/api/admin/tenants"); resp.StatusCode != http.StatusForbidden {
+		t.Fatalf("non-admin listed tenants: %d", resp.StatusCode)
+	}
+	resp, body := admin.get("http://loft.test/api/admin/tenants")
+	if resp.StatusCode != 200 || !strings.Contains(body, string(bob)) || !strings.Contains(body, `"budgetUsd":5`) {
+		t.Fatalf("tenants: %d %s", resp.StatusCode, body)
+	}
+	if resp, _ := admin.do(http.MethodPost, "http://loft.test/api/admin/tenants/"+string(bob)+"/suspend"); resp.StatusCode != http.StatusForbidden {
+		t.Fatalf("cross-origin admin POST: %d", resp.StatusCode)
+	}
+	if resp, body := admin.post("/api/admin/tenants/" + string(bob) + "/suspend"); resp.StatusCode != 200 {
+		t.Fatalf("suspend: %d %s", resp.StatusCode, body)
+	}
+	if active, _ := e.units.Active(t.Context(), "microvm@slot-0"); active {
+		t.Fatal("suspend left the VM running")
+	}
+	if resp := user.auth("GET"); resp.StatusCode != 401 {
+		t.Fatalf("suspended tenant still has a workspace session: %d", resp.StatusCode)
+	}
+	if resp, _ := e.browser().signIn("bob"); resp.StatusCode != http.StatusForbidden {
+		t.Fatalf("suspended tenant signed in: %d", resp.StatusCode)
+	}
+	_, body = admin.get("http://loft.test/api/admin/gateway/keys/" + string(bob))
+	if !strings.Contains(body, `"disabled":true`) {
+		t.Fatalf("gateway key not disabled: %s", body)
+	}
+	if resp, _ := admin.post("/api/admin/tenants/" + string(bob) + "/resume"); resp.StatusCode != 200 {
+		t.Fatalf("resume: %d", resp.StatusCode)
+	}
+	user = e.browser()
+	if resp, _ := user.signIn("bob"); resp.StatusCode != http.StatusFound {
+		t.Fatalf("resumed tenant cannot sign in: %d", resp.StatusCode)
+	}
+	if resp, _ := admin.get("http://loft.test/api/admin/gateway/models"); resp.StatusCode != 200 {
+		t.Fatalf("gateway models via admin: %d", resp.StatusCode)
+	}
+	if resp, _ := admin.post("/api/admin/gateway/keys/../defaults"); resp.StatusCode == 200 {
+		t.Fatal("gateway path traversal accepted")
+	}
+	if resp, _ := admin.get("http://loft.test/admin/"); resp.StatusCode != 200 {
+		t.Fatalf("admin page: %d", resp.StatusCode)
+	}
+	if resp, _ := user.get("http://loft.test/admin/"); resp.StatusCode != http.StatusForbidden {
+		t.Fatalf("admin page for a user: %d", resp.StatusCode)
+	}
+	if resp, body := admin.do(http.MethodDelete, "http://loft.test/api/admin/tenants/"+string(bob), "Origin", "http://loft.test"); resp.StatusCode != http.StatusNoContent {
+		t.Fatalf("delete: %d %s", resp.StatusCode, body)
+	}
+	if _, err := os.Stat(filepath.Join(e.stateDir, "tenants", string(bob))); !os.IsNotExist(err) {
+		t.Fatal("deleted tenant's data remains")
+	}
+}
+
+func TestSessionsExpire(t *testing.T) {
+	e := newEnv(t, 1)
+	b := e.browser()
+	b.enterWorkspace("alice")
+	e.running(b, "alice")
+	e.clock.Advance(8*time.Hour + time.Minute)
+	if resp := b.auth("GET"); resp.StatusCode != 401 {
+		t.Fatalf("workspace session outlived 8h: %d", resp.StatusCode)
+	}
+	if resp, _ := b.get("http://loft.test/api/me"); resp.StatusCode != 401 {
+		t.Fatalf("portal session outlived 8h: %d", resp.StatusCode)
+	}
+}
+
+func TestRebuildAfterRestart(t *testing.T) {
+	e := newEnv(t, 2)
+	b := e.browser()
+	b.enterWorkspace("alice")
+	e.running(b, "alice")
+	stale := filepath.Join(e.stateDir, "slots", "1")
+	if err := os.MkdirAll(stale, 0o750); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink("../../tenants/t_aaaaaaaaaaaaaaaa/config", filepath.Join(stale, "config")); err != nil {
+		t.Fatal(err)
+	}
+	e.portal.Close()
+	e.srv.Close()
+	e.start()
+	b2 := e.browser()
+	b2.enterWorkspace("alice")
+	eventually(t, "running after restart", func() bool { return e.vmState(b2).State == portal.Running })
+	if _, err := os.Lstat(filepath.Join(stale, "config")); !os.IsNotExist(err) {
+		t.Fatal("stale slot link kept after restart")
+	}
+	if resp := b2.auth("GET"); resp.StatusCode != 200 || resp.Header.Get("X-Loftbox-Backend") != "127.0.0.1:13080" {
+		t.Fatalf("auth after restart: %d", resp.StatusCode)
+	}
+}
+
+func TestMetricsOnlyOffProxy(t *testing.T) {
+	e := newEnv(t, 1)
+	b := e.browser()
+	if resp, body := b.get("http://loft.test/metrics"); resp.StatusCode != 200 || !strings.Contains(body, "loftbox_portal_slots") {
+		t.Fatalf("metrics: %d", resp.StatusCode)
+	}
+	if resp, _ := b.get("http://loft.test/metrics", "X-Forwarded-For", "1.2.3.4"); resp.StatusCode == 200 {
+		t.Fatal("metrics served through the proxy")
+	}
+}

@@ -1,0 +1,152 @@
+{
+  description = "Loftbox: multi-tenant AI agent workspaces on one KVM host";
+
+  inputs = {
+    nixpkgs.url = "github:NixOS/nixpkgs/ac588ef1c914865dad517b337ea0eb9694a4021c";
+    microvm.url = "github:microvm-nix/microvm.nix/194a254693f49af939a2b53d04982bd4b276fdb3";
+    microvm.inputs.nixpkgs.follows = "nixpkgs";
+    disko.url = "github:nix-community/disko/de5708739256238fb912c62f03988815db89ec9a";
+    disko.inputs.nixpkgs.follows = "nixpkgs";
+  };
+
+  outputs =
+    {
+      self,
+      nixpkgs,
+      microvm,
+      disko,
+    }:
+    let
+      lib = nixpkgs.lib;
+      systems = [
+        "x86_64-linux"
+        "aarch64-linux"
+      ];
+      forSystems = f: lib.genAttrs systems (system: f nixpkgs.legacyPackages.${system});
+      packagesFor =
+        pkgs:
+        let
+          loftbox-vet = pkgs.callPackage ./nix/packages/loftbox-vet.nix { };
+          hostVendorHash = "sha256-QN7RLA+X8sQPEBIFIoyWxQ3aDmkgL8NFaSr17j/pzyw=";
+          goPackage = args: pkgs.callPackage ./nix/packages/go.nix ({ inherit loftbox-vet; } // args);
+        in
+        {
+          inherit loftbox-vet;
+          loftbox = goPackage {
+            pname = "loftbox";
+            dirs = [
+              "internal"
+              "gateway"
+              "cmd/loftbox"
+            ];
+            vendorHash = hostVendorHash;
+            subPackages = [ "cmd/loftbox" ];
+            testPackages = [ "./..." ];
+          };
+          loftdev = goPackage {
+            pname = "loftdev";
+            dirs = [
+              "internal"
+              "gateway"
+              "cmd/loftdev"
+            ];
+            vendorHash = hostVendorHash;
+            subPackages = [ "cmd/loftdev" ];
+            testPackages = [ "./cmd/loftdev" ];
+          };
+          loftd = goPackage {
+            pname = "loftd";
+            dirs = [
+              "internal/guest"
+              "internal/shared"
+              "cmd/loftd"
+            ];
+            vendorHash = "sha256-MiRPZTv/2t2uHkCqhOYL9gsMC/LUdPvQQK/fICKBHMM=";
+            subPackages = [ "cmd/loftd" ];
+            testPackages = [
+              "./cmd/loftd"
+              "./internal/guest/..."
+              "./internal/shared/..."
+            ];
+          };
+          cua-computer-server = pkgs.callPackage ./nix/packages/cua-computer-server.nix { };
+          loft-agent = pkgs.callPackage ./nix/packages/loft-agent.nix { };
+          loft-oxlint = pkgs.callPackage ./nix/packages/loft-oxlint.nix { };
+        };
+    in
+    {
+      packages = forSystems (pkgs: packagesFor pkgs // { default = (packagesFor pkgs).loftbox; });
+
+      nixosModules = {
+        host = import ./nix/modules/host { inherit self microvm; };
+        guest = import ./nix/modules/guest { inherit self; };
+        default = self.nixosModules.host;
+        targets = {
+          ssh = import ./nix/modules/targets/ssh.nix { inherit disko; };
+        };
+      };
+
+      nixosConfigurations =
+        let
+          host =
+            modules:
+            lib.nixosSystem {
+              system = "x86_64-linux";
+              modules = [ self.nixosModules.host ] ++ modules;
+            };
+        in
+        {
+          dev = host [ ./nix/modules/targets/dev-vm.nix ];
+          example-google = host [
+            self.nixosModules.targets.ssh
+            ./examples/google.nix
+          ];
+          example-entra = host [
+            self.nixosModules.targets.ssh
+            ./examples/entra.nix
+          ];
+        };
+
+      checks = forSystems (
+        pkgs:
+        let
+          p = packagesFor pkgs;
+        in
+        {
+          inherit (p)
+            loftbox-vet
+            loftbox
+            loftd
+            loftdev
+            loft-agent
+            loft-oxlint
+            ;
+          oxlint =
+            let
+              src = pkgs.lib.fileset.toSource {
+                root = ./.;
+                fileset = pkgs.lib.fileset.unions (
+                  [
+                    ./lint/exemptions.json
+                    ./agent/src
+                    ./agent/test
+                    ./agent/e2e
+                  ]
+                  ++ pkgs.lib.optional (builtins.pathExists ./web) ./web
+                );
+              };
+            in
+            pkgs.runCommand "loft-oxlint-check" { } ''
+              ${pkgs.lib.getExe p.loft-oxlint} ${src}
+              touch $out
+            '';
+          prices = pkgs.runCommand "loftbox-prices-check" { nativeBuildInputs = [ p.loftdev ]; } ''
+            loftdev gen prices -check \
+              -from ${p.loft-agent}/lib/loft-agent/node_modules/@earendil-works/pi-ai \
+              -out ${./gateway/prices.json}
+            touch $out
+          '';
+        }
+      );
+    };
+}

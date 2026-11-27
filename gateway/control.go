@@ -1,0 +1,444 @@
+package gateway
+
+import (
+	"errors"
+	"net/http"
+	"slices"
+	"strconv"
+
+	"loftbox/internal/shared/httpx"
+	"loftbox/internal/shared/secret"
+	"loftbox/internal/shared/tenant"
+)
+
+type role int
+
+const (
+	roleNone role = iota
+	roleEgress
+	roleAdmin
+)
+
+func (g *Gateway) role(r *http.Request) role {
+	presented, ok := secret.FromRequest(r)
+	switch {
+	case !ok:
+		return roleNone
+	case presented.Equal(g.adminToken):
+		return roleAdmin
+	case presented.Equal(g.egressToken):
+		return roleEgress
+	}
+	return roleNone
+}
+
+func (g *Gateway) require(min role, h http.HandlerFunc) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if g.role(r) < min {
+			httpx.Error(w, http.StatusUnauthorized, "control token required")
+			return
+		}
+		h(w, r)
+	}
+}
+
+func (g *Gateway) Control() http.Handler {
+	mux := http.NewServeMux()
+	mux.Handle("GET /metrics", g.metricsHandler())
+	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) {
+		httpx.WriteJSON(w, http.StatusOK, map[string]bool{"ok": true})
+	})
+	mux.HandleFunc("GET /control/egress", g.require(roleEgress, g.getEgress))
+	mux.HandleFunc("PUT /control/egress", g.require(roleAdmin, g.putEgress))
+	mux.HandleFunc("GET /control/keys", g.require(roleAdmin, g.listKeys))
+	mux.HandleFunc("POST /control/keys/{tenant}", g.require(roleAdmin, g.issueKey))
+	mux.HandleFunc("GET /control/keys/{tenant}", g.require(roleAdmin, g.getKey))
+	mux.HandleFunc("PATCH /control/keys/{tenant}", g.require(roleAdmin, g.patchKey))
+	mux.HandleFunc("DELETE /control/keys/{tenant}", g.require(roleAdmin, g.deleteKey))
+	mux.HandleFunc("GET /control/keys/{tenant}/models", g.require(roleAdmin, g.tenantModels))
+	mux.HandleFunc("GET /control/models", g.require(roleAdmin, g.listCatalog))
+	mux.HandleFunc("PUT /control/prices/{model}", g.require(roleAdmin, g.putPrice))
+	mux.HandleFunc("DELETE /control/prices/{model}", g.require(roleAdmin, g.deletePrice))
+	mux.HandleFunc("GET /control/defaults", g.require(roleAdmin, g.getDefaults))
+	mux.HandleFunc("PUT /control/defaults", g.require(roleAdmin, g.putDefaults))
+	mux.HandleFunc("GET /control/requests", g.require(roleAdmin, g.listRequests))
+	return mux
+}
+
+func (g *Gateway) metricsHandler() http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		defaults, derr := g.defaults(r.Context())
+		keys, kerr := g.store.Keys(r.Context())
+		if derr == nil && kerr == nil {
+			g.metrics.spend.Reset()
+			g.metrics.budgetUSD.Reset()
+			now := g.clock.Now()
+			for _, k := range keys {
+				k = g.effective(k, defaults.BudgetReset, now)
+				g.metrics.spend.Set(k.SpentUSD, string(k.Tenant))
+				g.metrics.budgetUSD.Set(k.BudgetUSD, string(k.Tenant))
+			}
+		}
+		g.metrics.registry.Handler().ServeHTTP(w, r)
+	})
+}
+
+func pathTenant(w http.ResponseWriter, r *http.Request) (tenant.ID, bool) {
+	id, err := tenant.Parse(r.PathValue("tenant"))
+	if err != nil {
+		httpx.Error(w, http.StatusBadRequest, err.Error())
+		return "", false
+	}
+	return id, true
+}
+
+type egressView struct {
+	EgressPolicy
+	ProviderHosts []string `json:"providerHosts"`
+}
+
+func (g *Gateway) getEgress(w http.ResponseWriter, r *http.Request) {
+	p, err := g.Egress(r.Context())
+	if err != nil {
+		httpx.Error(w, http.StatusInternalServerError, "egress policy unavailable")
+		return
+	}
+	catalog, err := g.Catalog(r.Context())
+	if err != nil {
+		httpx.Error(w, http.StatusInternalServerError, "catalog unavailable")
+		return
+	}
+	models := make([]Model, 0, len(catalog))
+	for _, m := range catalog {
+		models = append(models, m)
+	}
+	httpx.WriteJSON(w, http.StatusOK, egressView{EgressPolicy: p, ProviderHosts: ProviderHosts(models)})
+}
+
+func (g *Gateway) putEgress(w http.ResponseWriter, r *http.Request) {
+	var p EgressPolicy
+	if err := httpx.DecodeJSON(r.Body, &p, 1<<20); err != nil {
+		httpx.Error(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	if err := p.Validate(); err != nil {
+		httpx.Error(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	if err := g.store.PutSetting(r.Context(), settingEgress, p, false); err != nil {
+		httpx.Error(w, http.StatusInternalServerError, "save failed")
+		return
+	}
+	httpx.WriteJSON(w, http.StatusOK, p)
+}
+
+func (g *Gateway) listKeys(w http.ResponseWriter, r *http.Request) {
+	keys, err := g.store.Keys(r.Context())
+	if err != nil {
+		httpx.Error(w, http.StatusInternalServerError, "list failed")
+		return
+	}
+	defaults, err := g.defaults(r.Context())
+	if err != nil {
+		httpx.Error(w, http.StatusInternalServerError, "settings unavailable")
+		return
+	}
+	now := g.clock.Now()
+	for i := range keys {
+		keys[i] = g.effective(keys[i], defaults.BudgetReset, now)
+	}
+	if keys == nil {
+		keys = []Key{}
+	}
+	httpx.WriteJSON(w, http.StatusOK, keys)
+}
+
+func (g *Gateway) issueKey(w http.ResponseWriter, r *http.Request) {
+	id, ok := pathTenant(w, r)
+	if !ok {
+		return
+	}
+	defaults, err := g.defaults(r.Context())
+	if err != nil {
+		httpx.Error(w, http.StatusInternalServerError, "settings unavailable")
+		return
+	}
+	catalog, err := g.Catalog(r.Context())
+	if err != nil {
+		httpx.Error(w, http.StatusInternalServerError, "catalog unavailable")
+		return
+	}
+	now := g.clock.Now()
+	k := Key{Tenant: id, AllowedModels: entitled(defaults.Models, catalog), BudgetUSD: defaults.BudgetUSD, RPM: defaults.RPM, PeriodStart: defaults.BudgetReset.Start(now)}
+	value, err := secret.Generate(32)
+	if err != nil {
+		httpx.Error(w, http.StatusInternalServerError, "key generation failed")
+		return
+	}
+	if err := g.store.PutKey(r.Context(), k, value.Hash(), now); err != nil {
+		httpx.Error(w, http.StatusInternalServerError, "save failed")
+		return
+	}
+	w.Header().Set("Content-Type", "text/plain")
+	w.Header().Set("Cache-Control", "no-store")
+	_, _ = value.WriteTo(w)
+}
+
+func entitled(models []string, catalog map[string]Model) []string {
+	out := []string{}
+	for _, id := range models {
+		if m, ok := catalog[id]; ok && m.Cost != nil && !slices.Contains(out, id) {
+			out = append(out, id)
+		}
+	}
+	return out
+}
+
+func (g *Gateway) loadKey(w http.ResponseWriter, r *http.Request) (Key, bool) {
+	id, ok := pathTenant(w, r)
+	if !ok {
+		return Key{}, false
+	}
+	k, err := g.store.Key(r.Context(), id)
+	if errors.Is(err, ErrNotFound) {
+		httpx.Error(w, http.StatusNotFound, "no key for tenant")
+		return Key{}, false
+	}
+	if err != nil {
+		httpx.Error(w, http.StatusInternalServerError, "lookup failed")
+		return Key{}, false
+	}
+	defaults, err := g.defaults(r.Context())
+	if err != nil {
+		httpx.Error(w, http.StatusInternalServerError, "settings unavailable")
+		return Key{}, false
+	}
+	return g.effective(k, defaults.BudgetReset, g.clock.Now()), true
+}
+
+func (g *Gateway) getKey(w http.ResponseWriter, r *http.Request) {
+	if k, ok := g.loadKey(w, r); ok {
+		httpx.WriteJSON(w, http.StatusOK, k)
+	}
+}
+
+type keyPatch struct {
+	AllowedModels *[]string `json:"allowedModels"`
+	BudgetUSD     *float64  `json:"budgetUsd"`
+	RPM           *int      `json:"rpm"`
+	Disabled      *bool     `json:"disabled"`
+	ResetSpend    bool      `json:"resetSpend"`
+}
+
+func (g *Gateway) patchKey(w http.ResponseWriter, r *http.Request) {
+	k, ok := g.loadKey(w, r)
+	if !ok {
+		return
+	}
+	var p keyPatch
+	if err := httpx.DecodeJSON(r.Body, &p, 1<<20); err != nil {
+		httpx.Error(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	if p.AllowedModels != nil {
+		catalog, err := g.Catalog(r.Context())
+		if err != nil {
+			httpx.Error(w, http.StatusInternalServerError, "catalog unavailable")
+			return
+		}
+		for _, id := range *p.AllowedModels {
+			if m, ok := catalog[id]; !ok || m.Cost == nil {
+				httpx.Error(w, http.StatusBadRequest, "model "+id+" is not served with a price")
+				return
+			}
+		}
+		k.AllowedModels = entitled(*p.AllowedModels, catalog)
+	}
+	if p.BudgetUSD != nil {
+		if *p.BudgetUSD < 0 {
+			httpx.Error(w, http.StatusBadRequest, "budget must not be negative")
+			return
+		}
+		k.BudgetUSD = *p.BudgetUSD
+	}
+	if p.RPM != nil {
+		if *p.RPM <= 0 {
+			httpx.Error(w, http.StatusBadRequest, "rpm must be positive")
+			return
+		}
+		k.RPM = *p.RPM
+	}
+	if p.Disabled != nil {
+		k.Disabled = *p.Disabled
+	}
+	if p.ResetSpend {
+		k.SpentUSD = 0
+	}
+	if err := g.store.UpdateKey(r.Context(), k); err != nil {
+		httpx.Error(w, http.StatusInternalServerError, "save failed")
+		return
+	}
+	httpx.WriteJSON(w, http.StatusOK, k)
+}
+
+func (g *Gateway) deleteKey(w http.ResponseWriter, r *http.Request) {
+	id, ok := pathTenant(w, r)
+	if !ok {
+		return
+	}
+	if err := g.store.DeleteKey(r.Context(), id); err != nil {
+		httpx.Error(w, http.StatusInternalServerError, "delete failed")
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+type guestModel struct {
+	ID            string `json:"id"`
+	Provider      string `json:"provider"`
+	API           API    `json:"api"`
+	BaseURL       string `json:"baseUrl"`
+	ContextWindow int64  `json:"contextWindow"`
+	MaxTokens     int64  `json:"maxTokens"`
+	Cost          Cost   `json:"cost"`
+}
+
+func (g *Gateway) tenantModels(w http.ResponseWriter, r *http.Request) {
+	k, ok := g.loadKey(w, r)
+	if !ok {
+		return
+	}
+	catalog, err := g.Catalog(r.Context())
+	if err != nil {
+		httpx.Error(w, http.StatusInternalServerError, "catalog unavailable")
+		return
+	}
+	defaults, err := g.defaults(r.Context())
+	if err != nil {
+		httpx.Error(w, http.StatusInternalServerError, "settings unavailable")
+		return
+	}
+	order := append(slices.Clone(defaults.Models), k.AllowedModels...)
+	out := []guestModel{}
+	for _, id := range order {
+		m, ok := catalog[id]
+		if !ok || m.Cost == nil || !k.allows(id) || slices.ContainsFunc(out, func(x guestModel) bool { return x.ID == id }) {
+			continue
+		}
+		out = append(out, guestModel{ID: m.ID, Provider: m.Provider, API: m.API, BaseURL: m.API.guestBaseURL(g.guestURL), ContextWindow: m.ContextWindow, MaxTokens: m.MaxTokens, Cost: *m.Cost})
+	}
+	httpx.WriteJSON(w, http.StatusOK, out)
+}
+
+func (g *Gateway) listCatalog(w http.ResponseWriter, r *http.Request) {
+	catalog, err := g.Catalog(r.Context())
+	if err != nil {
+		httpx.Error(w, http.StatusInternalServerError, "catalog unavailable")
+		return
+	}
+	out := make([]Model, 0, len(catalog))
+	for _, m := range catalog {
+		out = append(out, m)
+	}
+	slices.SortFunc(out, func(a, b Model) int {
+		if a.Provider != b.Provider {
+			if a.Provider < b.Provider {
+				return -1
+			}
+			return 1
+		}
+		if a.ID < b.ID {
+			return -1
+		}
+		return 1
+	})
+	httpx.WriteJSON(w, http.StatusOK, out)
+}
+
+func (g *Gateway) putPrice(w http.ResponseWriter, r *http.Request) {
+	var m Model
+	if err := httpx.DecodeJSON(r.Body, &m, 1<<20); err != nil {
+		httpx.Error(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	m.ID = r.PathValue("model")
+	if err := m.validate(); err != nil {
+		httpx.Error(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	if m.Cost == nil || !g.providerConfigured(m.Provider) {
+		httpx.Error(w, http.StatusBadRequest, "a price needs a cost and a configured provider")
+		return
+	}
+	if err := g.store.PutPrice(r.Context(), m); err != nil {
+		httpx.Error(w, http.StatusInternalServerError, "save failed")
+		return
+	}
+	g.invalidate()
+	httpx.WriteJSON(w, http.StatusOK, m)
+}
+
+func (g *Gateway) deletePrice(w http.ResponseWriter, r *http.Request) {
+	if err := g.store.DeletePrice(r.Context(), r.PathValue("model")); err != nil {
+		httpx.Error(w, http.StatusInternalServerError, "delete failed")
+		return
+	}
+	g.invalidate()
+	w.WriteHeader(http.StatusNoContent)
+}
+
+func (g *Gateway) getDefaults(w http.ResponseWriter, r *http.Request) {
+	d, err := g.defaults(r.Context())
+	if err != nil {
+		httpx.Error(w, http.StatusInternalServerError, "settings unavailable")
+		return
+	}
+	httpx.WriteJSON(w, http.StatusOK, d)
+}
+
+func (g *Gateway) putDefaults(w http.ResponseWriter, r *http.Request) {
+	var d Defaults
+	if err := httpx.DecodeJSON(r.Body, &d, 1<<20); err != nil {
+		httpx.Error(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	if err := d.validate(); err != nil {
+		httpx.Error(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	if err := g.store.PutSetting(r.Context(), settingDefaults, d, false); err != nil {
+		httpx.Error(w, http.StatusInternalServerError, "save failed")
+		return
+	}
+	httpx.WriteJSON(w, http.StatusOK, d)
+}
+
+func (g *Gateway) listRequests(w http.ResponseWriter, r *http.Request) {
+	var id tenant.ID
+	if raw := r.URL.Query().Get("tenant"); raw != "" {
+		parsed, err := tenant.Parse(raw)
+		if err != nil {
+			httpx.Error(w, http.StatusBadRequest, err.Error())
+			return
+		}
+		id = parsed
+	}
+	limit := 100
+	if raw := r.URL.Query().Get("limit"); raw != "" {
+		n, err := strconv.Atoi(raw)
+		if err != nil || n <= 0 || n > 1000 {
+			httpx.Error(w, http.StatusBadRequest, "limit must be 1-1000")
+			return
+		}
+		limit = n
+	}
+	reqs, err := g.store.Requests(r.Context(), id, limit)
+	if err != nil {
+		httpx.Error(w, http.StatusInternalServerError, "list failed")
+		return
+	}
+	if reqs == nil {
+		reqs = []Request{}
+	}
+	httpx.WriteJSON(w, http.StatusOK, reqs)
+}

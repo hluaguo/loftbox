@@ -1,0 +1,56 @@
+import { mkdtemp } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import path from "node:path";
+
+import { createModels, fauxProvider } from "@earendil-works/pi-ai";
+
+import { Agent, type AgentEvent } from "../src/agent.ts";
+import { Workspace } from "../src/confined/index.ts";
+import type { GatewayModel } from "../src/models.ts";
+import { providerId } from "../src/models.ts";
+import { Store } from "../src/store.ts";
+import { Cua } from "../src/tools/computer.ts";
+
+export const modelList: GatewayModel[] = [
+  { id: "m1", api: "openai-completions", baseUrl: "http://gateway.internal/v1", contextWindow: 1000, maxTokens: 100, cost: { input: 1, output: 2, cacheRead: 0.1, cacheWrite: 1 } },
+];
+
+export async function tempDir(prefix: string): Promise<string> {
+  return mkdtemp(path.join(tmpdir(), prefix));
+}
+
+export async function harness(opts: { cuaUrl?: string; compactAt?: number; keepRecent?: number } = {}) {
+  const dir = await tempDir("loft-agent-");
+  const faux = fauxProvider({ provider: providerId, models: [{ id: "m1", contextWindow: 1000, maxTokens: 100 }] });
+  const models = createModels();
+  models.setProvider(faux.provider);
+  const store = new Store(path.join(dir, "agent.db"));
+  const workspace = new Workspace(await tempDir("loft-ws-"));
+  const agent = new Agent({
+    store,
+    models,
+    modelList,
+    workspace,
+    cua: new Cua(opts.cuaUrl ?? "http://127.0.0.1:9", 2000),
+    ...(opts.compactAt === undefined ? {} : { compactAt: opts.compactAt }),
+    ...(opts.keepRecent === undefined ? {} : { keepRecent: opts.keepRecent }),
+  });
+  return { agent, faux, store, workspace };
+}
+
+export function collect(agent: Agent, id: string): AgentEvent[] {
+  const events: AgentEvent[] = [];
+  agent.subscribe(id, (e) => events.push(e));
+  return events;
+}
+
+export function next(agent: Agent, id: string, type: AgentEvent["type"]): Promise<AgentEvent> {
+  return new Promise((resolve) => {
+    const off = agent.subscribe(id, (e) => {
+      if (e.type === type) {
+        off();
+        resolve(e);
+      }
+    });
+  });
+}

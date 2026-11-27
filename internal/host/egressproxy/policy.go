@@ -1,0 +1,146 @@
+package egressproxy
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"net/netip"
+	"strings"
+	"sync"
+	"time"
+
+	"loftbox/internal/shared/secret"
+)
+
+type Rule struct {
+	Host   string `json:"host"`
+	Action string `json:"action"`
+}
+
+type Policy struct {
+	Mode          string   `json:"mode"`
+	Rules         []Rule   `json:"rules"`
+	ProviderHosts []string `json:"providerHosts"`
+}
+
+const (
+	allow = "allow"
+	deny  = "deny"
+)
+
+var internalSuffixes = []string{".internal", ".local", ".localhost", ".localdomain", ".home.arpa"}
+
+func matches(pattern, host string) bool {
+	if suffix, ok := strings.CutPrefix(pattern, "*."); ok {
+		return strings.HasSuffix(host, "."+suffix)
+	}
+	return pattern == host
+}
+
+func (p Policy) decide(host string) (string, string) {
+	if host == "localhost" || !strings.Contains(host, ".") && !isIP(host) {
+		return deny, "internal_host"
+	}
+	for _, s := range internalSuffixes {
+		if strings.HasSuffix(host, s) {
+			return deny, "internal_host"
+		}
+	}
+	for _, provider := range p.ProviderHosts {
+		if host == provider || strings.HasSuffix(host, "."+provider) {
+			return deny, "provider_host"
+		}
+	}
+	allowed := false
+	for _, r := range p.Rules {
+		if !matches(r.Host, host) {
+			continue
+		}
+		if r.Action == deny {
+			return deny, "rule"
+		}
+		allowed = true
+	}
+	switch {
+	case allowed:
+		return allow, "rule"
+	case isIP(host):
+		return deny, "ip_literal"
+	case p.Mode == "allowlist":
+		return deny, "not_allowed"
+	case p.Mode == "denylist":
+		return allow, "default"
+	}
+	return deny, "no_policy"
+}
+
+func isIP(host string) bool {
+	_, err := netip.ParseAddr(host)
+	return err == nil
+}
+
+type PolicySource interface {
+	Policy() (Policy, bool)
+}
+
+type GatewayPolicy struct {
+	url    string
+	token  secret.Value
+	client *http.Client
+	mu     sync.Mutex
+	cur    Policy
+	ok     bool
+}
+
+func NewGatewayPolicy(controlURL string, token secret.Value, client *http.Client) *GatewayPolicy {
+	return &GatewayPolicy{url: strings.TrimRight(controlURL, "/") + "/control/egress", token: token, client: client}
+}
+
+func (g *GatewayPolicy) Policy() (Policy, bool) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	return g.cur, g.ok
+}
+
+func (g *GatewayPolicy) Refresh(ctx context.Context) error {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, g.url, nil)
+	if err != nil {
+		return fmt.Errorf("egress policy request: %w", err)
+	}
+	g.token.SetHeader(req.Header, "Authorization", "Bearer ")
+	resp, err := g.client.Do(req)
+	if err != nil {
+		return fmt.Errorf("fetch egress policy: %w", err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return fmt.Errorf("fetch egress policy: status %d", resp.StatusCode)
+	}
+	var p Policy
+	if err := json.NewDecoder(resp.Body).Decode(&p); err != nil {
+		return fmt.Errorf("decode egress policy: %w", err)
+	}
+	if p.Mode != "denylist" && p.Mode != "allowlist" {
+		return fmt.Errorf("egress policy mode %q", p.Mode)
+	}
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	g.cur, g.ok = p, true
+	return nil
+}
+
+func (g *GatewayPolicy) Run(ctx context.Context, every time.Duration, onError func(error)) {
+	tick := time.NewTicker(every)
+	defer tick.Stop()
+	for {
+		if err := g.Refresh(ctx); err != nil {
+			onError(err)
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-tick.C:
+		}
+	}
+}
