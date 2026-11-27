@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"sync"
 	"sync/atomic"
@@ -730,6 +731,13 @@ func TestCancelConfigAuthAndReconnectLoad(t *testing.T) {
 	}
 
 	mock.dropConnections()
+	deadline := time.Now().Add(3 * time.Second)
+	for mgr.Agents()[1].Connected {
+		if time.Now().After(deadline) {
+			t.Fatal("timed out waiting for disconnected state after dropConnections")
+		}
+		runtime.Gosched()
+	}
 	if err := mock.relisten(); err != nil {
 		t.Fatalf("relisten: %v", err)
 	}
@@ -741,6 +749,9 @@ func TestCancelConfigAuthAndReconnectLoad(t *testing.T) {
 	})
 	for range 8 {
 		m := readWS(t, c)
+		if m["type"] == "turn" && m["status"] == "error" {
+			t.Fatalf("unexpected turn error on reconnect: %+v", m)
+		}
 		if m["type"] == "turn" && m["status"] == "finished" {
 			break
 		}

@@ -679,9 +679,13 @@ func (m *Manager) ensureConn(ctx context.Context, agentName string) (*Conn, Init
 	}
 	m.mu.Lock()
 	if ac.conn != nil {
-		conn, init := ac.conn, ac.init
-		m.mu.Unlock()
-		return conn, init, nil
+		select {
+		case <-ac.conn.Done():
+		default:
+			conn, init := ac.conn, ac.init
+			m.mu.Unlock()
+			return conn, init, nil
+		}
 	}
 	m.mu.Unlock()
 
@@ -690,9 +694,13 @@ func (m *Manager) ensureConn(ctx context.Context, agentName string) (*Conn, Init
 
 	m.mu.Lock()
 	if ac.conn != nil {
-		conn, init := ac.conn, ac.init
-		m.mu.Unlock()
-		return conn, init, nil
+		select {
+		case <-ac.conn.Done():
+		default:
+			conn, init := ac.conn, ac.init
+			m.mu.Unlock()
+			return conn, init, nil
+		}
 	}
 	m.mu.Unlock()
 
