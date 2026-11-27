@@ -24,7 +24,6 @@ import (
 	"time"
 
 	"github.com/coder/websocket"
-	"github.com/coder/websocket/wsjson"
 
 	"loftbox/gateway"
 	"loftbox/internal/host/egressproxy"
@@ -1758,6 +1757,22 @@ func (s *devSession) postExpect(ctx context.Context, target string, in any) erro
 	return nil
 }
 
+func wsWriteJSON(ctx context.Context, ws *websocket.Conn, v any) error {
+	raw, err := json.Marshal(v)
+	if err != nil {
+		return err
+	}
+	return ws.Write(ctx, websocket.MessageText, raw)
+}
+
+func wsReadJSON(ctx context.Context, ws *websocket.Conn, dst any) error {
+	_, raw, err := ws.Read(ctx)
+	if err != nil {
+		return err
+	}
+	return json.Unmarshal(raw, dst)
+}
+
 func (s *devSession) termExec(ctx context.Context, script string) (string, int, error) {
 	tCtx, cancel := context.WithTimeout(ctx, 60*time.Second)
 	defer cancel()
@@ -1768,13 +1783,13 @@ func (s *devSession) termExec(ctx context.Context, script string) (string, int, 
 	defer ws.Close(websocket.StatusNormalClosure, "")
 	ws.SetReadLimit(16 << 20)
 
-	if err := wsjson.Write(tCtx, ws, map[string]any{"type": "resize", "cols": 8192, "rows": 64}); err != nil {
+	if err := wsWriteJSON(tCtx, ws, map[string]any{"type": "resize", "cols": 8192, "rows": 64}); err != nil {
 		return "", 0, err
 	}
 	tag := strconv.FormatInt(time.Now().UnixNano(), 36)
 	b64 := base64.StdEncoding.EncodeToString([]byte(script))
 	cmd := fmt.Sprintf("stty -echo 2>/dev/null || true\nprintf '__BEG''_%s__\\n'\nprintf '%%s' %q | base64 -d | bash -s\nrc=$?\nprintf '\\n__END''_%s__:%%d\\n' \"$rc\"\n", tag, b64, tag)
-	if err := wsjson.Write(tCtx, ws, map[string]any{"type": "input", "data": cmd}); err != nil {
+	if err := wsWriteJSON(tCtx, ws, map[string]any{"type": "input", "data": cmd}); err != nil {
 		return "", 0, err
 	}
 
@@ -1823,7 +1838,7 @@ func (s *devSession) acpDial(ctx context.Context) (*websocket.Conn, []acpAgentIn
 			Agents []acpAgentInfo `json:"agents"`
 			Error  string         `json:"error"`
 		}
-		if err := wsjson.Read(ctx, ws, &msg); err != nil {
+		if err := wsReadJSON(ctx, ws, &msg); err != nil {
 			ws.Close(websocket.StatusNormalClosure, "")
 			return nil, nil, fmt.Errorf("read /acp/ws agents: %w", err)
 		}
@@ -1834,7 +1849,7 @@ func (s *devSession) acpDial(ctx context.Context) (*websocket.Conn, []acpAgentIn
 }
 
 func acpNewSession(ctx context.Context, ws *websocket.Conn, agentName string) (string, error) {
-	if err := wsjson.Write(ctx, ws, map[string]any{"type": "session.new", "agent": agentName}); err != nil {
+	if err := wsWriteJSON(ctx, ws, map[string]any{"type": "session.new", "agent": agentName}); err != nil {
 		return "", err
 	}
 	for {
@@ -1845,7 +1860,7 @@ func acpNewSession(ctx context.Context, ws *websocket.Conn, agentName string) (s
 				ID string `json:"id"`
 			} `json:"session"`
 		}
-		if err := wsjson.Read(ctx, ws, &msg); err != nil {
+		if err := wsReadJSON(ctx, ws, &msg); err != nil {
 			return "", err
 		}
 		switch msg.Type {
@@ -1868,7 +1883,7 @@ type acpTurnResult struct {
 }
 
 func acpPrompt(ctx context.Context, ws *websocket.Conn, sessID, content string) (acpTurnResult, error) {
-	if err := wsjson.Write(ctx, ws, map[string]any{"type": "prompt", "id": sessID, "content": content}); err != nil {
+	if err := wsWriteJSON(ctx, ws, map[string]any{"type": "prompt", "id": sessID, "content": content}); err != nil {
 		return acpTurnResult{}, err
 	}
 	var out acpTurnResult
@@ -1889,7 +1904,7 @@ func acpPrompt(ctx context.Context, ws *websocket.Conn, sessID, content string) 
 				Kind     string `json:"kind"`
 			} `json:"options"`
 		}
-		if err := wsjson.Read(ctx, ws, &msg); err != nil {
+		if err := wsReadJSON(ctx, ws, &msg); err != nil {
 			return out, err
 		}
 		if msg.ID != "" && msg.ID != sessID {
@@ -1913,7 +1928,7 @@ func acpPrompt(ctx context.Context, ws *websocket.Conn, sessID, content string) 
 			if optID == "" && len(msg.Options) > 0 {
 				optID = msg.Options[0].OptionID
 			}
-			if err := wsjson.Write(ctx, ws, map[string]any{
+			if err := wsWriteJSON(ctx, ws, map[string]any{
 				"type":      "permission",
 				"id":        sessID,
 				"requestId": msg.RequestID,
@@ -1936,7 +1951,7 @@ func acpPrompt(ctx context.Context, ws *websocket.Conn, sessID, content string) 
 }
 
 func acpAttach(ctx context.Context, ws *websocket.Conn, sessID string) (string, error) {
-	if err := wsjson.Write(ctx, ws, map[string]any{"type": "session.attach", "id": sessID}); err != nil {
+	if err := wsWriteJSON(ctx, ws, map[string]any{"type": "session.attach", "id": sessID}); err != nil {
 		return "", err
 	}
 	var updates strings.Builder
@@ -1949,7 +1964,7 @@ func acpAttach(ctx context.Context, ws *websocket.Conn, sessID string) (string, 
 			Message string          `json:"message"`
 			Update  json.RawMessage `json:"update"`
 		}
-		err := wsjson.Read(rCtx, ws, &msg)
+		err := wsReadJSON(rCtx, ws, &msg)
 		cancel()
 		if err != nil {
 			if updates.Len() > 0 {
