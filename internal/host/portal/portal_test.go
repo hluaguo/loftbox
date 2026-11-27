@@ -165,10 +165,11 @@ func (fakeImager) Create(_ context.Context, path string, mib int) error {
 }
 
 type fakeProber struct {
-	mu    sync.Mutex
-	ready map[tenant.ID]bool
-	busy  map[tenant.ID]bool
-	keys  map[tenant.ID]string
+	mu        sync.Mutex
+	ready     map[tenant.ID]bool
+	busy      map[tenant.ID]bool
+	lastInput map[tenant.ID]int64
+	keys      map[tenant.ID]string
 }
 
 func (p *fakeProber) Status(_ context.Context, s addr.Slot, id tenant.ID, key secret.Value) (portal.LoftdStatus, error) {
@@ -177,13 +178,19 @@ func (p *fakeProber) Status(_ context.Context, s addr.Slot, id tenant.ID, key se
 	if want, ok := p.keys[id]; ok && !key.EqualString(want) {
 		return portal.LoftdStatus{}, fmt.Errorf("wrong loftd key")
 	}
-	return portal.LoftdStatus{Ready: p.ready[id], Busy: p.busy[id]}, nil
+	return portal.LoftdStatus{Ready: p.ready[id], Busy: p.busy[id], LastInput: p.lastInput[id]}, nil
 }
 
 func (p *fakeProber) set(id tenant.ID, ready, busy bool) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	p.ready[id], p.busy[id] = ready, busy
+}
+
+func (p *fakeProber) setLastInput(id tenant.ID, ts int64) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.lastInput[id] = ts
 }
 
 type env struct {
@@ -241,12 +248,18 @@ func newEnv(t *testing.T, capacity int, mutate ...func(*portal.ProviderConfig)) 
 	p.claims["mallory"] = map[string]any{"sub": "m-sub", "email": "mallory@evil.test", "email_verified": true}
 	e := &env{t: t, idp: p, gw: gw, gwInfer: gwInfer, clock: fake, stateDir: filepath.Join(dir, "state"),
 		units:  &fakeUnits{active: map[string]bool{}},
-		prober: &fakeProber{ready: map[tenant.ID]bool{}, busy: map[tenant.ID]bool{}, keys: map[tenant.ID]string{}},
+		prober: &fakeProber{ready: map[tenant.ID]bool{}, busy: map[tenant.ID]bool{}, lastInput: map[tenant.ID]int64{}, keys: map[tenant.ID]string{}},
 	}
 	e.cfg = portal.Config{
 		PublicURL: "http://loft.test", WorkspaceURL: "http://ws.loft.test", DB: filepath.Join(dir, "portal.db"), StateDir: e.stateDir,
-		GatewayControl: gwControl.URL, GatewayAdminTokenFile: write("gw-admin2", "gw-admin-token"), EgressAudit: filepath.Join(dir, "audit.jsonl"),
-		Capacity: capacity, StateMiB: 2048, Providers: map[string]portal.ProviderConfig{"corp": pc},
+		GatewayControl: gwControl.URL, GatewayAdminTokenFile: write("gw-admin2", "gw-admin-token"), EgressIdentityKeyFile: write("egress-id", "egress-identity-secret"), EgressAudit: filepath.Join(dir, "audit.jsonl"),
+		Capacity: capacity, StateMiB: 2048,
+		DefaultAgent: "loft",
+		Agents: map[string]portal.AgentConfig{
+			"loft": {Label: "Loft", Policy: portal.AgentPolicy{Tenants: portal.TenantScope{All: true}, SignIn: portal.SignInGateway}},
+			"byok": {Label: "BYOK", SignInHosts: []string{"api.openai.com"}, Policy: portal.AgentPolicy{SignIn: portal.SignInUser}},
+		},
+		Providers: map[string]portal.ProviderConfig{"corp": pc},
 	}
 	e.start()
 	return e
@@ -287,6 +300,10 @@ func (b *browser) get(rawURL string, header ...string) (*http.Response, string) 
 }
 
 func (b *browser) do(method, rawURL string, header ...string) (*http.Response, string) {
+	return b.doBody(method, rawURL, "", header...)
+}
+
+func (b *browser) doBody(method, rawURL, body string, header ...string) (*http.Response, string) {
 	b.e.t.Helper()
 	u, err := url.Parse(rawURL)
 	if err != nil {
@@ -294,7 +311,11 @@ func (b *browser) do(method, rawURL string, header ...string) (*http.Response, s
 	}
 	host := u.Host
 	target := b.e.portal.URL + u.RequestURI()
-	req, err := http.NewRequestWithContext(b.e.t.Context(), method, target, nil)
+	var bodyReader io.Reader
+	if body != "" {
+		bodyReader = strings.NewReader(body)
+	}
+	req, err := http.NewRequestWithContext(b.e.t.Context(), method, target, bodyReader)
 	if err != nil {
 		b.e.t.Fatal(err)
 	}
@@ -422,6 +443,32 @@ func TestSignInProvisionsAndForwardAuthRoutes(t *testing.T) {
 	models, _ := os.ReadFile(filepath.Join(cfgDir, "models.json"))
 	if !strings.Contains(string(models), `"baseUrl":"http://gateway.internal/v1"`) {
 		t.Fatalf("models.json %s", models)
+	}
+	agentsRaw, err := os.ReadFile(filepath.Join(cfgDir, "agents.json"))
+	if err != nil {
+		t.Fatalf("agents.json: %v", err)
+	}
+	var agentsDoc struct {
+		DefaultAgent string `json:"defaultAgent"`
+		Terminal     struct {
+			EgressToken string `json:"egressToken"`
+		} `json:"terminal"`
+		Agents []struct {
+			Name        string   `json:"name"`
+			SignIn      string   `json:"signIn"`
+			SignInHosts []string `json:"signInHosts"`
+			EgressToken string   `json:"egressToken"`
+		} `json:"agents"`
+	}
+	if json.Unmarshal(agentsRaw, &agentsDoc) != nil || agentsDoc.DefaultAgent != "loft" || len(agentsDoc.Agents) != 1 || agentsDoc.Agents[0].Name != "loft" {
+		t.Fatalf("agents.json %s", agentsRaw)
+	}
+	idKey := secret.New([]byte("egress-identity-secret"))
+	if !idKey.HMAC(string(alice), "loft").EqualString(agentsDoc.Agents[0].EgressToken) {
+		t.Fatalf("loft HMAC mismatch in agents.json")
+	}
+	if !idKey.HMAC(string(alice), "terminal").EqualString(agentsDoc.Terminal.EgressToken) {
+		t.Fatalf("terminal HMAC mismatch in agents.json")
 	}
 	env, _ := os.ReadFile(filepath.Join(cfgDir, "gateway.env"))
 	key, ok := strings.CutPrefix(strings.TrimSpace(string(env)), "LOFT_GATEWAY_KEY=")
@@ -657,5 +704,83 @@ func TestMetricsOnlyOffProxy(t *testing.T) {
 	}
 	if resp, _ := b.get("http://loft.test/metrics", "X-Forwarded-For", "1.2.3.4"); resp.StatusCode == 200 {
 		t.Fatal("metrics served through the proxy")
+	}
+}
+
+func TestAgentPolicyAdminAndPersistence(t *testing.T) {
+	e := newEnv(t, 2)
+	admin, user := e.browser(), e.browser()
+	admin.enterWorkspace("alice")
+	user.enterWorkspace("bob")
+	aliceID := e.tenantID("alice")
+	bobID := e.tenantID("bob")
+
+	if resp, _ := user.get("http://loft.test/api/admin/agents"); resp.StatusCode != http.StatusForbidden {
+		t.Fatalf("non-admin listed agents: %d", resp.StatusCode)
+	}
+	if resp, body := admin.get("http://loft.test/api/admin/agents"); resp.StatusCode != 200 || !strings.Contains(body, `"defaultAgent":"loft"`) || !strings.Contains(body, `"byok"`) {
+		t.Fatalf("list agents: %d %s", resp.StatusCode, body)
+	}
+	if resp, body := admin.doBody(http.MethodPut, "http://loft.test/api/admin/agents/loft", `{"tenants":["`+string(aliceID)+`"],"signIn":"gateway"}`, "Origin", "http://loft.test", "Content-Type", "application/json"); resp.StatusCode != 200 {
+		t.Fatalf("put agent policy: %d %s", resp.StatusCode, body)
+	}
+	if resp, body := admin.doBody(http.MethodPut, "http://loft.test/api/admin/agents/byok/tenants/"+string(aliceID), `{"enabled":true,"signIn":"user"}`, "Origin", "http://loft.test", "Content-Type", "application/json"); resp.StatusCode != 200 {
+		t.Fatalf("put agent override: %d %s", resp.StatusCode, body)
+	}
+	if resp, body := admin.doBody(http.MethodPut, "http://loft.test/api/admin/gateway/hosted-tools/web_search", `{"priceUsd":0.02}`, "Origin", "http://loft.test", "Content-Type", "application/json"); resp.StatusCode != 200 {
+		t.Fatalf("put hosted tool price via admin: %d %s", resp.StatusCode, body)
+	}
+	if resp, body := admin.get("http://loft.test/api/admin/gateway/hosted-tools"); resp.StatusCode != 200 || !strings.Contains(body, `"web_search":0.02`) {
+		t.Fatalf("get hosted tools via admin: %d %s", resp.StatusCode, body)
+	}
+
+	e.portal.Close()
+	e.srv.Close()
+	e.start()
+
+	admin2 := e.browser()
+	admin2.enterWorkspace("alice")
+	user2 := e.browser()
+	user2.enterWorkspace("bob")
+	e.running(admin2, "alice")
+	e.running(user2, "bob")
+
+	aliceAgents, err := os.ReadFile(filepath.Join(e.stateDir, "tenants", string(aliceID), "config", "agents.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(aliceAgents), `"name":"loft"`) || !strings.Contains(string(aliceAgents), `"name":"byok"`) || !strings.Contains(string(aliceAgents), `"signIn":"user"`) {
+		t.Fatalf("alice agents.json after restart: %s", aliceAgents)
+	}
+	bobAgents, err := os.ReadFile(filepath.Join(e.stateDir, "tenants", string(bobID), "config", "agents.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(bobAgents), `"defaultAgent":""`) || !strings.Contains(string(bobAgents), `"agents":[]`) {
+		t.Fatalf("bob agents.json after policy edit: %s", bobAgents)
+	}
+	if resp, _ := admin2.do(http.MethodDelete, "http://loft.test/api/admin/agents/byok/tenants/"+string(aliceID), "Origin", "http://loft.test"); resp.StatusCode != http.StatusNoContent {
+		t.Fatalf("delete agent override: %d", resp.StatusCode)
+	}
+}
+
+func TestIdleTracksLastInputFromStatus(t *testing.T) {
+	e := newEnv(t, 1)
+	b := e.browser()
+	b.enterWorkspace("alice")
+	e.running(b, "alice")
+	aliceID := e.tenantID("alice")
+	e.clock.Advance(29 * time.Minute)
+	e.prober.setLastInput(aliceID, e.clock.Now().Unix())
+	e.srv.Sweep(t.Context())
+	e.clock.Advance(2 * time.Minute)
+	e.srv.Sweep(t.Context())
+	if v := e.vmState(b); v.State != portal.Running {
+		t.Fatalf("VM stopped despite recent LastInput from /status: %+v", v)
+	}
+	e.clock.Advance(29 * time.Minute)
+	e.srv.Sweep(t.Context())
+	if v := e.vmState(b); v.State != portal.Stopped {
+		t.Fatalf("VM did not stop after idle timeout: %+v", v)
 	}
 }

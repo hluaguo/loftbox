@@ -41,6 +41,14 @@ func (r *Root) Create(name string, perm fs.FileMode) (*os.File, error) {
 	return r.root.OpenFile(clean, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, perm)
 }
 
+func (r *Root) OpenAppend(name string, perm fs.FileMode) (*os.File, error) {
+	clean, err := r.clean(name)
+	if err != nil {
+		return nil, err
+	}
+	return r.root.OpenFile(clean, os.O_WRONLY|os.O_CREATE|os.O_APPEND, perm)
+}
+
 func (r *Root) Stat(name string) (fs.FileInfo, error) {
 	clean, err := r.clean(name)
 	if err != nil {

@@ -1,10 +1,12 @@
 package portal
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -109,6 +111,14 @@ type identityFile struct {
 	Slot   int       `json:"slot"`
 }
 
+type resolvedAgent struct {
+	Name        string
+	Label       string
+	SignIn      SignInMode
+	SignInHosts []string
+	Token       secret.Value
+}
+
 func writeAtomic(path string, perm os.FileMode, write func(f *os.File) error) error {
 	tmp := path + ".tmp"
 	f, err := os.OpenFile(tmp, os.O_CREATE|os.O_TRUNC|os.O_WRONLY, perm)
@@ -128,7 +138,51 @@ func writeAtomic(path string, perm os.FileMode, write func(f *os.File) error) er
 	return nil
 }
 
-func (l layout) writeConfig(t Tenant, s addr.Slot, gatewayKey, loftdKey secret.Value, models []byte) error {
+func writeAgentsJSON(w io.Writer, defaultAgent string, terminalToken secret.Value, agents []resolvedAgent) error {
+	var b bytes.Buffer
+	writeStr := func(s string) {
+		raw, _ := json.Marshal(s)
+		b.Write(raw)
+	}
+	b.WriteString(`{"defaultAgent":`)
+	writeStr(defaultAgent)
+	b.WriteString(`,"terminal":{"egressToken":`)
+	if err := terminalToken.WriteJSONString(&b); err != nil {
+		return err
+	}
+	b.WriteString(`},"agents":[`)
+	for i, a := range agents {
+		if i > 0 {
+			b.WriteByte(',')
+		}
+		hosts := a.SignInHosts
+		if hosts == nil {
+			hosts = []string{}
+		}
+		hostsJSON, err := json.Marshal(hosts)
+		if err != nil {
+			return err
+		}
+		b.WriteString(`{"name":`)
+		writeStr(a.Name)
+		b.WriteString(`,"label":`)
+		writeStr(a.Label)
+		b.WriteString(`,"signIn":`)
+		writeStr(string(a.SignIn))
+		b.WriteString(`,"signInHosts":`)
+		b.Write(hostsJSON)
+		b.WriteString(`,"egressToken":`)
+		if err := a.Token.WriteJSONString(&b); err != nil {
+			return err
+		}
+		b.WriteByte('}')
+	}
+	b.WriteString("]}\n")
+	_, err := w.Write(b.Bytes())
+	return err
+}
+
+func (l layout) writeConfig(t Tenant, s addr.Slot, gatewayKey, loftdKey, terminalToken secret.Value, models []byte, defaultAgent string, agents []resolvedAgent) error {
 	dir := l.tenantConfig(t.ID)
 	ident, err := json.Marshal(identityFile{Tenant: t.ID, Email: t.Email, Name: t.Name, Slot: int(s)})
 	if err != nil {
@@ -140,6 +194,9 @@ func (l layout) writeConfig(t Tenant, s addr.Slot, gatewayKey, loftdKey secret.V
 	}{
 		{"identity.json", func(f *os.File) error { _, err := f.Write(append(ident, '\n')); return err }},
 		{"models.json", func(f *os.File) error { _, err := f.Write(models); return err }},
+		{"agents.json", func(f *os.File) error {
+			return writeAgentsJSON(f, defaultAgent, terminalToken, agents)
+		}},
 		{"gateway.env", func(f *os.File) error {
 			if _, err := f.WriteString("LOFT_GATEWAY_KEY="); err != nil {
 				return err

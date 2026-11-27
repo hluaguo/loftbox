@@ -164,6 +164,10 @@ func runEgress(ctx context.Context, log *slog.Logger, args []string) error {
 	if err != nil {
 		return err
 	}
+	idKey, err := secret.ReadFile(cfg.IdentityKeyFile)
+	if err != nil {
+		return err
+	}
 	audit, err := os.OpenFile(cfg.Audit, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o640)
 	if err != nil {
 		return fmt.Errorf("audit log: %w", err)
@@ -174,7 +178,7 @@ func runEgress(ctx context.Context, log *slog.Logger, args []string) error {
 	var resolver net.Resolver
 	dialer := &net.Dialer{Timeout: 10 * time.Second, KeepAlive: 30 * time.Second}
 	pcfg := egressproxy.Config{
-		Policy: policy, Tenants: egressproxy.SlotTenants(cfg.SlotsDir), Audit: audit,
+		Policy: policy, Slots: egressproxy.SlotBindings(cfg.SlotsDir), IdentityKey: idKey, Audit: audit,
 		Resolver: &resolver, Dialer: dialer, HostAddrs: egressproxy.HostAddrs, Log: log,
 	}
 	var binds []addr.Bind
@@ -219,7 +223,7 @@ func runSecrets(_ context.Context, log *slog.Logger, args []string) error {
 	if err := os.MkdirAll(*dir, 0o700); err != nil {
 		return fmt.Errorf("secrets dir: %w", err)
 	}
-	for _, name := range []string{"gateway-admin.token", "egress-policy.token"} {
+	for _, name := range []string{"gateway-admin.token", "egress-policy.token", "egress-identity.key"} {
 		path := filepath.Join(*dir, name)
 		if _, err := os.Stat(path); err == nil {
 			continue
