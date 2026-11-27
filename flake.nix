@@ -77,6 +77,16 @@
     {
       packages = forSystems (pkgs: packagesFor pkgs // { default = (packagesFor pkgs).loftbox; });
 
+      devShells = forSystems (pkgs: {
+        default = pkgs.mkShell {
+          packages = [
+            pkgs.go_1_27
+            pkgs.nodejs_24
+            pkgs.pnpm_12
+          ];
+        };
+      });
+
       nixosModules = {
         host = import ./nix/modules/host { inherit self microvm; };
         guest = import ./nix/modules/guest { inherit self; };
