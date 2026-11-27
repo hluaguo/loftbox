@@ -1,0 +1,287 @@
+package acp
+
+import (
+	"bufio"
+	"bytes"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"regexp"
+	"sort"
+	"strings"
+	"time"
+
+	"loftbox/internal/shared/confined"
+)
+
+var validSessionID = regexp.MustCompile(`^[A-Za-z0-9_-]{1,64}$`)
+
+type SessionMeta struct {
+	ID             string    `json:"id"`
+	Agent          string    `json:"agent"`
+	AgentSessionID string    `json:"agentSessionId"`
+	Title          string    `json:"title"`
+	Created        time.Time `json:"created"`
+	Updated        time.Time `json:"updated"`
+}
+
+type SessionLog struct {
+	Meta          SessionMeta
+	Updates       []json.RawMessage
+	ConfigOptions []json.RawMessage
+	Modes         json.RawMessage
+	Models        json.RawMessage
+}
+
+type storeLine struct {
+	Type           string            `json:"type"`
+	ID             string            `json:"id,omitempty"`
+	Agent          string            `json:"agent,omitempty"`
+	AgentSessionID string            `json:"agentSessionId,omitempty"`
+	Title          string            `json:"title,omitempty"`
+	Created        time.Time         `json:"created,omitempty"`
+	At             time.Time         `json:"at,omitempty"`
+	Update         json.RawMessage   `json:"update,omitempty"`
+	ConfigOptions  []json.RawMessage `json:"configOptions,omitempty"`
+	Modes          json.RawMessage   `json:"modes,omitempty"`
+	Models         json.RawMessage   `json:"models,omitempty"`
+	StopReason     string            `json:"stopReason,omitempty"`
+	Error          string            `json:"error,omitempty"`
+}
+
+type SessionStore struct {
+	root *confined.Root
+}
+
+func NewSessionStore(root *confined.Root) (*SessionStore, error) {
+	if root == nil {
+		return nil, errors.New("nil sessions root")
+	}
+	return &SessionStore{root: root}, nil
+}
+
+func validID(id string) bool {
+	return validSessionID.MatchString(id)
+}
+
+func (s *SessionStore) Create(meta SessionMeta, configOptions []json.RawMessage, modes, models json.RawMessage) error {
+	if !validID(meta.ID) {
+		return fmt.Errorf("invalid session id %q", meta.ID)
+	}
+	f, err := s.root.Create(meta.ID+".jsonl", 0o600)
+	if err != nil {
+		return fmt.Errorf("create session %s: %w", meta.ID, err)
+	}
+	defer f.Close()
+	line := storeLine{
+		Type:           "header",
+		ID:             meta.ID,
+		Agent:          meta.Agent,
+		AgentSessionID: meta.AgentSessionID,
+		Title:          meta.Title,
+		Created:        meta.Created,
+		ConfigOptions:  configOptions,
+		Modes:          modes,
+		Models:         models,
+	}
+	return writeJSONLine(f, line)
+}
+
+func (s *SessionStore) AppendUpdate(id string, at time.Time, update json.RawMessage) error {
+	return s.appendLine(id, storeLine{Type: "update", At: at, Update: update})
+}
+
+func (s *SessionStore) AppendTitle(id string, at time.Time, title string) error {
+	return s.appendLine(id, storeLine{Type: "meta", At: at, Title: title})
+}
+
+func (s *SessionStore) AppendConfig(id string, at time.Time, configOptions []json.RawMessage, modes, models json.RawMessage) error {
+	return s.appendLine(id, storeLine{
+		Type:          "config",
+		At:            at,
+		ConfigOptions: configOptions,
+		Modes:         modes,
+		Models:        models,
+	})
+}
+
+func (s *SessionStore) AppendTurn(id string, at time.Time, stopReason, turnErr string) error {
+	return s.appendLine(id, storeLine{
+		Type:       "turn",
+		At:         at,
+		StopReason: stopReason,
+		Error:      turnErr,
+	})
+}
+
+func (s *SessionStore) appendLine(id string, line storeLine) error {
+	if !validID(id) {
+		return fmt.Errorf("invalid session id %q", id)
+	}
+	f, err := s.root.OpenAppend(id+".jsonl", 0o600)
+	if err != nil {
+		return fmt.Errorf("open session %s: %w", id, err)
+	}
+	defer f.Close()
+	return writeJSONLine(f, line)
+}
+
+func (s *SessionStore) Read(id string) (SessionLog, error) {
+	if !validID(id) {
+		return SessionLog{}, fmt.Errorf("invalid session id %q", id)
+	}
+	f, err := s.root.Open(id + ".jsonl")
+	if err != nil {
+		return SessionLog{}, fmt.Errorf("open session %s: %w", id, err)
+	}
+	defer f.Close()
+
+	var log SessionLog
+	reader := bufio.NewReaderSize(f, 64*1024)
+	first := true
+	for {
+		raw, rerr := reader.ReadBytes('\n')
+		trimmed := bytes.TrimSpace(raw)
+		if len(trimmed) > 0 {
+			var line storeLine
+			if uerr := json.Unmarshal(trimmed, &line); uerr != nil {
+				return SessionLog{}, fmt.Errorf("decode session %s: %w", id, uerr)
+			}
+			if first {
+				if line.Type != "header" {
+					return SessionLog{}, fmt.Errorf("session %s missing header", id)
+				}
+				log.Meta = SessionMeta{
+					ID:             line.ID,
+					Agent:          line.Agent,
+					AgentSessionID: line.AgentSessionID,
+					Title:          line.Title,
+					Created:        line.Created,
+					Updated:        line.Created,
+				}
+				log.ConfigOptions = line.ConfigOptions
+				log.Modes = line.Modes
+				log.Models = line.Models
+				first = false
+			} else {
+				if !line.At.IsZero() && line.At.After(log.Meta.Updated) {
+					log.Meta.Updated = line.At
+				}
+				switch line.Type {
+				case "update":
+					if len(line.Update) > 0 {
+						log.Updates = append(log.Updates, line.Update)
+						applyUpdateState(&log, line.Update)
+					}
+				case "meta":
+					if line.Title != "" {
+						log.Meta.Title = line.Title
+					}
+				case "config":
+					if line.ConfigOptions != nil {
+						log.ConfigOptions = line.ConfigOptions
+					}
+					if len(line.Modes) > 0 {
+						log.Modes = line.Modes
+					}
+					if len(line.Models) > 0 {
+						log.Models = line.Models
+					}
+				}
+			}
+		}
+		if rerr != nil {
+			if errors.Is(rerr, io.EOF) {
+				break
+			}
+			return SessionLog{}, fmt.Errorf("read session %s: %w", id, rerr)
+		}
+	}
+	if first {
+		return SessionLog{}, fmt.Errorf("session %s is empty", id)
+	}
+	if log.Meta.ID == "" {
+		log.Meta.ID = id
+	}
+	return log, nil
+}
+
+func (s *SessionStore) List() ([]SessionMeta, error) {
+	entries, err := s.root.ReadDir(".")
+	if err != nil {
+		return nil, fmt.Errorf("list sessions: %w", err)
+	}
+	var out []SessionMeta
+	for _, entry := range entries {
+		if entry.IsDir() || !strings.HasSuffix(entry.Name, ".jsonl") {
+			continue
+		}
+		id := strings.TrimSuffix(entry.Name, ".jsonl")
+		if !validID(id) {
+			continue
+		}
+		sl, err := s.Read(id)
+		if err != nil {
+			if errors.Is(err, os.ErrNotExist) {
+				continue
+			}
+			return nil, err
+		}
+		out = append(out, sl.Meta)
+	}
+	sort.Slice(out, func(i, j int) bool {
+		if !out[i].Updated.Equal(out[j].Updated) {
+			return out[i].Updated.After(out[j].Updated)
+		}
+		if !out[i].Created.Equal(out[j].Created) {
+			return out[i].Created.After(out[j].Created)
+		}
+		return out[i].ID < out[j].ID
+	})
+	return out, nil
+}
+
+func writeJSONLine(w io.Writer, line storeLine) error {
+	b, err := json.Marshal(line)
+	if err != nil {
+		return fmt.Errorf("marshal session line: %w", err)
+	}
+	b = append(b, '\n')
+	for len(b) > 0 {
+		n, werr := w.Write(b)
+		if werr != nil {
+			return fmt.Errorf("write session line: %w", werr)
+		}
+		b = b[n:]
+	}
+	return nil
+}
+
+func applyUpdateState(log *SessionLog, raw json.RawMessage) {
+	var head struct {
+		SessionUpdate string            `json:"sessionUpdate"`
+		ConfigOptions []json.RawMessage `json:"configOptions"`
+		CurrentModeID string            `json:"currentModeId"`
+	}
+	if err := json.Unmarshal(raw, &head); err != nil {
+		return
+	}
+	switch head.SessionUpdate {
+	case "config_option_update":
+		if head.ConfigOptions != nil {
+			log.ConfigOptions = head.ConfigOptions
+		}
+	case "current_mode_update":
+		if head.CurrentModeID != "" && len(log.Modes) > 0 {
+			var modes map[string]any
+			if err := json.Unmarshal(log.Modes, &modes); err == nil {
+				modes["currentModeId"] = head.CurrentModeID
+				if encoded, err := json.Marshal(modes); err == nil {
+					log.Modes = encoded
+				}
+			}
+		}
+	}
+}

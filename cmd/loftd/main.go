@@ -13,7 +13,10 @@ import (
 	"syscall"
 	"time"
 
+	"loftbox/internal/guest/acp"
 	"loftbox/internal/guest/loftd"
+	"loftbox/internal/guest/mcpsrv"
+	"loftbox/internal/guest/pty"
 	"loftbox/internal/guest/setup"
 	"loftbox/internal/shared/addr"
 	"loftbox/internal/shared/clock"
@@ -23,7 +26,7 @@ import (
 
 func main() {
 	if len(os.Args) < 2 {
-		fmt.Fprintln(os.Stderr, "usage: loftd setup|serve [flags]")
+		fmt.Fprintln(os.Stderr, "usage: loftd setup|serve|computer-mcp|pty [flags]")
 		os.Exit(2)
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
@@ -35,6 +38,10 @@ func main() {
 		err = setup.Run(setup.DefaultPaths(), setup.Chown)
 	case "serve":
 		err = serve(ctx, log, os.Args[2:])
+	case "computer-mcp":
+		err = runComputerMCP(ctx, os.Args[2:])
+	case "pty":
+		err = runPTY(ctx, os.Args[2:])
 	default:
 		err = fmt.Errorf("unknown command %q", os.Args[1])
 	}
@@ -44,6 +51,34 @@ func main() {
 	}
 }
 
+func runComputerMCP(ctx context.Context, args []string) error {
+	fs := flag.NewFlagSet("computer-mcp", flag.ContinueOnError)
+	gate := fs.String("gate", addr.Loopback(addr.CuaGatePort).URL(), "computer-use gate URL")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	return mcpsrv.Run(ctx, os.Stdin, os.Stdout, *gate, httpx.Client(30*time.Second))
+}
+
+func runPTY(ctx context.Context, args []string) error {
+	fs := flag.NewFlagSet("pty", flag.ContinueOnError)
+	shell := fs.String("shell", defaultShell(), "shell executable")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	return pty.Run(ctx, os.Stdin, os.Stdout, *shell)
+}
+
+func defaultShell() string {
+	if sh := os.Getenv("SHELL"); sh != "" {
+		return sh
+	}
+	if info, err := os.Stat("/run/current-system/sw/bin/bash"); err == nil && !info.IsDir() {
+		return "/run/current-system/sw/bin/bash"
+	}
+	return "/bin/sh"
+}
+
 func serve(ctx context.Context, log *slog.Logger, args []string) error {
 	fs := flag.NewFlagSet("serve", flag.ContinueOnError)
 	listen := fs.String("listen", addr.Guest(addr.LoftdPort).String(), "inbound listener")
@@ -51,7 +86,9 @@ func serve(ctx context.Context, log *slog.Logger, args []string) error {
 	run := fs.String("run", "/run/loft", "runtime dir written by loft-setup")
 	workspace := fs.String("workspace", "/var/lib/loft/workspace", "workspace root")
 	state := fs.String("state", "/var/lib/loft", "tenant volume")
-	agent := fs.String("agent", addr.Loopback(addr.AgentPort).URL(), "agent URL")
+	sessions := fs.String("sessions", "/var/lib/loft/sessions", "ACP sessions root")
+	term := fs.String("term", "/run/loft/terminal.sock", "terminal PTY unix socket")
+	self := fs.String("self", "", "path to loftd binary for computer-mcp")
 	cua := fs.String("cua", addr.Loopback(addr.CuaPort).URL(), "cua-computer-server URL")
 	socket := fs.String("vnc", "/run/loft/vnc.sock", "Xvnc unix socket")
 	allow := fs.String("allow", "observe,input", "computer-use kinds to allow")
@@ -67,6 +104,26 @@ func serve(ctx context.Context, log *slog.Logger, args []string) error {
 		return err
 	}
 	defer root.Close()
+	sessRoot, err := confined.Open(*sessions)
+	if err != nil {
+		return fmt.Errorf("sessions root: %w", err)
+	}
+	defer sessRoot.Close()
+	sessStore, err := acp.NewSessionStore(sessRoot)
+	if err != nil {
+		return err
+	}
+	selfBin := *self
+	if selfBin == "" {
+		selfBin, err = os.Executable()
+		if err != nil {
+			return fmt.Errorf("executable path: %w", err)
+		}
+	}
+	gateURL := *gateListen
+	if !strings.Contains(gateURL, "://") {
+		gateURL = "http://" + gateURL
+	}
 	actions, err := os.OpenFile(*state+"/actions.jsonl", os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o640)
 	if err != nil {
 		return fmt.Errorf("actions log: %w", err)
@@ -79,11 +136,43 @@ func serve(ctx context.Context, log *slog.Logger, args []string) error {
 		}
 	}
 	control := &loftd.Control{}
+	mgr, err := acp.NewManager(ctx, acp.Config{
+		Agents:       cfg.Agents.Agents,
+		DefaultAgent: cfg.Agents.DefaultAgent,
+		WorkspaceDir: *workspace,
+		McpServers: []acp.McpServer{{
+			Name:    "computer",
+			Command: selfBin,
+			Args:    []string{"computer-mcp", "-gate", gateURL},
+			Env:     []acp.EnvVar{},
+		}},
+		Sessions: sessStore,
+		Clock:    clock.Real{},
+		Log:      log,
+		OnInput:  control.Input,
+	})
+	if err != nil {
+		return err
+	}
+	termHandler := &pty.Terminal{
+		Socket:  *term,
+		OnInput: control.Input,
+		Clock:   clock.Real{},
+	}
 	client := httpx.Client(30 * time.Second)
 	srv, err := loftd.New(loftd.Config{
-		Tenant: cfg.Identity.Tenant, Key: cfg.Key, Agent: *agent, Cua: *cua, Workspace: root,
-		Desktop: &loftd.Desktop{Socket: *socket, Control: control, Clock: clock.Real{}},
-		Viewer:  loftd.Viewer(), Disk: loftd.StatfsDisk{Path: *state}, Client: client, Log: log,
+		Tenant:      cfg.Identity.Tenant,
+		Key:         cfg.Key,
+		Cua:         *cua,
+		Workspace:   root,
+		ACP:         mgr,
+		Terminal:    termHandler,
+		WorkspaceUI: loftd.WorkspaceUI(),
+		Desktop:     &loftd.Desktop{Socket: *socket, Control: control, Clock: clock.Real{}},
+		Viewer:      loftd.Viewer(),
+		Disk:        loftd.StatfsDisk{Path: *state},
+		Client:      client,
+		Log:         log,
 	})
 	if err != nil {
 		return err

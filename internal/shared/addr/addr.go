@@ -19,7 +19,6 @@ const (
 	StubProviderPort   = 3010
 	HostFwdBase        = 13080
 	LoftdPort          = 3080
-	AgentPort          = 3081
 	CuaPort            = 8000
 	CuaGatePort        = 8001
 	MaxSlots           = 254

@@ -1,6 +1,7 @@
 package setup_test
 
 import (
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"strings"
@@ -16,15 +17,30 @@ var alice = tenant.Derive("https://idp.test", "alice")
 type owners map[string]string
 
 func (o owners) chown(path, user, group string) error {
-	o[strings.TrimSuffix(filepath.Base(path), ".tmp")] = user + ":" + group
+	name := strings.TrimSuffix(filepath.Base(path), ".tmp")
+	rel := path
+	if strings.Contains(path, "/agents/") {
+		rel = "agents/" + name
+	} else {
+		rel = name
+	}
+	o[rel] = user + ":" + group
 	return nil
 }
 
 func fixture(t *testing.T, slot int, nicSlot int) setup.Paths {
 	t.Helper()
 	root := t.TempDir()
-	p := setup.Paths{Config: filepath.Join(root, "etc-loft"), Run: filepath.Join(root, "run"), State: filepath.Join(root, "state"), NetClass: filepath.Join(root, "net"), Hosts: filepath.Join(root, "hosts"), NetworkDir: filepath.Join(root, "network")}
-	for _, d := range []string{p.Config, p.State} {
+	p := setup.Paths{
+		Config:      filepath.Join(root, "etc-loft"),
+		GuestAgents: filepath.Join(root, "etc-loft-guest", "agents.json"),
+		Run:         filepath.Join(root, "run"),
+		State:       filepath.Join(root, "state"),
+		NetClass:    filepath.Join(root, "net"),
+		Hosts:       filepath.Join(root, "hosts"),
+		NetworkDir:  filepath.Join(root, "network"),
+	}
+	for _, d := range []string{p.Config, p.State, filepath.Dir(p.GuestAgents)} {
 		if err := os.MkdirAll(d, 0o755); err != nil {
 			t.Fatal(err)
 		}
@@ -33,7 +49,9 @@ func fixture(t *testing.T, slot int, nicSlot int) setup.Paths {
 		filepath.Join(p.Config, "identity.json"):     `{"tenant":"` + string(alice) + `","email":"a@corp.test","name":"Alice","slot":` + string(rune('0'+slot)) + `}`,
 		filepath.Join(p.Config, "gateway.env"):       "LOFT_GATEWAY_KEY=gw-key-123\n",
 		filepath.Join(p.Config, "loftd.key"):         "loftd-key-456\n",
-		filepath.Join(p.Config, "models.json"):       `[{"id":"m","api":"openai-completions","baseUrl":"http://gateway.internal/v1"}]`,
+		filepath.Join(p.Config, "models.json"):       `[{"id":"m-default","api":"openai-completions","baseUrl":"http://gateway.internal/v1"}]`,
+		filepath.Join(p.Config, "agents.json"):       `{"defaultAgent":"loft","terminal":{"egressToken":"term-tok-9"},"agents":[{"name":"loft","label":"Loft","signIn":"gateway","signInHosts":[],"egressToken":"loft-tok-1"},{"name":"codex","label":"Codex","signIn":"user","signInHosts":["api.openai.com"],"egressToken":"codex-tok-2"}]}`,
+		p.GuestAgents:                                `{"defaultAgent":"loft","agents":{"loft":{"label":"Loft","env":{"EXTRA_GW":"${LOFT_GATEWAY_URL}/v1","EXTRA_KEY":"${LOFT_GATEWAY_KEY}","EXTRA_MODEL":"${LOFT_DEFAULT_MODEL}"}},"codex":{"label":"Codex","env":{"OPENAI_BASE_URL":"${LOFT_GATEWAY_URL}/v1","OPENAI_API_KEY":"${LOFT_GATEWAY_KEY}","CODEX_DISABLE_TELEMETRY":"1"}}}}`,
 		filepath.Join(p.NetClass, "eth0", "address"): "02:00:00:00:00:01\n",
 		filepath.Join(p.NetClass, "eth1", "address"): addr.Slot(nicSlot).MAC() + "\n",
 		filepath.Join(p.NetClass, "lo", "address"):   "00:00:00:00:00:00\n",
@@ -64,15 +82,58 @@ func TestRunWritesGuestRuntime(t *testing.T) {
 	if err := setup.Run(p, own.chown); err != nil {
 		t.Fatal(err)
 	}
-	env := read(t, filepath.Join(p.Run, "agent.env"))
-	for _, want := range []string{"LOFT_GATEWAY_URL=http://gateway.internal\n", "LOFT_GATEWAY_KEY=gw-key-123\n", "LOFT_COMPUTER_CUA_URL=http://127.0.0.1:8001\n", "HTTPS_PROXY=http://gateway.internal:3128\n", "NO_PROXY=localhost,127.0.0.1,gateway.internal\n", "LOFT_MODELS_FILE=" + filepath.Join(p.Run, "models.json")} {
-		if !strings.Contains(env, want) {
-			t.Errorf("agent.env missing %q:\n%s", want, env)
+	loftEnv := read(t, filepath.Join(p.Run, "agents", "loft.env"))
+	for _, want := range []string{
+		"LOFT_GATEWAY_URL=http://gateway.internal\n",
+		"LOFT_GATEWAY_KEY=gw-key-123\n",
+		"LOFT_DEFAULT_MODEL=m-default\n",
+		"EXTRA_GW=http://gateway.internal/v1\n",
+		"EXTRA_KEY=gw-key-123\n",
+		"EXTRA_MODEL=m-default\n",
+		"HTTPS_PROXY=http://loft:loft-tok-1@gateway.internal:3128\n",
+		"NO_PROXY=localhost,127.0.0.1,gateway.internal\n",
+		"LOFT_MODELS_FILE=" + filepath.Join(p.Run, "models.json") + "\n",
+		"HOME=" + filepath.Join(p.State, "agents", "loft") + "\n",
+	} {
+		if !strings.Contains(loftEnv, want) {
+			t.Errorf("loft.env missing %q:\n%s", want, loftEnv)
 		}
 	}
-	if info, _ := os.Stat(filepath.Join(p.Run, "agent.env")); info.Mode().Perm() != 0o600 {
-		t.Fatalf("agent.env mode %v", info.Mode())
+	if strings.Contains(loftEnv, "LOFT_COMPUTER_CUA_URL") {
+		t.Fatalf("loft.env kept LOFT_COMPUTER_CUA_URL:\n%s", loftEnv)
 	}
+	if info, _ := os.Stat(filepath.Join(p.Run, "agents", "loft.env")); info.Mode().Perm() != 0o600 {
+		t.Fatalf("loft.env mode %v", info.Mode())
+	}
+
+	codexEnv := read(t, filepath.Join(p.Run, "agents", "codex.env"))
+	for _, banned := range []string{"LOFT_GATEWAY_URL=", "LOFT_GATEWAY_KEY=", "LOFT_DEFAULT_MODEL=", "OPENAI_BASE_URL=", "OPENAI_API_KEY=", "gw-key-123"} {
+		if strings.Contains(codexEnv, banned) {
+			t.Errorf("user sign-in codex.env leaked %q:\n%s", banned, codexEnv)
+		}
+	}
+	for _, want := range []string{"CODEX_DISABLE_TELEMETRY=1\n", "HTTPS_PROXY=http://codex:codex-tok-2@gateway.internal:3128\n"} {
+		if !strings.Contains(codexEnv, want) {
+			t.Errorf("codex.env missing %q:\n%s", want, codexEnv)
+		}
+	}
+
+	termEnv := read(t, filepath.Join(p.Run, "terminal.env"))
+	for _, want := range []string{"LOFT_GATEWAY_KEY=gw-key-123\n", "HTTP_PROXY=http://terminal:term-tok-9@gateway.internal:3128\n", "HOME=" + filepath.Join(p.State, "terminal") + "\n"} {
+		if !strings.Contains(termEnv, want) {
+			t.Errorf("terminal.env missing %q:\n%s", want, termEnv)
+		}
+	}
+
+	rawAgents := read(t, filepath.Join(p.Run, "agents.json"))
+	if strings.Contains(rawAgents, "loft-tok-1") || strings.Contains(rawAgents, "term-tok-9") {
+		t.Fatalf("runtime agents.json leaked egress tokens: %s", rawAgents)
+	}
+	var ra setup.RuntimeAgents
+	if err := json.Unmarshal([]byte(rawAgents), &ra); err != nil || ra.DefaultAgent != "loft" || len(ra.Agents) != 2 {
+		t.Fatalf("runtime agents.json: %s %v", rawAgents, err)
+	}
+
 	if hosts := read(t, p.Hosts); !strings.Contains(hosts, "10.77.4.1 gateway.internal") {
 		t.Fatalf("hosts %s", hosts)
 	}
@@ -86,7 +147,21 @@ func TestRunWritesGuestRuntime(t *testing.T) {
 	if info, _ := os.Stat(filepath.Join(p.State, "workspace")); info.Mode()&os.ModeSetgid == 0 {
 		t.Fatalf("workspace not setgid: %v", info.Mode())
 	}
-	want := map[string]string{"agent.env": "loft:loft", "loftd.key": "loftd:loftd", "models.json": "root:loft", "workspace": "loft:loftws", "agent": "loft:loft", "actions.jsonl": "loftd:loftd", "xauthority": "computer:computer"}
+	want := map[string]string{
+		"agents/loft.env":  "agent-loft:agent-loft",
+		"agents/codex.env": "agent-codex:agent-codex",
+		"agents/loft":      "agent-loft:agent-loft",
+		"agents/codex":     "agent-codex:agent-codex",
+		"terminal.env":     "loft:loft",
+		"terminal":         "loft:loft",
+		"sessions":         "loftd:loftd",
+		"agents.json":      "root:loftd",
+		"loftd.key":        "loftd:loftd",
+		"models.json":      "root:loftws",
+		"workspace":        "loft:loftws",
+		"actions.jsonl":    "loftd:loftd",
+		"xauthority":       "computer:computer",
+	}
 	for name, owner := range want {
 		if own[name] != owner {
 			t.Errorf("%s owned by %q, want %q", name, own[name], owner)
@@ -100,7 +175,7 @@ func TestRunWritesGuestRuntime(t *testing.T) {
 		t.Fatalf("xauthority: %v %v", info, err)
 	}
 	l, err := setup.LoadLoftd(p.Run)
-	if err != nil || l.Identity.Tenant != alice || !l.Key.EqualString("loftd-key-456") {
+	if err != nil || l.Identity.Tenant != alice || !l.Key.EqualString("loftd-key-456") || l.Agents.DefaultAgent != "loft" || len(l.Agents.Agents) != 2 {
 		t.Fatalf("LoadLoftd: %+v %v", l.Identity, err)
 	}
 }
@@ -110,7 +185,7 @@ func TestRunRefusesAnotherSlotsConfig(t *testing.T) {
 	if err := setup.Run(p, owners{}.chown); err == nil || !strings.Contains(err.Error(), "slot 2") {
 		t.Fatalf("err %v", err)
 	}
-	if _, err := os.Stat(filepath.Join(p.Run, "agent.env")); !os.IsNotExist(err) {
+	if _, err := os.Stat(filepath.Join(p.Run, "terminal.env")); !os.IsNotExist(err) {
 		t.Fatal("wrote runtime files for a mismatched slot")
 	}
 }

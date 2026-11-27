@@ -1,0 +1,337 @@
+package acp
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"net/http"
+	"sync"
+
+	"github.com/coder/websocket"
+)
+
+type wsClientMsg struct {
+	Type      string             `json:"type"`
+	ID        string             `json:"id,omitempty"`
+	SessionID string             `json:"sessionId,omitempty"`
+	Agent     string             `json:"agent,omitempty"`
+	Title     string             `json:"title,omitempty"`
+	Content   json.RawMessage    `json:"content,omitempty"`
+	Prompt    []json.RawMessage  `json:"prompt,omitempty"`
+	RequestID string             `json:"requestId,omitempty"`
+	OptionID  string             `json:"optionId,omitempty"`
+	Outcome   *PermissionOutcome `json:"outcome,omitempty"`
+	ConfigID  string             `json:"configId,omitempty"`
+	Value     string             `json:"value,omitempty"`
+	MethodID  string             `json:"methodId,omitempty"`
+}
+
+func (m wsClientMsg) targetID() string {
+	if m.ID != "" {
+		return m.ID
+	}
+	return m.SessionID
+}
+
+func parsePromptBlocks(content json.RawMessage, legacy []json.RawMessage) ([]json.RawMessage, error) {
+	trimmed := bytes.TrimSpace(content)
+	if len(trimmed) > 0 {
+		switch trimmed[0] {
+		case '[':
+			var blocks []json.RawMessage
+			if err := json.Unmarshal(trimmed, &blocks); err != nil {
+				return nil, errors.New("invalid prompt content array")
+			}
+			return blocks, nil
+		case '"':
+			var text string
+			if err := json.Unmarshal(trimmed, &text); err != nil {
+				return nil, errors.New("invalid prompt content string")
+			}
+			b, err := json.Marshal(map[string]string{"type": "text", "text": text})
+			if err != nil {
+				return nil, err
+			}
+			return []json.RawMessage{b}, nil
+		default:
+			return nil, errors.New("invalid prompt content")
+		}
+	}
+	return legacy, nil
+}
+
+type wsServerMsg struct {
+	Type          string             `json:"type"`
+	ID            string             `json:"id,omitempty"`
+	DefaultAgent  string             `json:"defaultAgent,omitempty"`
+	Agents        []AgentStatus      `json:"agents,omitempty"`
+	Sessions      []SessionSummary   `json:"sessions,omitempty"`
+	Session       *SessionMeta       `json:"session,omitempty"`
+	ConfigOptions []json.RawMessage  `json:"configOptions,omitempty"`
+	Modes         json.RawMessage    `json:"modes,omitempty"`
+	Models        json.RawMessage    `json:"models,omitempty"`
+	Busy          *bool              `json:"busy,omitempty"`
+	Update        json.RawMessage    `json:"update,omitempty"`
+	RequestID     string             `json:"requestId,omitempty"`
+	ToolCall      json.RawMessage    `json:"toolCall,omitempty"`
+	Options       []PermissionOption `json:"options,omitempty"`
+	Status        string             `json:"status,omitempty"`
+	StopReason    string             `json:"stopReason,omitempty"`
+	Error         string             `json:"error,omitempty"`
+	Message       string             `json:"message,omitempty"`
+	Agent         string             `json:"agent,omitempty"`
+	MethodID      string             `json:"methodId,omitempty"`
+	OK            *bool              `json:"ok,omitempty"`
+}
+
+type wsSubscriber struct {
+	attachedSession string
+	mu              sync.Mutex
+	queue           []wsServerMsg
+	notify          chan struct{}
+	closeOnce       sync.Once
+	closed          chan struct{}
+}
+
+func newSubscriber() *wsSubscriber {
+	return &wsSubscriber{
+		notify: make(chan struct{}, 1),
+		closed: make(chan struct{}),
+	}
+}
+
+func (s *wsSubscriber) enqueue(msg wsServerMsg) {
+	s.mu.Lock()
+	select {
+	case <-s.closed:
+		s.mu.Unlock()
+		return
+	default:
+	}
+	s.queue = append(s.queue, msg)
+	s.mu.Unlock()
+	select {
+	case s.notify <- struct{}{}:
+	default:
+	}
+}
+
+func (s *wsSubscriber) popAll() []wsServerMsg {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if len(s.queue) == 0 {
+		return nil
+	}
+	msgs := s.queue
+	s.queue = nil
+	return msgs
+}
+
+func (s *wsSubscriber) close() {
+	s.closeOnce.Do(func() {
+		close(s.closed)
+	})
+}
+
+func (m *Manager) ServeWS(w http.ResponseWriter, r *http.Request) {
+	conn, err := websocket.Accept(w, r, nil)
+	if err != nil {
+		return
+	}
+	defer conn.CloseNow()
+
+	sub := newSubscriber()
+	defer func() {
+		m.Unsubscribe(sub)
+		sub.close()
+	}()
+
+	ctx, cancel := context.WithCancel(r.Context())
+	defer cancel()
+
+	sub.enqueue(wsServerMsg{
+		Type:         "agents",
+		DefaultAgent: m.cfg.DefaultAgent,
+		Agents:       m.Agents(),
+	})
+
+	var writeWG sync.WaitGroup
+	writeWG.Add(1)
+	go func() {
+		defer writeWG.Done()
+		for {
+			msgs := sub.popAll()
+			for _, msg := range msgs {
+				data, merr := json.Marshal(msg)
+				if merr != nil {
+					continue
+				}
+				if werr := conn.Write(ctx, websocket.MessageText, data); werr != nil {
+					cancel()
+					return
+				}
+			}
+			select {
+			case <-sub.notify:
+			case <-ctx.Done():
+				return
+			case <-sub.closed:
+				return
+			}
+		}
+	}()
+
+	for {
+		typ, data, rerr := conn.Read(ctx)
+		if rerr != nil {
+			break
+		}
+		if typ != websocket.MessageText {
+			continue
+		}
+		var req wsClientMsg
+		if uerr := json.Unmarshal(data, &req); uerr != nil {
+			sub.enqueue(wsServerMsg{Type: "error", Message: "invalid json"})
+			continue
+		}
+		m.handleWSMessage(ctx, sub, req)
+	}
+
+	cancel()
+	writeWG.Wait()
+}
+
+func (m *Manager) handleWSMessage(ctx context.Context, sub *wsSubscriber, req wsClientMsg) {
+	sid := req.targetID()
+	switch req.Type {
+	case "sessions.list":
+		sessions, err := m.ListSessions()
+		if err != nil {
+			sub.enqueue(wsServerMsg{Type: "error", Message: err.Error()})
+			return
+		}
+		sub.enqueue(wsServerMsg{Type: "sessions", Sessions: sessions})
+
+	case "session.new":
+		m.touchInput()
+		snap, err := m.NewSession(ctx, req.Agent, req.Title)
+		if err != nil {
+			sub.enqueue(wsServerMsg{Type: "error", Message: err.Error()})
+			return
+		}
+		m.mu.Lock()
+		m.unsubscribeAllLocked(sub)
+		if m.subscribers[snap.Meta.ID] == nil {
+			m.subscribers[snap.Meta.ID] = make(map[*wsSubscriber]struct{})
+		}
+		m.subscribers[snap.Meta.ID][sub] = struct{}{}
+		sub.attachedSession = snap.Meta.ID
+		m.mu.Unlock()
+
+		meta := snap.Meta
+		sub.enqueue(wsServerMsg{
+			Type:          "session",
+			ID:            meta.ID,
+			Session:       &meta,
+			ConfigOptions: snap.ConfigOptions,
+			Modes:         snap.Modes,
+			Models:        snap.Models,
+			Busy:          boolPtr(false),
+		})
+
+	case "session.attach":
+		snap, err := m.AttachSession(sid, sub)
+		if err != nil {
+			sub.enqueue(wsServerMsg{Type: "error", ID: sid, Message: err.Error()})
+			return
+		}
+		meta := snap.Meta
+		sub.enqueue(wsServerMsg{
+			Type:          "session",
+			ID:            meta.ID,
+			Session:       &meta,
+			ConfigOptions: snap.ConfigOptions,
+			Modes:         snap.Modes,
+			Models:        snap.Models,
+			Busy:          boolPtr(snap.Busy),
+		})
+		for _, upd := range snap.Updates {
+			sub.enqueue(wsServerMsg{
+				Type:   "update",
+				ID:     snap.Meta.ID,
+				Update: upd,
+			})
+		}
+		for _, pp := range snap.PendingPerms {
+			sub.enqueue(wsServerMsg{
+				Type:      "permission",
+				ID:        pp.ID,
+				RequestID: pp.RequestID,
+				ToolCall:  pp.ToolCall,
+				Options:   pp.Options,
+			})
+		}
+
+	case "prompt":
+		m.touchInput()
+		blocks, err := parsePromptBlocks(req.Content, req.Prompt)
+		if err != nil {
+			sub.enqueue(wsServerMsg{Type: "error", ID: sid, Message: err.Error()})
+			return
+		}
+		if err := m.StartPrompt(sid, blocks); err != nil {
+			sub.enqueue(wsServerMsg{Type: "error", ID: sid, Message: err.Error()})
+		}
+
+	case "cancel":
+		m.touchInput()
+		if err := m.Cancel(ctx, sid); err != nil {
+			sub.enqueue(wsServerMsg{Type: "error", ID: sid, Message: err.Error()})
+		}
+
+	case "permission":
+		m.touchInput()
+		outcome := PermissionOutcome{Outcome: "cancelled"}
+		if req.Outcome != nil {
+			outcome = *req.Outcome
+		} else if req.OptionID != "" {
+			outcome = PermissionOutcome{Outcome: "selected", OptionID: req.OptionID}
+		}
+		if err := m.ResolvePermission(sid, req.RequestID, outcome); err != nil {
+			sub.enqueue(wsServerMsg{Type: "error", ID: sid, Message: err.Error()})
+		}
+
+	case "config":
+		m.touchInput()
+		if _, err := m.SetConfigOption(ctx, sid, req.ConfigID, req.Value); err != nil {
+			sub.enqueue(wsServerMsg{Type: "error", ID: sid, Message: err.Error()})
+		}
+
+	case "authenticate":
+		m.touchInput()
+		methodID, err := m.Authenticate(ctx, req.Agent, req.MethodID)
+		if err != nil {
+			sub.enqueue(wsServerMsg{Type: "error", Agent: req.Agent, Message: err.Error()})
+			return
+		}
+		agentName := req.Agent
+		if agentName == "" {
+			agentName = m.cfg.DefaultAgent
+		}
+		sub.enqueue(wsServerMsg{
+			Type:     "authenticated",
+			Agent:    agentName,
+			MethodID: methodID,
+			OK:       boolPtr(true),
+		})
+		sub.enqueue(wsServerMsg{
+			Type:         "agents",
+			DefaultAgent: m.cfg.DefaultAgent,
+			Agents:       m.Agents(),
+		})
+
+	default:
+		sub.enqueue(wsServerMsg{Type: "error", Message: "unknown message type"})
+	}
+}
