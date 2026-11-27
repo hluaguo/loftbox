@@ -22,7 +22,10 @@ import (
 
 	"github.com/coder/websocket"
 
+	"loftbox/internal/guest/acp"
 	"loftbox/internal/guest/loftd"
+	"loftbox/internal/guest/pty"
+	"loftbox/internal/guest/setup"
 	"loftbox/internal/shared/addr"
 	"loftbox/internal/shared/clock"
 	"loftbox/internal/shared/confined"
@@ -44,13 +47,26 @@ type fakeVNC struct {
 	shared   []byte
 }
 
-func newFakeVNC(t *testing.T) *fakeVNC {
+func shortSockDir(t *testing.T, prefix string) string {
 	t.Helper()
-	dir, err := os.MkdirTemp("", "vnc")
+	d, err := os.MkdirTemp("", prefix)
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { os.RemoveAll(dir) })
+	if len(d) > 70 {
+		_ = os.RemoveAll(d)
+		d, err = os.MkdirTemp("/tmp", prefix)
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(d) })
+	return d
+}
+
+func newFakeVNC(t *testing.T) *fakeVNC {
+	t.Helper()
+	dir := shortSockDir(t, "vnc-")
 	ln, err := addr.ListenUnix(t.Context(), filepath.Join(dir, "s"))
 	if err != nil {
 		t.Fatal(err)
@@ -114,30 +130,84 @@ func (v *fakeVNC) bytes() []byte {
 }
 
 type env struct {
-	srv      *httptest.Server
-	agentHdr chan http.Header
-	vnc      *fakeVNC
-	control  *loftd.Control
-	ws       string
-	key      string
-	cuaDown  *atomic.Bool
+	srv     *httptest.Server
+	vnc     *fakeVNC
+	control *loftd.Control
+	ws      string
+	key     string
+	cuaDown *atomic.Bool
+}
+
+func startFakeACPAgent(t *testing.T, sockPath string) {
+	t.Helper()
+	ln, err := addr.ListenUnix(t.Context(), sockPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = ln.Close() })
+	go func() {
+		for {
+			c, err := ln.Accept()
+			if err != nil {
+				return
+			}
+			go func(c net.Conn) {
+				defer c.Close()
+				r := bufio.NewReader(c)
+				for {
+					line, rerr := r.ReadBytes('\n')
+					trimmed := bytes.TrimSpace(line)
+					if len(trimmed) > 0 {
+						var msg struct {
+							ID     json.RawMessage `json:"id"`
+							Method string          `json:"method"`
+						}
+						if json.Unmarshal(trimmed, &msg) == nil && len(bytes.TrimSpace(msg.ID)) > 0 {
+							var res any = map[string]any{}
+							switch msg.Method {
+							case "initialize":
+								res = map[string]any{"protocolVersion": 1, "agentCapabilities": map[string]any{"loadSession": true}}
+							case "session/new":
+								res = map[string]any{"sessionId": "agent-s1", "configOptions": []any{}}
+							case "session/prompt":
+								res = map[string]any{"stopReason": "end_turn"}
+							}
+							b, _ := json.Marshal(map[string]any{"jsonrpc": "2.0", "id": msg.ID, "result": res})
+							_, _ = c.Write(append(b, '\n'))
+						}
+					}
+					if rerr != nil {
+						return
+					}
+				}
+			}(c)
+		}
+	}()
+}
+
+func startFakeTerminal(t *testing.T, sockPath string) {
+	t.Helper()
+	ln, err := addr.ListenUnix(t.Context(), sockPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = ln.Close() })
+	go func() {
+		for {
+			c, err := ln.Accept()
+			if err != nil {
+				return
+			}
+			go func(c net.Conn) {
+				defer c.Close()
+				_ = pty.Run(t.Context(), c, c, "/bin/sh")
+			}(c)
+		}
+	}()
 }
 
 func newEnv(t *testing.T) *env {
 	t.Helper()
-	hdrs := make(chan http.Header, 10)
-	agent := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		switch r.URL.Path {
-		case "/healthz":
-			w.WriteHeader(200)
-		case "/busy":
-			fmt.Fprint(w, `{"busy":true}`)
-		default:
-			hdrs <- r.Header.Clone()
-			fmt.Fprintf(w, "agent %s", r.URL.Path)
-		}
-	}))
-	t.Cleanup(agent.Close)
 	cuaDown := &atomic.Bool{}
 	cua := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if cuaDown.Load() {
@@ -152,6 +222,10 @@ func newEnv(t *testing.T) *env {
 	if err := os.Mkdir(ws, 0o755); err != nil {
 		t.Fatal(err)
 	}
+	sessDir := filepath.Join(base, "sessions")
+	if err := os.Mkdir(sessDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
 	if err := os.WriteFile(filepath.Join(base, "secret"), []byte("outside"), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -163,19 +237,58 @@ func newEnv(t *testing.T) *env {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { root.Close() })
+	sessRoot, err := confined.Open(sessDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { sessRoot.Close() })
+	sessStore, err := acp.NewSessionStore(sessRoot)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sockDir := shortSockDir(t, "loftd-")
+	agentSock := filepath.Join(sockDir, "loft.sock")
+	startFakeACPAgent(t, agentSock)
+	termSock := filepath.Join(sockDir, "term.sock")
+	startFakeTerminal(t, termSock)
+
 	vnc := newFakeVNC(t)
 	control := &loftd.Control{}
+	mgr, err := acp.NewManager(t.Context(), acp.Config{
+		Agents: []setup.RuntimeAgent{{
+			Name:   "loft",
+			Label:  "Loft",
+			SignIn: "gateway",
+			Socket: agentSock,
+		}},
+		DefaultAgent: "loft",
+		WorkspaceDir: ws,
+		Sessions:     sessStore,
+		Clock:        clock.Real{},
+		OnInput:      control.Input,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
 	s, err := loftd.New(loftd.Config{
-		Tenant: alice, Key: secret.New([]byte("loftd-key")), Agent: agent.URL, Cua: cua.URL, Workspace: root,
-		Desktop: &loftd.Desktop{Socket: vnc.ln.Addr().String(), Control: control, Clock: clock.Real{}},
-		Viewer:  fstest.MapFS{"index.html": {Data: []byte("novnc")}}, Disk: fixedDisk{}, Client: httpx.Client(2 * time.Second),
+		Tenant:      alice,
+		Key:         secret.New([]byte("loftd-key")),
+		Cua:         cua.URL,
+		Workspace:   root,
+		ACP:         mgr,
+		Terminal:    &pty.Terminal{Socket: termSock, OnInput: control.Input, Clock: clock.Real{}},
+		WorkspaceUI: fstest.MapFS{"index.html": {Data: []byte("loftbox workspace")}},
+		Desktop:     &loftd.Desktop{Socket: vnc.ln.Addr().String(), Control: control, Clock: clock.Real{}},
+		Viewer:      fstest.MapFS{"index.html": {Data: []byte("novnc")}},
+		Disk:        fixedDisk{},
+		Client:      httpx.Client(2 * time.Second),
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
 	srv := httptest.NewServer(s.Handler())
 	t.Cleanup(srv.Close)
-	return &env{srv: srv, agentHdr: hdrs, vnc: vnc, control: control, ws: ws, key: "loftd-key", cuaDown: cuaDown}
+	return &env{srv: srv, vnc: vnc, control: control, ws: ws, key: "loftd-key", cuaDown: cuaDown}
 }
 
 func (e *env) req(t *testing.T, method, path, body string, creds bool) (*http.Response, string) {
@@ -199,45 +312,85 @@ func (e *env) req(t *testing.T, method, path, body string, creds bool) (*http.Re
 
 func TestCredentials(t *testing.T) {
 	e := newEnv(t)
-	for _, c := range []struct{ tenant, key string }{{"", ""}, {string(alice), "wrong"}, {"t_bbbbbbbbbbbbbbbb", "loftd-key"}} {
-		req, _ := http.NewRequestWithContext(t.Context(), "GET", e.srv.URL+"/status", nil)
-		req.Header.Set("X-Loftbox-Tenant", c.tenant)
-		req.Header.Set("X-Loftbox-Key", c.key)
-		resp, err := e.srv.Client().Do(req)
-		if err != nil {
-			t.Fatal(err)
-		}
-		resp.Body.Close()
-		if resp.StatusCode != 401 {
-			t.Errorf("tenant %q key %q: %d", c.tenant, c.key, resp.StatusCode)
+	for _, p := range []string{"/status", "/acp/ws", "/terminal/ws", "/"} {
+		for _, c := range []struct{ tenant, key string }{{"", ""}, {string(alice), "wrong"}, {"t_bbbbbbbbbbbbbbbb", "loftd-key"}} {
+			req, _ := http.NewRequestWithContext(t.Context(), "GET", e.srv.URL+p, nil)
+			req.Header.Set("X-Loftbox-Tenant", c.tenant)
+			req.Header.Set("X-Loftbox-Key", c.key)
+			resp, err := e.srv.Client().Do(req)
+			if err != nil {
+				t.Fatal(err)
+			}
+			resp.Body.Close()
+			if resp.StatusCode != 401 {
+				t.Errorf("%s tenant %q key %q: %d", p, c.tenant, c.key, resp.StatusCode)
+			}
 		}
 	}
-	resp, body := e.req(t, "GET", "/sessions", "", true)
-	if resp.StatusCode != 200 || body != "agent /sessions" {
-		t.Fatalf("proxy: %d %s", resp.StatusCode, body)
-	}
-	hdr := <-e.agentHdr
-	for name := range hdr {
-		if strings.HasPrefix(strings.ToLower(name), "x-loftbox-") {
-			t.Fatalf("agent received %s", name)
-		}
+	resp, body := e.req(t, "GET", "/", "", true)
+	if resp.StatusCode != 200 || body != "loftbox workspace" {
+		t.Fatalf("workspace ui: %d %q", resp.StatusCode, body)
 	}
 }
 
-func TestStatus(t *testing.T) {
+func TestStatusAndInputs(t *testing.T) {
 	e := newEnv(t)
 	_, body := e.req(t, "GET", "/status", "", true)
 	var st map[string]json.RawMessage
 	if err := json.Unmarshal([]byte(body), &st); err != nil {
 		t.Fatal(err)
 	}
-	for _, k := range []string{"ready", "busy", "agent", "desktop", "cua", "disk"} {
+	for _, k := range []string{"ready", "busy", "lastInput", "agents", "desktop", "cua", "disk"} {
 		if _, ok := st[k]; !ok {
 			t.Fatalf("status missing %s: %s", k, body)
 		}
 	}
-	if string(st["ready"]) != "true" || string(st["busy"]) != "true" || !strings.Contains(string(st["desktop"]), `"running":true`) || string(st["disk"]) != `{"usedBytes":10,"totalBytes":100}` || string(st["cua"]) != `{"ok":true}` {
+	if string(st["ready"]) != "true" || string(st["busy"]) != "false" || !strings.Contains(string(st["agents"]), `"name":"loft"`) || !strings.Contains(string(st["desktop"]), `"running":true`) || string(st["disk"]) != `{"usedBytes":10,"totalBytes":100}` || string(st["cua"]) != `{"ok":true}` {
 		t.Fatalf("status %s", body)
+	}
+
+	hdr := http.Header{"X-Loftbox-Tenant": {string(alice)}, "X-Loftbox-Key": {e.key}}
+	acpWS, _, err := websocket.Dial(t.Context(), "ws"+strings.TrimPrefix(e.srv.URL, "http")+"/acp/ws", &websocket.DialOptions{
+		HTTPClient: httpx.Client(5 * time.Second),
+		HTTPHeader: hdr,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer acpWS.CloseNow()
+	_, _, _ = acpWS.Read(t.Context())
+	if err := acpWS.Write(t.Context(), websocket.MessageText, []byte(`{"type":"session.new","agent":"loft"}`)); err != nil {
+		t.Fatal(err)
+	}
+	_, _, err = acpWS.Read(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if e.control.LastInput().IsZero() {
+		t.Fatal("/acp/ws session.new did not record input")
+	}
+
+	termWS, _, err := websocket.Dial(t.Context(), "ws"+strings.TrimPrefix(e.srv.URL, "http")+"/terminal/ws", &websocket.DialOptions{
+		HTTPClient: httpx.Client(5 * time.Second),
+		HTTPHeader: hdr,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer termWS.CloseNow()
+	prev := e.control.LastInput()
+	if err := termWS.Write(t.Context(), websocket.MessageText, []byte(`{"type":"input","data":"echo ok\n"}`)); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, "terminal output", func() bool {
+		return e.control.LastInput().After(prev)
+	})
+	_, body2 := e.req(t, "GET", "/status", "", true)
+	var parsed struct {
+		LastInput int64 `json:"lastInput"`
+	}
+	if err := json.Unmarshal([]byte(body2), &parsed); err != nil || parsed.LastInput == 0 {
+		t.Fatalf("expected non-zero lastInput in /status, got %s (%v)", body2, err)
 	}
 }
 
