@@ -8,7 +8,7 @@ State of `main` at the move from the macOS laptop (8 GB RAM, short on disk) to a
 
 - **Host:** `loftbox` (portal, gateway, egress proxy, secrets, `qemu-args`), the NixOS host module, slot networking, Caddy and Dex for dev.
 - **Guest:** `loftd` and `setup`, plus the guest module. One guest evaluation serves every slot, and per-slot QEMU args come at runtime from `loftbox qemu-args`.
-- **Agent:** `loft-agent` (TypeScript on pi-ai 1.6.1) with tests and a gateway end-to-end test covering all three wire formats.
+- **Agent:** `loft-agent` (TypeScript on pi-ai 1.6.1) with tests and a gateway end-to-end test covering all three wire formats. It still serves its own HTTP UI; PRODUCT.md §7.4–7.5 now specify ACP instead (open item 5).
 - **Lint:** `loftbox-vet` (Go analyzers) and `loft-oxlint` (oxlint 1.95 with landmines, eslint-plugin-solid and `loftbox-guard`), with one exemptions file.
 - **Tooling:** `loftdev` (lint, check, gen prices, slots, dev VM, SSH init/deploy/rollback/secrets).
 
@@ -50,16 +50,22 @@ Last verified on the old machine:
    - The cause was that python-xlib ignores `FamilyWild` Xauthority entries; setup now also writes a `FamilyLocal` entry for the hostname.
    - `/status` now carries each failed probe's `error`, so a failure explains itself.
    - Then check `/files/`, and that a stock Cua client can take a screenshot through the gate on `:8001`.
-5. **Build the `web/` apps** (PRODUCT.md §2.1, §12): portal, admin, desktop (noVNC), workspace and shared.
+5. **Move agents to ACP** (PRODUCT.md §7.3–7.5). The protocol is ACP v1 (JSON-RPC over stdio). There is no official Go SDK, so `loftd`'s client is first-party; `loft-agent` and `web/workspace` use `@agentclientprotocol/sdk`.
+   - Guest module: `guest.agents.<name>` and `defaultAgent` with assertions, the per-agent socket and templated service units, `/run/loft/agents/<name>.env` rendered by setup, `loft-terminal.socket`, and the firewall without `3081`.
+   - `loftd`: the ACP client over the agent sockets, `/acp/ws`, session logs in `/var/lib/loft/sessions/`, `busy` from in-flight turns, `loftd computer-mcp`, `loftd pty` and `/terminal/ws`, and drop the `3081` reverse proxy.
+   - `loft-agent`: `acp` subcommand on stdio, computer tools from MCP instead of `LOFT_COMPUTER_CUA_URL`, `mode` and `model` config options, `loadSession`, `usage_update`; remove the HTTP server, REST and SSE.
+   - `examples/agents/`: Claude Code (`@agentclientprotocol/claude-agent-acp`) and Codex (`@agentclientprotocol/codex-acp`) profiles, each with `signInHosts` and provider-hosted tools off by default, checked against the gateway with the stub provider.
+   - Admin policy: the Agents page and `portal.db` agent policy written into the config share at bind; hosted-tool types and prices per key in the gateway, metered from provider usage; egress allowing `signInHosts` for tenants with a `user` sign-in agent.
+6. **Build the `web/` apps** (PRODUCT.md §2.1, §12): portal, admin, desktop (noVNC), workspace and shared.
    - **Already there:** `web/` is a pnpm workspace, and `web/shared` (`@loftbox/shared`) depends on `solid-js` and `@solidjs/web` ^2.0.4 plus [UI SDK](https://ui-sdk.dev/docs) (`@ui-sdk/solid`, `@ui-sdk/core` 0.1.0-beta.17). It has only a `package.json` so far.
    - **Design system first:** Tailwind CSS, but apps use only the Loftbox design system in `web/shared` (theme tokens plus components built on UI SDK). Extend `no-raw-colors` to ban Tailwind palette classes and arbitrary values outside `web/shared`, and lint CSS files too, not just strings in JS/TS.
    - **Tests:** Vitest with happy-dom for component tests and browser mode (headless Chromium) for popups, focus and layout. UI SDK documents jsdom; if happy-dom breaks its behaviours, switch the whole suite to jsdom rather than mixing per file.
-   - **Each app:** a Vite single-page app (no SolidStart or server rendering), built in its own Nix derivation. The Go-served ones are embedded with `go:embed` (`go.nix` already takes a `webDist` param), and `loft-agent` serves the workspace app via `LOFT_AGENT_UI`. `loft-oxlint` already scopes its rules to `web/<app>/{src,test}`.
+   - **Each app:** a Vite single-page app (no SolidStart or server rendering), built in its own Nix derivation and embedded with `go:embed` (`go.nix` already takes a `webDist` param); `web/workspace` goes into `loftd` and speaks the `/acp/ws` protocol (PRODUCT.md §7.5). `loft-oxlint` already scopes its rules to `web/<app>/{src,test}`.
    - **Vite:** every app config needs `optimizeDeps: { exclude: ["@ui-sdk/core"] }`, or ui-sdk components throw in development. Enforce it with a check rather than prose.
    - **Agent skill:** the `ui-sdk` skill is in `.agents/skills/ui-sdk`, pinned in `skills-lock.json`. Where it conflicts with this repo (it allows occasional comments and `test.fails`), the repo's rules and lint win.
-6. **Add `loftdev web <app>`:** a Vite dev server against a local backend and the stub provider.
-7. **Implement `loftdev check host`** (PRODUCT.md §14), which `loftdev up` can now run against. `check host --real` repeats the gateway check against a real LLM provider (an OpenAI or Anthropic API key, not the stub) to prove prompt caching end to end; it's optional and needs whatever key the operator has.
-8. **Deploy guard:** implement "never reformat a disk labelled `loftbox-data`" (PRODUCT.md §11).
+7. **Add `loftdev web <app>`:** a Vite dev server against a local backend and the stub provider.
+8. **Implement `loftdev check host`** (PRODUCT.md §14), which `loftdev up` can now run against. `check host --real` repeats the gateway check against a real LLM provider (an OpenAI or Anthropic API key, not the stub) to prove prompt caching end to end; it's optional and needs whatever key the operator has.
+9. **Deploy guard:** implement "never reformat a disk labelled `loftbox-data`" (PRODUCT.md §11).
 
 ## Settled since the move
 
