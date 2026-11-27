@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/tls"
+	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -12,6 +13,8 @@ import (
 	"net/http/httptest"
 	"net/netip"
 	"net/url"
+	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
@@ -25,6 +28,8 @@ import (
 )
 
 var alice = tenant.Derive("https://idp.test", "alice")
+
+var bob = tenant.Derive("https://idp.test", "bob")
 
 type staticPolicy struct {
 	p  egressproxy.Policy
@@ -94,7 +99,7 @@ type env struct {
 	httpSrv  *httptest.Server
 }
 
-func setup(t *testing.T, policy egressproxy.PolicySource, slot *addr.Slot) *env {
+func setup(t *testing.T, policy egressproxy.PolicySource, slot *addr.Slot, opts ...func(*egressproxy.Config)) *env {
 	t.Helper()
 	tlsSrv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { fmt.Fprint(w, "tls ok") }))
 	httpSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -108,26 +113,32 @@ func setup(t *testing.T, policy egressproxy.PolicySource, slot *addr.Slot) *env 
 		"203.0.113.10:80":  httpSrv.Listener.Addr().String(),
 	}}
 	audit := &syncBuffer{}
-	p := egressproxy.New(egressproxy.Config{
+	cfg := egressproxy.Config{
 		Policy: policy,
 		Tenants: func(s addr.Slot) (tenant.ID, bool) {
 			return alice, s == 0
 		},
 		Audit: audit,
 		Resolver: fakeResolver{
-			"good.test":     {good},
-			"www.good.test": {good},
-			"evil.test":     {good},
-			"rebind.test":   {good, netip.MustParseAddr("10.1.2.3")},
-			"metadata.test": {netip.MustParseAddr("169.254.169.254")},
-			"lan.test":      {netip.MustParseAddr("192.168.1.10")},
-			"self.test":     {netip.MustParseAddr("198.51.100.7")},
+			"good.test":         {good},
+			"www.good.test":     {good},
+			"evil.test":         {good},
+			"api.openai.com":    {good},
+			"api.anthropic.com": {good},
+			"rebind.test":       {good, netip.MustParseAddr("10.1.2.3")},
+			"metadata.test":     {netip.MustParseAddr("169.254.169.254")},
+			"lan.test":          {netip.MustParseAddr("192.168.1.10")},
+			"self.test":         {netip.MustParseAddr("198.51.100.7")},
 		},
 		Dialer:      dialer,
 		HostAddrs:   func() []netip.Addr { return []netip.Addr{netip.MustParseAddr("198.51.100.7")} },
 		HelloWait:   2 * time.Second,
 		DefaultSlot: slot,
-	})
+	}
+	for _, opt := range opts {
+		opt(&cfg)
+	}
+	p := egressproxy.New(cfg)
 	srv := httptest.NewServer(p)
 	t.Cleanup(srv.Close)
 	u, err := url.Parse(srv.URL)
@@ -137,11 +148,19 @@ func setup(t *testing.T, policy egressproxy.PolicySource, slot *addr.Slot) *env 
 	return &env{proxyURL: u, audit: audit, dialer: dialer, tlsSrv: tlsSrv, httpSrv: httpSrv}
 }
 
-func (e *env) client(serverName string) *http.Client {
+func (e *env) clientWithProxyUser(serverName, ident, token string) *http.Client {
 	tr := httpx.Transport()
-	tr.Proxy = http.ProxyURL(e.proxyURL)
+	u := *e.proxyURL
+	if ident != "" {
+		u.User = url.UserPassword(ident, token)
+	}
+	tr.Proxy = http.ProxyURL(&u)
 	tr.TLSClientConfig = &tls.Config{InsecureSkipVerify: true, ServerName: serverName}
 	return httpx.ClientFor(tr, 5*time.Second)
+}
+
+func (e *env) client(serverName string) *http.Client {
+	return e.clientWithProxyUser(serverName, "", "")
 }
 
 var slot0 = addr.Slot(0)
@@ -326,5 +345,172 @@ func TestGatewayPolicyFailsClosedAndRefreshes(t *testing.T) {
 	}
 	if p, _ := gp.Policy(); p.Mode != "denylist" {
 		t.Fatal("bad refresh replaced the last good policy")
+	}
+}
+
+func basicToken(ident, tok string) string {
+	return "Basic " + base64.StdEncoding.EncodeToString([]byte(ident+":"+tok))
+}
+
+func hmacString(key secret.Value, id tenant.ID, ident string) string {
+	var buf bytes.Buffer
+	_, _ = key.HMAC(string(id), ident).WriteTo(&buf)
+	return buf.String()
+}
+
+func TestAgentIdentityAndAuth(t *testing.T) {
+	idKey := secret.New([]byte("egress-identity-key"))
+	e := setup(t, denylist(), &slot0, func(c *egressproxy.Config) { c.IdentityKey = idKey })
+
+	c := e.clientWithProxyUser("good.test", "loft", hmacString(idKey, alice, "loft"))
+	resp, err := c.Get("https://good.test/")
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	c.CloseIdleConnections()
+	waitEvents(t, e.audit, 1)
+
+	req, _ := http.NewRequestWithContext(t.Context(), http.MethodGet, "http://good.test/plain", nil)
+	req.Header.Set("Proxy-Authorization", basicToken("terminal", hmacString(idKey, alice, "terminal")))
+	resp, err = e.client("").Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+
+	reqForged, _ := http.NewRequestWithContext(t.Context(), http.MethodGet, "http://good.test/forged", nil)
+	reqForged.Header.Set("Proxy-Authorization", basicToken("loft", hmacString(idKey, bob, "loft")))
+	resp, err = e.client("").Do(reqForged)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+
+	reqAnon, _ := http.NewRequestWithContext(t.Context(), http.MethodGet, "http://good.test/anon", nil)
+	resp, err = e.client("").Do(reqAnon)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+
+	evs := waitEvents(t, e.audit, 4)
+	if evs[0].Identity != "loft" || evs[1].Identity != "terminal" || evs[2].Identity != "guest" || evs[3].Identity != "guest" {
+		t.Fatalf("identities = [%s, %s, %s, %s]", evs[0].Identity, evs[1].Identity, evs[2].Identity, evs[3].Identity)
+	}
+}
+
+func TestPerAgentRulesAndSignInHosts(t *testing.T) {
+	idKey := secret.New([]byte("egress-identity-key"))
+	slotCfg := func(s addr.Slot) (egressproxy.SlotBinding, bool) {
+		if s != 0 {
+			return egressproxy.SlotBinding{}, false
+		}
+		return egressproxy.SlotBinding{
+			Tenant: alice,
+			Agents: map[string]egressproxy.AgentBinding{
+				"codex":  {SignIn: "user", SignInHosts: []string{"api.openai.com"}},
+				"claude": {SignIn: "gateway", SignInHosts: []string{"api.anthropic.com"}},
+			},
+		}, true
+	}
+
+	allowPolicy := staticPolicy{
+		p: egressproxy.Policy{
+			Mode:          "allowlist",
+			ProviderHosts: []string{"api.openai.com", "api.anthropic.com"},
+			Rules: []egressproxy.Rule{
+				{Host: "good.test", Action: "allow", Agent: "loft"},
+			},
+		},
+		ok: true,
+	}
+	e := setup(t, allowPolicy, &slot0, func(c *egressproxy.Config) {
+		c.IdentityKey = idKey
+		c.Slots = slotCfg
+	})
+
+	cLoft := e.clientWithProxyUser("good.test", "loft", hmacString(idKey, alice, "loft"))
+	if resp, err := cLoft.Get("https://good.test/"); err != nil {
+		t.Fatalf("loft good.test: %v", err)
+	} else {
+		resp.Body.Close()
+	}
+	cLoft.CloseIdleConnections()
+	waitEvents(t, e.audit, 1)
+	if resp, err := e.clientWithProxyUser("good.test", "codex", hmacString(idKey, alice, "codex")).Get("https://good.test/"); err == nil {
+		resp.Body.Close()
+		t.Fatal("codex bypassed per-agent allowlist rule")
+	}
+
+	cCodex := e.clientWithProxyUser("api.openai.com", "codex", hmacString(idKey, alice, "codex"))
+	if resp, err := cCodex.Get("https://api.openai.com/"); err != nil {
+		t.Fatalf("codex user signIn host: %v", err)
+	} else {
+		resp.Body.Close()
+	}
+	cCodex.CloseIdleConnections()
+	waitEvents(t, e.audit, 3)
+	for _, tc := range []struct {
+		ident string
+		host  string
+	}{
+		{"loft", "api.openai.com"},
+		{"terminal", "api.openai.com"},
+		{"", "api.openai.com"},
+		{"claude", "api.anthropic.com"},
+	} {
+		tok := ""
+		if tc.ident != "" {
+			tok = hmacString(idKey, alice, tc.ident)
+		}
+		if resp, err := e.clientWithProxyUser(tc.host, tc.ident, tok).Get("https://" + tc.host + "/"); err == nil {
+			resp.Body.Close()
+			t.Fatalf("%q reached %s without user signIn", tc.ident, tc.host)
+		}
+	}
+
+	evs := waitEvents(t, e.audit, 7)
+	if evs[2].Action != "allow" || evs[2].Identity != "codex" || evs[2].Host != "api.openai.com" || evs[2].BytesDown == 0 {
+		t.Fatalf("codex signIn audit = %+v", evs[2])
+	}
+	if evs[6].Action != "deny" || evs[6].Identity != "claude" || evs[6].Reason != "provider_host" {
+		t.Fatalf("claude gateway signIn audit = %+v", evs[6])
+	}
+
+	denyPolicy := denylist(egressproxy.Rule{Host: "evil.test", Action: "deny", Agent: "loft"})
+	e2 := setup(t, denyPolicy, &slot0, func(c *egressproxy.Config) {
+		c.IdentityKey = idKey
+		c.Slots = slotCfg
+	})
+	if resp, err := e2.clientWithProxyUser("evil.test", "loft", hmacString(idKey, alice, "loft")).Get("https://evil.test/"); err == nil {
+		resp.Body.Close()
+		t.Fatal("loft bypassed per-agent deny rule")
+	}
+	cCodex2 := e2.clientWithProxyUser("evil.test", "codex", hmacString(idKey, alice, "codex"))
+	if resp, err := cCodex2.Get("https://evil.test/"); err != nil {
+		t.Fatalf("loft deny rule blocked codex: %v", err)
+	} else {
+		resp.Body.Close()
+	}
+	cCodex2.CloseIdleConnections()
+}
+
+func TestSlotBindingsReadsAgentsJSON(t *testing.T) {
+	dir := t.TempDir()
+	cfgDir := filepath.Join(dir, "0", "config")
+	if err := os.MkdirAll(cfgDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(cfgDir, "identity.json"), []byte(`{"tenant":"`+string(alice)+`"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(cfgDir, "agents.json"), []byte(`{"defaultAgent":"codex","agents":[{"name":"codex","signIn":"user","signInHosts":["api.openai.com"]}]}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	fn := egressproxy.SlotBindings(dir)
+	b, ok := fn(addr.Slot(0))
+	if !ok || b.Tenant != alice || b.Agents["codex"].SignIn != "user" || len(b.Agents["codex"].SignInHosts) != 1 || b.Agents["codex"].SignInHosts[0] != "api.openai.com" {
+		t.Fatalf("slot binding = %+v ok=%v", b, ok)
 	}
 }

@@ -2,6 +2,9 @@ package secret_test
 
 import (
 	"bytes"
+	"crypto/hmac"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"net/http"
@@ -114,5 +117,27 @@ func TestSetBasicAuthEscapes(t *testing.T) {
 	user, pass, ok := r.BasicAuth()
 	if !ok || user != "client%3Aid" || pass != "p%40ss%3Aw%2Frd" {
 		t.Fatalf("basic auth %q %q %v", user, pass, ok)
+	}
+}
+
+func TestHMACAndWriteJSONString(t *testing.T) {
+	key := secret.New([]byte("egress-identity-secret"))
+	tok := key.HMAC("t_abc", "loft")
+	mac := hmac.New(sha256.New, []byte("egress-identity-secret"))
+	mac.Write([]byte("t_abc\x00loft"))
+	want := hex.EncodeToString(mac.Sum(nil))
+	if !tok.EqualString(want) {
+		t.Fatal("HMAC mismatch")
+	}
+	if tok.Equal(key.HMAC("t_abc", "terminal")) || tok.Equal(key.HMAC("t_other", "loft")) {
+		t.Fatal("HMAC did not distinguish inputs")
+	}
+	var buf bytes.Buffer
+	if err := tok.WriteJSONString(&buf); err != nil {
+		t.Fatal(err)
+	}
+	var decoded string
+	if err := json.Unmarshal(buf.Bytes(), &decoded); err != nil || decoded != want {
+		t.Fatalf("WriteJSONString = %s (%v)", buf.String(), err)
 	}
 }

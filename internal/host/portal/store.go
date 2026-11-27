@@ -3,6 +3,7 @@ package portal
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"time"
@@ -49,6 +50,18 @@ CREATE TABLE IF NOT EXISTS events (
 	detail TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS events_ts ON events (ts);
+CREATE TABLE IF NOT EXISTS agent_policies (
+	agent TEXT PRIMARY KEY,
+	tenants TEXT NOT NULL,
+	sign_in TEXT NOT NULL CHECK (sign_in IN ('gateway', 'user'))
+);
+CREATE TABLE IF NOT EXISTS agent_overrides (
+	agent TEXT NOT NULL,
+	tenant TEXT NOT NULL REFERENCES tenants (id) ON DELETE CASCADE,
+	enabled INTEGER,
+	sign_in TEXT CHECK (sign_in IS NULL OR sign_in IN ('gateway', 'user')),
+	PRIMARY KEY (agent, tenant)
+);
 `
 
 type Role string
@@ -298,4 +311,126 @@ func (s *store) events(ctx context.Context, limit int) ([]Event, error) {
 		out = append(out, e)
 	}
 	return out, rows.Err()
+}
+
+func (s *store) seedAgentPolicy(ctx context.Context, name string, p AgentPolicy) error {
+	raw, err := json.Marshal(p.Tenants)
+	if err != nil {
+		return fmt.Errorf("encode agent policy %s: %w", name, err)
+	}
+	if _, err := s.db.ExecContext(ctx, `INSERT INTO agent_policies (agent, tenants, sign_in) VALUES (?, ?, ?) ON CONFLICT (agent) DO NOTHING`,
+		name, string(raw), p.SignIn); err != nil {
+		return fmt.Errorf("seed agent policy %s: %w", name, err)
+	}
+	return nil
+}
+
+func (s *store) putAgentPolicy(ctx context.Context, name string, p AgentPolicy) error {
+	raw, err := json.Marshal(p.Tenants)
+	if err != nil {
+		return fmt.Errorf("encode agent policy %s: %w", name, err)
+	}
+	if _, err := s.db.ExecContext(ctx, `INSERT INTO agent_policies (agent, tenants, sign_in) VALUES (?, ?, ?) ON CONFLICT (agent) DO UPDATE SET tenants = excluded.tenants, sign_in = excluded.sign_in`,
+		name, string(raw), p.SignIn); err != nil {
+		return fmt.Errorf("put agent policy %s: %w", name, err)
+	}
+	return nil
+}
+
+func (s *store) agentPolicies(ctx context.Context) (map[string]AgentPolicy, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT agent, tenants, sign_in FROM agent_policies`)
+	if err != nil {
+		return nil, fmt.Errorf("list agent policies: %w", err)
+	}
+	defer rows.Close()
+	out := map[string]AgentPolicy{}
+	for rows.Next() {
+		var name, scopeJSON string
+		var signIn SignInMode
+		if err := rows.Scan(&name, &scopeJSON, &signIn); err != nil {
+			return nil, fmt.Errorf("scan agent policy: %w", err)
+		}
+		var scope TenantScope
+		if err := json.Unmarshal([]byte(scopeJSON), &scope); err != nil {
+			return nil, fmt.Errorf("agent policy %s scope: %w", name, err)
+		}
+		out[name] = AgentPolicy{Tenants: scope, SignIn: signIn}
+	}
+	return out, rows.Err()
+}
+
+func (s *store) agentOverrides(ctx context.Context, agentName string) ([]AgentOverride, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT tenant, enabled, sign_in FROM agent_overrides WHERE agent = ? ORDER BY tenant`, agentName)
+	if err != nil {
+		return nil, fmt.Errorf("list agent overrides %s: %w", agentName, err)
+	}
+	defer rows.Close()
+	out := []AgentOverride{}
+	for rows.Next() {
+		var o AgentOverride
+		var enabled sql.NullBool
+		var signIn sql.NullString
+		if err := rows.Scan(&o.Tenant, &enabled, &signIn); err != nil {
+			return nil, fmt.Errorf("scan agent override: %w", err)
+		}
+		if enabled.Valid {
+			v := enabled.Bool
+			o.Enabled = &v
+		}
+		if signIn.Valid {
+			o.SignIn = SignInMode(signIn.String)
+		}
+		out = append(out, o)
+	}
+	return out, rows.Err()
+}
+
+func (s *store) agentOverridesForTenant(ctx context.Context, id tenant.ID) (map[string]AgentOverride, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT agent, enabled, sign_in FROM agent_overrides WHERE tenant = ?`, id)
+	if err != nil {
+		return nil, fmt.Errorf("tenant agent overrides: %w", err)
+	}
+	defer rows.Close()
+	out := map[string]AgentOverride{}
+	for rows.Next() {
+		var agentName string
+		var enabled sql.NullBool
+		var signIn sql.NullString
+		if err := rows.Scan(&agentName, &enabled, &signIn); err != nil {
+			return nil, fmt.Errorf("scan agent override: %w", err)
+		}
+		o := AgentOverride{Tenant: id}
+		if enabled.Valid {
+			v := enabled.Bool
+			o.Enabled = &v
+		}
+		if signIn.Valid {
+			o.SignIn = SignInMode(signIn.String)
+		}
+		out[agentName] = o
+	}
+	return out, rows.Err()
+}
+
+func (s *store) putAgentOverride(ctx context.Context, agentName string, o AgentOverride) error {
+	var enabled sql.NullBool
+	if o.Enabled != nil {
+		enabled = sql.NullBool{Bool: *o.Enabled, Valid: true}
+	}
+	var signIn sql.NullString
+	if o.SignIn != "" {
+		signIn = sql.NullString{String: string(o.SignIn), Valid: true}
+	}
+	if _, err := s.db.ExecContext(ctx, `INSERT INTO agent_overrides (agent, tenant, enabled, sign_in) VALUES (?, ?, ?, ?) ON CONFLICT (agent, tenant) DO UPDATE SET enabled = excluded.enabled, sign_in = excluded.sign_in`,
+		agentName, o.Tenant, enabled, signIn); err != nil {
+		return fmt.Errorf("put agent override %s: %w", agentName, err)
+	}
+	return nil
+}
+
+func (s *store) deleteAgentOverride(ctx context.Context, agentName string, id tenant.ID) error {
+	if _, err := s.db.ExecContext(ctx, `DELETE FROM agent_overrides WHERE agent = ? AND tenant = ?`, agentName, id); err != nil {
+		return fmt.Errorf("delete agent override %s: %w", agentName, err)
+	}
+	return nil
 }

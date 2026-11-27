@@ -2,11 +2,13 @@ package secret
 
 import (
 	"bytes"
+	"crypto/hmac"
 	"crypto/rand"
 	"crypto/sha256"
 	"crypto/subtle"
 	"encoding/base64"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -90,6 +92,17 @@ func (v Value) Hash() string {
 	return hex.EncodeToString(sum[:])
 }
 
+func (v Value) HMAC(parts ...string) Value {
+	mac := hmac.New(sha256.New, v.b)
+	for i, part := range parts {
+		if i > 0 {
+			_, _ = mac.Write([]byte{0})
+		}
+		_, _ = io.WriteString(mac, part)
+	}
+	return Value{b: []byte(hex.EncodeToString(mac.Sum(nil)))}
+}
+
 func (v Value) SetHeader(h http.Header, name, prefix string) {
 	h.Set(name, prefix+string(v.b))
 }
@@ -102,6 +115,15 @@ func (v Value) SetBasicAuth(h http.Header, user string) {
 func (v Value) WriteTo(w io.Writer) (int64, error) {
 	n, err := w.Write(v.b)
 	return int64(n), err
+}
+
+func (v Value) WriteJSONString(w io.Writer) error {
+	data, err := json.Marshal(string(v.b))
+	if err != nil {
+		return err
+	}
+	_, err = w.Write(data)
+	return err
 }
 
 func (v Value) WriteFile(path string, perm os.FileMode) error {

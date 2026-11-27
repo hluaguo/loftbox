@@ -16,6 +16,7 @@ import (
 type Rule struct {
 	Host   string `json:"host"`
 	Action string `json:"action"`
+	Agent  string `json:"agent,omitempty"`
 }
 
 type Policy struct {
@@ -38,13 +39,18 @@ func matches(pattern, host string) bool {
 	return pattern == host
 }
 
-func (p Policy) decide(host string) (string, string) {
+func (p Policy) decide(host, identity string, signInHosts []string) (string, string) {
 	if host == "localhost" || !strings.Contains(host, ".") && !isIP(host) {
 		return deny, "internal_host"
 	}
 	for _, s := range internalSuffixes {
 		if strings.HasSuffix(host, s) {
 			return deny, "internal_host"
+		}
+	}
+	for _, pattern := range signInHosts {
+		if matches(strings.ToLower(pattern), host) {
+			return allow, "sign_in_host"
 		}
 	}
 	for _, provider := range p.ProviderHosts {
@@ -54,7 +60,7 @@ func (p Policy) decide(host string) (string, string) {
 	}
 	allowed := false
 	for _, r := range p.Rules {
-		if !matches(r.Host, host) {
+		if (r.Agent != "" && r.Agent != identity) || !matches(r.Host, host) {
 			continue
 		}
 		if r.Action == deny {

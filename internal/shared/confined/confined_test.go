@@ -165,3 +165,30 @@ func TestReadDirInfoIgnoresWorkingDirectory(t *testing.T) {
 	}
 	t.Fatalf("sub entries %+v", sub)
 }
+
+func TestOpenAppend(t *testing.T) {
+	root, _, _ := setup(t)
+	for _, chunk := range []string{"one\n", "two\n"} {
+		f, err := root.OpenAppend("sub/log.jsonl", 0o600)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := f.WriteString(chunk); err != nil {
+			f.Close()
+			t.Fatal(err)
+		}
+		f.Close()
+	}
+	f, err := root.Open("sub/log.jsonl")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	data, _ := io.ReadAll(f)
+	if string(data) != "one\ntwo\n" {
+		t.Fatalf("OpenAppend = %q", data)
+	}
+	if _, err := root.OpenAppend("rel-link", 0o600); err == nil {
+		t.Fatal("OpenAppend followed symlink escape")
+	}
+}

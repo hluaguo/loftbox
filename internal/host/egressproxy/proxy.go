@@ -3,15 +3,16 @@ package egressproxy
 import (
 	"bufio"
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"io"
 	"log/slog"
 	"net"
 	"net/http"
 	"net/netip"
 	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"sync"
@@ -22,8 +23,11 @@ import (
 	"loftbox/internal/shared/clock"
 	"loftbox/internal/shared/httpx"
 	"loftbox/internal/shared/metrics"
+	"loftbox/internal/shared/secret"
 	"loftbox/internal/shared/tenant"
 )
+
+const identityGuest = "guest"
 
 var blocked = []netip.Prefix{
 	netip.MustParsePrefix("0.0.0.0/8"),
@@ -55,9 +59,20 @@ type Dialer interface {
 	DialContext(ctx context.Context, network, address string) (net.Conn, error)
 }
 
+type AgentBinding struct {
+	SignIn      string
+	SignInHosts []string
+}
+
+type SlotBinding struct {
+	Tenant tenant.ID
+	Agents map[string]AgentBinding
+}
+
 type Event struct {
 	TS        time.Time `json:"ts"`
 	Tenant    tenant.ID `json:"tenant"`
+	Identity  string    `json:"identity"`
 	Method    string    `json:"method"`
 	Host      string    `json:"host"`
 	Port      int       `json:"port"`
@@ -70,6 +85,8 @@ type Event struct {
 type Config struct {
 	Policy      PolicySource
 	Tenants     func(addr.Slot) (tenant.ID, bool)
+	Slots       func(addr.Slot) (SlotBinding, bool)
+	IdentityKey secret.Value
 	Audit       io.Writer
 	Resolver    Resolver
 	Dialer      Dialer
@@ -107,23 +124,53 @@ func New(cfg Config) *Proxy {
 	return &Proxy{cfg: cfg, decisions: cfg.Metrics.Counter("loftbox_egress_decisions_total", "Egress proxy decisions by action and reason.", "action", "reason")}
 }
 
-func (p *Proxy) tenant(r *http.Request) (tenant.ID, bool) {
+func (p *Proxy) slotBinding(r *http.Request) (SlotBinding, bool) {
 	local, ok := r.Context().Value(http.LocalAddrContextKey).(net.Addr)
 	if !ok {
-		return "", false
+		return SlotBinding{}, false
 	}
 	ap, err := netip.ParseAddrPort(local.String())
 	if err != nil {
-		return "", false
+		return SlotBinding{}, false
 	}
 	slot, ok := addr.SlotForHostIP(ap.Addr())
 	if !ok && p.cfg.DefaultSlot != nil && ap.Addr().IsLoopback() {
 		slot, ok = *p.cfg.DefaultSlot, true
 	}
 	if !ok {
-		return "", false
+		return SlotBinding{}, false
 	}
-	return p.cfg.Tenants(slot)
+	if p.cfg.Slots != nil {
+		return p.cfg.Slots(slot)
+	}
+	if p.cfg.Tenants != nil {
+		if id, ok := p.cfg.Tenants(slot); ok {
+			return SlotBinding{Tenant: id}, true
+		}
+	}
+	return SlotBinding{}, false
+}
+
+func (p *Proxy) identify(r *http.Request, id tenant.ID) string {
+	if p.cfg.IdentityKey.IsZero() {
+		return identityGuest
+	}
+	auth := r.Header.Get("Proxy-Authorization")
+	if len(auth) < 6 || !strings.EqualFold(auth[:6], "Basic ") {
+		return identityGuest
+	}
+	raw, err := base64.StdEncoding.DecodeString(strings.TrimSpace(auth[6:]))
+	if err != nil {
+		return identityGuest
+	}
+	ident, tok, ok := strings.Cut(string(raw), ":")
+	if !ok || ident == "" || ident == identityGuest {
+		return identityGuest
+	}
+	if !p.cfg.IdentityKey.HMAC(string(id), ident).EqualString(tok) {
+		return identityGuest
+	}
+	return ident
 }
 
 func (p *Proxy) audit(e Event) {
@@ -140,15 +187,20 @@ func (p *Proxy) audit(e Event) {
 }
 
 func (p *Proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
-	ev := Event{TS: p.cfg.Clock.Now().UTC(), Method: r.Method}
-	id, ok := p.tenant(r)
+	ev := Event{TS: p.cfg.Clock.Now().UTC(), Identity: identityGuest, Method: r.Method}
+	binding, ok := p.slotBinding(r)
 	if !ok {
 		ev.Action, ev.Reason = deny, "unknown_slot"
 		p.audit(ev)
 		http.Error(w, "egress proxy: no tenant is bound to this slot", http.StatusForbidden)
 		return
 	}
-	ev.Tenant = id
+	ev.Tenant = binding.Tenant
+	ev.Identity = p.identify(r, binding.Tenant)
+	var signInHosts []string
+	if agent, ok := binding.Agents[ev.Identity]; ok && agent.SignIn == "user" {
+		signInHosts = agent.SignInHosts
+	}
 	target := r.Host
 	defaultPort := 443
 	if r.Method != http.MethodConnect {
@@ -160,7 +212,7 @@ func (p *Proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		target, defaultPort = r.URL.Host, 80
 	}
-	host, port, reason := p.check(target, defaultPort)
+	host, port, reason := p.check(target, defaultPort, ev.Identity, signInHosts)
 	ev.Host, ev.Port = host, port
 	if reason != "" {
 		ev.Action, ev.Reason = deny, reason
@@ -182,7 +234,7 @@ func (p *Proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	p.forward(w, r, upstream, &ev)
 }
 
-func (p *Proxy) check(target string, defaultPort int) (string, int, string) {
+func (p *Proxy) check(target string, defaultPort int, identity string, signInHosts []string) (string, int, string) {
 	host, portText, err := net.SplitHostPort(target)
 	if err != nil {
 		host, portText = target, strconv.Itoa(defaultPort)
@@ -202,7 +254,7 @@ func (p *Proxy) check(target string, defaultPort int) (string, int, string) {
 	if !ok {
 		return host, port, "no_policy"
 	}
-	if action, reason := policy.decide(host); action != allow {
+	if action, reason := policy.decide(host, identity, signInHosts); action != allow {
 		return host, port, reason
 	}
 	return host, port, ""
@@ -365,19 +417,37 @@ func (p *Proxy) forward(w http.ResponseWriter, r *http.Request, upstream net.Con
 	p.audit(*ev)
 }
 
-func SlotTenants(slotsDir string) func(addr.Slot) (tenant.ID, bool) {
-	return func(s addr.Slot) (tenant.ID, bool) {
-		data, err := os.ReadFile(fmt.Sprintf("%s/%d/config/identity.json", slotsDir, int(s)))
+func SlotBindings(slotsDir string) func(addr.Slot) (SlotBinding, bool) {
+	return func(s addr.Slot) (SlotBinding, bool) {
+		cfgDir := filepath.Join(slotsDir, strconv.Itoa(int(s)), "config")
+		data, err := os.ReadFile(filepath.Join(cfgDir, "identity.json"))
 		if err != nil {
-			return "", false
+			return SlotBinding{}, false
 		}
 		var ident struct {
 			Tenant tenant.ID `json:"tenant"`
 		}
-		if json.Unmarshal(data, &ident) != nil {
-			return "", false
+		if json.Unmarshal(data, &ident) != nil || ident.Tenant == "" {
+			return SlotBinding{}, false
 		}
-		return ident.Tenant, ident.Tenant != ""
+		binding := SlotBinding{Tenant: ident.Tenant, Agents: map[string]AgentBinding{}}
+		if raw, err := os.ReadFile(filepath.Join(cfgDir, "agents.json")); err == nil {
+			var doc struct {
+				Agents []struct {
+					Name        string   `json:"name"`
+					SignIn      string   `json:"signIn"`
+					SignInHosts []string `json:"signInHosts"`
+				} `json:"agents"`
+			}
+			if json.Unmarshal(raw, &doc) == nil {
+				for _, a := range doc.Agents {
+					if a.Name != "" {
+						binding.Agents[a.Name] = AgentBinding{SignIn: a.SignIn, SignInHosts: a.SignInHosts}
+					}
+				}
+			}
+		}
+		return binding, true
 	}
 }
 

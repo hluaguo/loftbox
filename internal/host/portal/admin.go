@@ -8,6 +8,7 @@ import (
 	"io"
 	"net/http"
 	"os"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -127,6 +128,159 @@ func (s *Server) adminDeleteTenant(w http.ResponseWriter, r *http.Request, _ Ses
 	w.WriteHeader(http.StatusNoContent)
 }
 
+type adminAgentView struct {
+	Name        string          `json:"name"`
+	Label       string          `json:"label"`
+	SignInHosts []string        `json:"signInHosts,omitempty"`
+	Policy      AgentPolicy     `json:"policy"`
+	Overrides   []AgentOverride `json:"overrides"`
+}
+
+type adminAgentsView struct {
+	DefaultAgent string           `json:"defaultAgent"`
+	Agents       []adminAgentView `json:"agents"`
+}
+
+func (s *Server) agentView(r *http.Request, name string, policies map[string]AgentPolicy) (adminAgentView, error) {
+	cfg := s.cfg.Agents[name]
+	policy, ok := policies[name]
+	if !ok {
+		policy = cfg.Policy
+	}
+	overrides, err := s.store.agentOverrides(r.Context(), name)
+	if err != nil {
+		return adminAgentView{}, err
+	}
+	return adminAgentView{
+		Name:        name,
+		Label:       cfg.Label,
+		SignInHosts: cfg.SignInHosts,
+		Policy:      policy,
+		Overrides:   overrides,
+	}, nil
+}
+
+func (s *Server) adminAgents(w http.ResponseWriter, r *http.Request, _ Session) {
+	policies, err := s.store.agentPolicies(r.Context())
+	if err != nil {
+		httpx.Error(w, http.StatusInternalServerError, "agent policies unavailable")
+		return
+	}
+	names := make([]string, 0, len(s.cfg.Agents))
+	for name := range s.cfg.Agents {
+		names = append(names, name)
+	}
+	slices.Sort(names)
+	out := adminAgentsView{DefaultAgent: s.cfg.DefaultAgent, Agents: make([]adminAgentView, 0, len(names))}
+	for _, name := range names {
+		view, err := s.agentView(r, name, policies)
+		if err != nil {
+			httpx.Error(w, http.StatusInternalServerError, "agent overrides unavailable")
+			return
+		}
+		out.Agents = append(out.Agents, view)
+	}
+	httpx.WriteJSON(w, http.StatusOK, out)
+}
+
+func (s *Server) adminPutAgent(w http.ResponseWriter, r *http.Request, _ Session) {
+	name := r.PathValue("agent")
+	if _, ok := s.cfg.Agents[name]; !ok {
+		httpx.Error(w, http.StatusNotFound, "no such agent")
+		return
+	}
+	var p AgentPolicy
+	if err := httpx.DecodeJSON(r.Body, &p, 1<<20); err != nil {
+		httpx.Error(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	if err := p.Validate(); err != nil {
+		httpx.Error(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	if err := s.store.putAgentPolicy(r.Context(), name, p); err != nil {
+		httpx.Error(w, http.StatusInternalServerError, "save failed")
+		return
+	}
+	policies, err := s.store.agentPolicies(r.Context())
+	if err != nil {
+		httpx.Error(w, http.StatusInternalServerError, "agent policies unavailable")
+		return
+	}
+	view, err := s.agentView(r, name, policies)
+	if err != nil {
+		httpx.Error(w, http.StatusInternalServerError, "agent overrides unavailable")
+		return
+	}
+	httpx.WriteJSON(w, http.StatusOK, view)
+}
+
+type agentOverrideReq struct {
+	Enabled *bool      `json:"enabled"`
+	SignIn  SignInMode `json:"signIn"`
+}
+
+func (s *Server) adminPutAgentOverride(w http.ResponseWriter, r *http.Request, _ Session) {
+	name := r.PathValue("agent")
+	if _, ok := s.cfg.Agents[name]; !ok {
+		httpx.Error(w, http.StatusNotFound, "no such agent")
+		return
+	}
+	id, ok := pathTenant(w, r)
+	if !ok {
+		return
+	}
+	if _, err := s.store.tenant(r.Context(), id); errors.Is(err, errNotFound) {
+		httpx.Error(w, http.StatusNotFound, "no such tenant")
+		return
+	} else if err != nil {
+		httpx.Error(w, http.StatusInternalServerError, "lookup failed")
+		return
+	}
+	var req agentOverrideReq
+	if err := httpx.DecodeJSON(r.Body, &req, 1<<16); err != nil {
+		httpx.Error(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	o := AgentOverride{Tenant: id, Enabled: req.Enabled, SignIn: req.SignIn}
+	if err := o.Validate(); err != nil {
+		httpx.Error(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	if err := s.store.putAgentOverride(r.Context(), name, o); err != nil {
+		httpx.Error(w, http.StatusInternalServerError, "save failed")
+		return
+	}
+	policies, err := s.store.agentPolicies(r.Context())
+	if err != nil {
+		httpx.Error(w, http.StatusInternalServerError, "agent policies unavailable")
+		return
+	}
+	view, err := s.agentView(r, name, policies)
+	if err != nil {
+		httpx.Error(w, http.StatusInternalServerError, "agent overrides unavailable")
+		return
+	}
+	httpx.WriteJSON(w, http.StatusOK, view)
+}
+
+func (s *Server) adminDeleteAgentOverride(w http.ResponseWriter, r *http.Request, _ Session) {
+	name := r.PathValue("agent")
+	if _, ok := s.cfg.Agents[name]; !ok {
+		httpx.Error(w, http.StatusNotFound, "no such agent")
+		return
+	}
+	id, ok := pathTenant(w, r)
+	if !ok {
+		return
+	}
+	if err := s.store.deleteAgentOverride(r.Context(), name, id); err != nil {
+		httpx.Error(w, http.StatusInternalServerError, "delete failed")
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
 func (s *Server) adminEvents(w http.ResponseWriter, r *http.Request, _ Session) {
 	events, err := s.store.events(r.Context(), 500)
 	if err != nil {
@@ -193,11 +347,12 @@ func tail(path string, n int) ([][]byte, error) {
 }
 
 var gatewayAdminPaths = map[string][]string{
-	"models":   {http.MethodGet},
-	"defaults": {http.MethodGet, http.MethodPut},
-	"egress":   {http.MethodGet, http.MethodPut},
-	"requests": {http.MethodGet},
-	"keys":     {http.MethodGet},
+	"models":       {http.MethodGet},
+	"defaults":     {http.MethodGet, http.MethodPut},
+	"egress":       {http.MethodGet, http.MethodPut},
+	"hosted-tools": {http.MethodGet},
+	"requests":     {http.MethodGet},
+	"keys":         {http.MethodGet},
 }
 
 func (s *Server) adminGateway(w http.ResponseWriter, r *http.Request, _ Session) {
@@ -206,6 +361,7 @@ func (s *Server) adminGateway(w http.ResponseWriter, r *http.Request, _ Session)
 	methods := gatewayAdminPaths[head]
 	switch {
 	case head == "prices" && rest != "" && !strings.Contains(rest, "/") && (r.Method == http.MethodPut || r.Method == http.MethodDelete):
+	case head == "hosted-tools" && rest != "" && !strings.Contains(rest, "/") && (r.Method == http.MethodPut || r.Method == http.MethodDelete):
 	case head == "keys" && rest != "" && !strings.Contains(rest, "/") && (r.Method == http.MethodGet || r.Method == http.MethodPatch):
 		if _, err := tenant.Parse(rest); err != nil {
 			httpx.Error(w, http.StatusBadRequest, err.Error())
@@ -220,10 +376,5 @@ func (s *Server) adminGateway(w http.ResponseWriter, r *http.Request, _ Session)
 }
 
 func containsMethod(methods []string, m string) bool {
-	for _, x := range methods {
-		if x == m {
-			return true
-		}
-	}
-	return false
+	return slices.Contains(methods, m)
 }

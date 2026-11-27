@@ -90,9 +90,19 @@ func New(ctx context.Context, cfg Config, deps Deps) (*Server, error) {
 	if err != nil {
 		return nil, fmt.Errorf("gateway admin token: %w", err)
 	}
+	egressKey, err := secret.ReadFile(cfg.EgressIdentityKeyFile)
+	if err != nil {
+		return nil, fmt.Errorf("egress identity key: %w", err)
+	}
 	st, err := openStore(ctx, cfg.DB)
 	if err != nil {
 		return nil, err
+	}
+	for name, agent := range cfg.Agents {
+		if err := st.seedAgentPolicy(ctx, name, agent.Policy); err != nil {
+			st.close()
+			return nil, err
+		}
 	}
 	pub, _ := url.Parse(cfg.PublicURL)
 	ws, _ := url.Parse(cfg.WorkspaceURL)
@@ -120,24 +130,27 @@ func New(ctx context.Context, cfg Config, deps Deps) (*Server, error) {
 		s.providers[name] = &oidcProvider{name: name, cfg: pc, secret: sec, client: deps.HTTP, redirect: cfg.PublicURL + "/callback"}
 	}
 	s.mgr = &manager{
-		capacity:     cfg.Capacity,
-		vms:          map[tenant.ID]*vm{},
-		slots:        map[addr.Slot]tenant.ID{},
-		layout:       layout{root: cfg.StateDir},
-		units:        deps.Units,
-		imager:       deps.Imager,
-		prober:       deps.Prober,
-		gateway:      s.gateway,
-		store:        st,
-		clock:        deps.Clock,
-		log:          deps.Log,
-		stateMiB:     cfg.StateMiB,
-		idleTimeout:  cfg.IdleTimeout.Duration,
-		readyTimeout: cfg.ReadyTimeout.Duration,
-		pollEvery:    deps.PollEvery,
-		slotGauge:    reg.Gauge("loftbox_portal_slots", "Slots by state.", "state"),
-		wakeTime:     reg.Counter("loftbox_portal_wake_seconds_total", "Summed time from bind to loftd ready."),
-		failures:     reg.Counter("loftbox_portal_vm_failures_total", "VMs that failed to become ready or to bind."),
+		capacity:       cfg.Capacity,
+		vms:            map[tenant.ID]*vm{},
+		slots:          map[addr.Slot]tenant.ID{},
+		layout:         layout{root: cfg.StateDir},
+		units:          deps.Units,
+		imager:         deps.Imager,
+		prober:         deps.Prober,
+		gateway:        s.gateway,
+		store:          st,
+		clock:          deps.Clock,
+		log:            deps.Log,
+		stateMiB:       cfg.StateMiB,
+		idleTimeout:    cfg.IdleTimeout.Duration,
+		readyTimeout:   cfg.ReadyTimeout.Duration,
+		pollEvery:      deps.PollEvery,
+		egressIdentity: egressKey,
+		defaultAgent:   cfg.DefaultAgent,
+		agents:         cfg.Agents,
+		slotGauge:      reg.Gauge("loftbox_portal_slots", "Slots by state.", "state"),
+		wakeTime:       reg.Counter("loftbox_portal_wake_seconds_total", "Summed time from bind to loftd ready."),
+		failures:       reg.Counter("loftbox_portal_vm_failures_total", "VMs that failed to become ready or to bind."),
 	}
 	if err := s.mgr.rebuild(ctx); err != nil {
 		st.close()
@@ -186,6 +199,10 @@ func (s *Server) Handler() http.Handler {
 	portal.HandleFunc("GET /api/admin/tenants", s.withAdmin(s.adminTenants))
 	portal.HandleFunc("POST /api/admin/tenants/{tenant}/{action}", s.withAdmin(s.adminTenantAction))
 	portal.HandleFunc("DELETE /api/admin/tenants/{tenant}", s.withAdmin(s.adminDeleteTenant))
+	portal.HandleFunc("GET /api/admin/agents", s.withAdmin(s.adminAgents))
+	portal.HandleFunc("PUT /api/admin/agents/{agent}", s.withAdmin(s.adminPutAgent))
+	portal.HandleFunc("PUT /api/admin/agents/{agent}/tenants/{tenant}", s.withAdmin(s.adminPutAgentOverride))
+	portal.HandleFunc("DELETE /api/admin/agents/{agent}/tenants/{tenant}", s.withAdmin(s.adminDeleteAgentOverride))
 	portal.HandleFunc("GET /api/admin/events", s.withAdmin(s.adminEvents))
 	portal.HandleFunc("GET /api/admin/egress-audit", s.withAdmin(s.adminEgressAudit))
 	portal.HandleFunc("/api/admin/gateway/{path...}", s.withAdmin(s.adminGateway))

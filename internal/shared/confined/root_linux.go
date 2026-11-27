@@ -63,6 +63,10 @@ func (r *Root) Create(name string, perm fs.FileMode) (*os.File, error) {
 	return r.openat(name, unix.O_WRONLY|unix.O_CREAT|unix.O_TRUNC, uint32(perm.Perm()))
 }
 
+func (r *Root) OpenAppend(name string, perm fs.FileMode) (*os.File, error) {
+	return r.openat(name, unix.O_WRONLY|unix.O_CREAT|unix.O_APPEND, uint32(perm.Perm()))
+}
+
 func (r *Root) Stat(name string) (fs.FileInfo, error) {
 	f, err := r.openat(name, unix.O_PATH, 0)
 	if err != nil {

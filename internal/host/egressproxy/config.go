@@ -7,13 +7,14 @@ import (
 )
 
 type FileConfig struct {
-	Slots          int    `json:"slots"`
-	GatewayControl string `json:"gatewayControl"`
-	TokenFile      string `json:"tokenFile"`
-	Audit          string `json:"audit"`
-	SlotsDir       string `json:"slotsDir"`
-	Loopback       string `json:"loopback,omitempty"`
-	LoopbackSlot   *int   `json:"loopbackSlot,omitempty"`
+	Slots           int    `json:"slots"`
+	GatewayControl  string `json:"gatewayControl"`
+	TokenFile       string `json:"tokenFile"`
+	IdentityKeyFile string `json:"identityKeyFile"`
+	Audit           string `json:"audit"`
+	SlotsDir        string `json:"slotsDir"`
+	Loopback        string `json:"loopback,omitempty"`
+	LoopbackSlot    *int   `json:"loopbackSlot,omitempty"`
 }
 
 func LoadConfig(path string) (FileConfig, error) {
