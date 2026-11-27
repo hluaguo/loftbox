@@ -271,6 +271,15 @@ let
           storeOnDisk = true;
           storeDiskType = "erofs";
           extraArgsScript = "${lib.getExe cfg.package} qemu-args -slots ${stateDir}/slots";
+          qemu.machineOpts = lib.mkIf pkgs.stdenv.hostPlatform.isx86_64 {
+            accel = "kvm:tcg";
+            mem-merge = "on";
+            acpi = "on";
+            pit = "off";
+            pic = "off";
+            pcie = "on";
+            usb = "off";
+          };
         };
       }
     ];
@@ -478,6 +487,10 @@ in
       {
         assertion = lib.all (p: !(lib.hasPrefix "/nix/store" p.clientSecretFile)) (lib.attrValues cfg.oidc.providers);
         message = "OIDC client secrets must not be in the Nix store (P7).";
+      }
+      {
+        assertion = !pkgs.stdenv.hostPlatform.isx86_64 || (guestSystem.config.microvm.qemu.machineOpts.pcie or "off") == "on";
+        message = "Guest QEMU microvm must enable pcie=on so loftbox qemu-args PCI virtio devices can attach.";
       }
     ];
 
