@@ -1,44 +1,32 @@
 import path from "node:path";
-import { parseArgs } from "node:util";
-
+import { serveAcp } from "./acp.ts";
 import { Agent } from "./agent.ts";
-import { loadEnv } from "./config.ts";
 import { Workspace } from "./confined/index.ts";
+import { loadEnv } from "./config.ts";
 import { gatewayModels, loadModels } from "./models.ts";
-import { serve } from "./server.ts";
 import { Store } from "./store.ts";
-import { Cua } from "./tools/computer.ts";
 
-const usage = "usage: loft-agent serve --listen 127.0.0.1:3081";
+const usage = "usage: loft-agent acp";
 
-async function main(argv: string[]): Promise<void> {
-  const [command, ...rest] = argv;
-  if (command !== "serve") throw new Error(usage);
-  const { values } = parseArgs({ args: rest, options: { listen: { type: "string", default: "127.0.0.1:3081" } } });
-  const listen = values.listen;
-  const sep = listen.lastIndexOf(":");
-  const host = listen.slice(0, sep);
-  const port = Number(listen.slice(sep + 1));
-  if (host !== "127.0.0.1" || !Number.isInteger(port)) throw new Error(`--listen must be 127.0.0.1:<port>, got ${listen}`);
+async function main(): Promise<void> {
+  const [cmd] = process.argv.slice(2);
+  if (cmd !== "acp") {
+    process.stderr.write(`${usage}\n`);
+    process.exitCode = 2;
+    return;
+  }
   const env = loadEnv(process.env);
   const modelList = await loadModels(env.modelsFile);
   const store = new Store(path.join(env.state, "agent.db"));
-  const agent = new Agent({ store, models: gatewayModels(modelList, env.gatewayKey), modelList, workspace: new Workspace(env.workspace), cua: new Cua(env.cuaUrl) });
-  const server = await serve({ agent, ui: env.ui }, host, port);
-  process.stderr.write(`loft-agent serving on ${listen} with ${modelList.length} model(s)\n`);
-  const stop = () => {
-    for (const id of agent.runs.keys()) agent.cancel(id);
-    server.close(() => {
-      store.close();
-      process.exitCode = 0;
-    });
-    server.closeAllConnections();
-  };
-  process.once("SIGTERM", stop);
-  process.once("SIGINT", stop);
+  const agent = new Agent({
+    store,
+    models: gatewayModels(modelList, env.gatewayKey),
+    modelList,
+    workspace: new Workspace(env.workspace),
+    maxSteps: env.maxSteps,
+  });
+  await serveAcp({ agent, store, modelList, workspaceDir: env.workspace });
+  store.close();
 }
 
-main(process.argv.slice(2)).catch((err: unknown) => {
-  process.stderr.write(`loft-agent: ${err instanceof Error ? err.message : String(err)}\n`);
-  process.exitCode = 1;
-});
+await main();

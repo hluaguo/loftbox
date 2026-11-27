@@ -2,6 +2,41 @@ import { spawn } from "node:child_process";
 
 export type ShellResult = { exitCode: number | null; output: string; timedOut: boolean; truncated: boolean };
 
+export type StdioProcess = {
+  stdin: NodeJS.WritableStream;
+  stdout: NodeJS.ReadableStream;
+  exited: Promise<number | null>;
+  close: () => void;
+};
+
+export function spawnStdio(
+  command: string,
+  args: string[],
+  env: Record<string, string | undefined>,
+  cwd: string,
+): StdioProcess {
+  const child = spawn(command, args, {
+    cwd,
+    env,
+    stdio: ["pipe", "pipe", "pipe"],
+  });
+  child.stderr.resume();
+  const exited = new Promise<number | null>((resolve, reject) => {
+    child.once("error", reject);
+    child.once("close", (code) => resolve(code));
+  });
+  return {
+    stdin: child.stdin,
+    stdout: child.stdout,
+    exited,
+    close: () => {
+      if (!child.killed && child.exitCode === null) {
+        child.kill("SIGTERM");
+      }
+    },
+  };
+}
+
 export const outputCap = 64 * 1024;
 
 export function runShell(command: string, opts: { cwd: string; timeoutMs: number; signal: AbortSignal }): Promise<ShellResult> {
