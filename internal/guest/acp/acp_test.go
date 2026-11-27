@@ -52,6 +52,7 @@ type fakeMockAgent struct {
 	history    []json.RawMessage
 
 	promptHook func(sendNotify func(any), callClient func(string, any, any) error, params acp.PromptParams) (acp.PromptResult, error)
+	cancelHook func()
 
 	activeMu    sync.Mutex
 	activeConns []net.Conn
@@ -299,6 +300,12 @@ func (m *fakeMockAgent) handleRPC(
 
 	case "session/cancel":
 		m.cancelSeen.Add(1)
+		m.mu.Lock()
+		chook := m.cancelHook
+		m.mu.Unlock()
+		if chook != nil {
+			chook()
+		}
 
 	case "session/set_config_option":
 		var p acp.SetConfigOptionParams
@@ -769,10 +776,14 @@ func TestCancelConfigAuthAndReconnectLoad(t *testing.T) {
 	}
 
 	cancelGate := make(chan struct{})
+	var cancelOnce sync.Once
 	mock.mu.Lock()
 	mock.promptHook = func(_ func(any), _ func(string, any, any) error, _ acp.PromptParams) (acp.PromptResult, error) {
 		<-cancelGate
 		return acp.PromptResult{StopReason: "cancelled"}, nil
+	}
+	mock.cancelHook = func() {
+		cancelOnce.Do(func() { close(cancelGate) })
 	}
 	mock.mu.Unlock()
 
@@ -788,7 +799,6 @@ func TestCancelConfigAuthAndReconnectLoad(t *testing.T) {
 		}
 	}
 	writeWS(t, c, map[string]any{"type": "cancel", "id": sid})
-	close(cancelGate)
 	var cancelled bool
 	for range 5 {
 		m := readWS(t, c)
