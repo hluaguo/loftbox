@@ -2,27 +2,37 @@ export type AgentEnv = {
   gatewayUrl: string;
   gatewayKey: string;
   modelsFile: string;
-  cuaUrl: string;
   workspace: string;
   state: string;
-  ui: string | undefined;
+  maxSteps?: number;
 };
 
-const required = ["LOFT_GATEWAY_URL", "LOFT_GATEWAY_KEY", "LOFT_MODELS_FILE", "LOFT_COMPUTER_CUA_URL", "LOFT_WORKSPACE", "LOFT_STATE"] as const;
+const required = ["LOFT_GATEWAY_URL", "LOFT_GATEWAY_KEY", "LOFT_MODELS_FILE", "LOFT_WORKSPACE"] as const;
 
 export function loadEnv(env: Record<string, string | undefined>): AgentEnv {
-  const missing = required.filter((name) => !env[name]);
-  if (missing.length > 0) {
-    throw new Error(`missing environment: ${missing.join(", ")}`);
+  const get = (k: string): string => {
+    const v = env[k];
+    if (v === undefined || v === "") throw new Error(`missing environment variable ${k}`);
+    return v;
+  };
+  for (const k of required) get(k);
+  const state = env["LOFT_STATE"] || env["HOME"];
+  if (!state) throw new Error("missing environment variable LOFT_STATE or HOME");
+  let maxSteps: number | undefined;
+  const rawSteps = env["LOFT_MAX_STEPS"];
+  if (rawSteps !== undefined && rawSteps !== "") {
+    const parsed = Number(rawSteps);
+    if (!Number.isInteger(parsed) || parsed <= 0) {
+      throw new Error(`invalid LOFT_MAX_STEPS: ${rawSteps}`);
+    }
+    maxSteps = parsed;
   }
-  const get = (name: (typeof required)[number]) => env[name] ?? "";
   return {
     gatewayUrl: get("LOFT_GATEWAY_URL"),
     gatewayKey: get("LOFT_GATEWAY_KEY"),
     modelsFile: get("LOFT_MODELS_FILE"),
-    cuaUrl: get("LOFT_COMPUTER_CUA_URL"),
     workspace: get("LOFT_WORKSPACE"),
-    state: get("LOFT_STATE"),
-    ui: env["LOFT_AGENT_UI"],
+    state,
+    maxSteps,
   };
 }

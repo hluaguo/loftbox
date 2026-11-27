@@ -5,7 +5,6 @@ import { Agent, type AgentEvent } from "../src/agent.ts";
 import { readRuntimeFile, Workspace } from "../src/confined/index.ts";
 import { gatewayModels, parseModels } from "../src/models.ts";
 import { Store } from "../src/store.ts";
-import { Cua } from "../src/tools/computer.ts";
 
 const dir = process.env["LOFT_E2E_DIR"];
 if (dir === undefined) throw new Error("LOFT_E2E_DIR is required");
@@ -15,7 +14,7 @@ const list = parseModels(await readRuntimeFile(path.join(dir, "models.json")));
 assert.deepEqual(list.map((m) => m.api).toSorted(), ["anthropic-messages", "openai-completions", "openai-responses"]);
 
 const store = new Store(":memory:");
-const agent = new Agent({ store, models: gatewayModels(list, key), modelList: list, workspace: new Workspace(dir), cua: new Cua("http://127.0.0.1:9", 1000) });
+const agent = new Agent({ store, models: gatewayModels(list, key), modelList: list, workspace: new Workspace(dir) });
 
 for (const model of list) {
   const session = await agent.createSession({ model: model.id, mode: "auto" });
