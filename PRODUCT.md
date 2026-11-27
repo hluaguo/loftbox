@@ -4,7 +4,7 @@ Loftbox is a Nix flake for running multi-tenant AI agent workspaces on one KVM h
 
 Loftbox deploys to any x86_64 Linux machine with KVM reachable over SSH, using `loftdev init` and `loftdev deploy` (§11).
 
-Loftbox is a bootstrap. It ships secure defaults and leaves each policy to whoever owns that decision: the operator in Nix for what gets built and installed, and the admin at runtime for who may use what. Loosening a default is that owner's choice, and the properties below say which defaults can be loosened and by whom.
+Loftbox is a bootstrap. It ships secure defaults and leaves each policy to whoever owns that decision: the operator in Nix for what gets built and installed, and the admin at runtime for who may use what. Loosening a default is that owner's choice, and the properties below say which defaults can be loosened and by whom. Where safety and an agent working without setup pull apart, Loftbox contains the agent (its VM, its own user, gateway-held keys) rather than limiting what it may try: egress is open by default, and agent turns and sessions have no length cap unless an admin sets one.
 
 ## 1. Properties
 
@@ -142,7 +142,7 @@ microvm.nix declares VMs at build time, and users appear at runtime. Loftbox dec
 
 1. Pick a free slot whose unit is inactive.
 2. Point `state.img` at `/var/lib/loftbox/tenants/<T>/state.img` (sparse ext4, created on first bind) and `config` at `tenants/<T>/config`.
-3. Write `identity.json`, `gateway.env`, `loftd.key`, `models.json` and `agents.json` (the agents this tenant may use, with their sign-in mode) into the config share.
+3. Write `identity.json`, `gateway.env`, `loftd.key`, `models.json` and `agents.json` into the config share. `agents.json` lists the agents this tenant may use, each with its sign-in mode and egress token (§6.1). The share is readable only by root in the guest.
 4. Record the binding and start the unit.
 
 **Release** happens after the unit stops: both symlinks are removed and the slot is freed. When the portal starts, it rebuilds slot state from the symlinks and the systemd unit states, and it releases any slot whose unit is inactive. The portal manages units through a polkit rule scoped to `microvm@slot-*`.
@@ -242,7 +242,7 @@ The internal ports (`8090`, `3000`, `13080+n`, metrics) bind `127.0.0.1`. The eg
   - the client's `Authorization` and `x-api-key` are replaced with the provider key, and only `content-type`, `accept`, `anthropic-version` and `anthropic-beta` are forwarded.
 - **Usage metering** is done by the gateway, never trusted from the client: the final usage chunk on `/v1/chat/completions` (the gateway adds `stream_options.include_usage` when it's absent and drops the extra chunk from the client stream), `response.completed` on `/v1/responses`, and `message_start` + `message_delta` on `/v1/messages`, including cache read and write tokens.
 - **Pricing:** `gateway/prices.json` is generated at build time from the model catalog in the same pinned pi-ai version the agent uses, with `input`, `output`, `cache_read` and `cache_write` rates. Admins can override or add prices in `gateway.db`. A model without a price can't be entitled.
-- **Virtual keys:** one per tenant (`loft-<T>`), with `allowed_models`, a USD budget with a reset period, and rate limits. Budgets are checked before each request, so overshoot is limited to requests already in flight.
+- **Virtual keys:** one per tenant (`loft-<T>`), with `allowed_models`, a USD budget with a reset period, a requests-per-minute limit, and an optional USD-per-hour spend limit, off by default, for admins who want runaway sessions stopped before the budget. Budgets are checked before each request, so overshoot is limited to requests already in flight. A refused request gets `429` in the provider's own error format with the code `loftbox_budget`, and `Retry-After` when the limit has a known end (the hourly window or the next budget reset), so agents and SDKs can tell it from a provider outage.
 - **Request log:** `{id, ts, tenant, model, provider, tokens_in, tokens_out, tokens_cache_read, tokens_cache_write, cost_usd, latency_ms, status}` in `gateway.db`. Request and response bodies are never stored.
 - **Key delivery:** at bind, the portal writes `LOFT_GATEWAY_KEY` to `gateway.env`, and writes `models.json` from the control API: each entitled model with its pi-ai `api`, its gateway `baseUrl`, context window and max output tokens. Model changes apply on the next bind.
 - **Auth:** `Authorization: Bearer` or `x-api-key` on the TAP inference listener. On the loopback control listener (`127.0.0.1:3000`), `gateway-admin.token` grants full control and `egress-policy.token` only reads egress policy.
@@ -261,9 +261,10 @@ Policies edited in the admin UI are runtime state in `gateway.db` (keys, models,
 
 ### 6.1 Egress proxy
 
-- **Modes:** `denylist` (default; model provider API hosts are denied so the gateway can't be bypassed) or `allowlist`. For a tenant with an agent on user sign-in, that agent's `signInHosts` are allowed in either mode. Rules are `{host, action}`, matching exact hosts or `*.` wildcards.
+- **Modes:** `denylist` (default) or `allowlist`. The default is deliberate: agents install packages, clone repositories and read documentation without setup, and only model provider API hosts are denied so the gateway can't be bypassed. An admin who wants default-deny switches to `allowlist`. Rules are `{host, action, agent?}`, matching exact hosts or `*.` wildcards, for every identity or for one.
+- **Identity:** the tenant comes from the TAP the request arrives on. Within a guest, each agent and the terminal authenticate to the proxy with `Proxy-Authorization` (the credentials are in their `HTTP_PROXY` URL). The token is `HMAC-SHA256(egress-identity.key, tenant + "\x00" + identity)`, so the proxy checks it without storing anything, and the portal computes it at bind. Requests without valid credentials, such as Chromium's, are identity `guest`. An agent on `user` sign-in has its `signInHosts` allowed for that agent only, in either mode.
 - **CONNECT:** the host is checked against policy, then the TLS ClientHello SNI must equal it. IP-literal targets are denied unless allowed explicitly. Chromium's ECH is turned off by policy so the SNI is visible.
-- **Audit:** one JSONL line per decision, `{ts, tenant, method, host, port, action, bytes_up, bytes_down}`, in `/var/lib/loftbox/egress/audit.jsonl`.
+- **Audit:** one JSONL line per decision, `{ts, tenant, identity, method, host, port, action, bytes_up, bytes_down}`, in `/var/lib/loftbox/egress/audit.jsonl`.
 
 ## 7. Guest
 
@@ -273,14 +274,14 @@ One NixOS closure is shared by every slot. The root is read-only erofs, `/var/li
 
 | Unit | User | Role |
 |---|---|---|
-| `loft-setup` | root | reads `/etc/loft`, writes `/run/loft/agent.env` and each `/run/loft/agents/<name>.env` (0600, owner `loft`), `/run/loft/models.json` (readable by `loft`) and `/etc/hosts`, creates workspace dirs |
+| `loft-setup` | root | reads `/etc/loft`; writes each `/run/loft/agents/<name>.env` (0600, owner `agent-<name>`) and `/run/loft/terminal.env` (0600, owner `loft`), `/run/loft/models.json` (readable by `loftws`) and `/etc/hosts`; creates workspace dirs |
 | `loftd` | `loftd` | inbound listener, workspace UI, ACP client, desktop and terminal WebSockets, computer-use gate, files, status |
 | `loft-desktop` | `computer` | `Xvnc :1 -nolisten tcp -rfbunixpath /run/loft/vnc.sock` + openbox + Chromium |
 | `loft-computer-cua` | `computer` | `cua-computer-server` on `127.0.0.1:8000` |
-| `loft-agent-<name>.socket` → `loft-agent-<name>@.service` | `loft` | one agent process per `loftd` connection (§7.4) |
+| `loft-agent-<name>.socket` → `loft-agent-<name>@.service` | `agent-<name>` | one agent process per `loftd` connection (§7.4) |
 | `loft-terminal.socket` → `loft-terminal@.service` | `loft` | `loftd pty`: a login shell in a PTY for `/terminal/ws` |
 
-The agent and desktop users share `/var/lib/loft/workspace` through the `loftws` group (`2770`, setgid), so files Chromium downloads are visible to the agent. `guest.packages` (default `git curl python3 ripgrep jq`) are added to `environment.systemPackages` and to every agent and terminal unit's `path`, because systemd's `path` replaces `PATH`.
+Each agent runs as its own user, `agent-<name>`, so no agent can read another's environment, credentials or home. The agent users, `loft` (the terminal) and `computer` (the desktop) share `/var/lib/loft/workspace` through the `loftws` group (`2770`, setgid, umask `0007`), so files Chromium downloads and files any agent writes are visible to all of them. `guest.packages` (default `git curl python3 ripgrep jq`) are added to `environment.systemPackages` and to every agent and terminal unit's `path`, because systemd's `path` replaces `PATH`.
 
 ### 7.2 `loftd`
 
@@ -288,7 +289,7 @@ The agent and desktop users share `/var/lib/loft/workspace` through the `loftws`
 |---|---|
 | `/` | `web/workspace` |
 | `/acp/ws` | the workspace UI's session channel (§7.5) |
-| `/terminal/ws` | a shell as `loft` in the workspace, through `loft-terminal.socket` (`Accept=yes`); `loftd pty` frames data and resize messages over the socket |
+| `/terminal/ws` | a shell as `loft` in the workspace, through `loft-terminal.socket` (`Accept=yes`); `loftd pty` frames data and resize messages over the socket. Its environment (`/run/loft/terminal.env`) has the gateway variables and proxy credentials for identity `terminal`, so CLI agents without ACP also work there. |
 | `/desktop/` | noVNC viewer; `/desktop/ws` ↔ `/run/loft/vnc.sock`. `?control=1` takes control of the desktop. |
 | `/files/*` | `GET` (always `Content-Disposition: attachment`), `PUT`, `DELETE`, confined to the workspace with `openat2` + `RESOLVE_BENEATH` |
 | `/status` | `{"ready","busy","agents","desktop","cua","disk"}` |
@@ -327,9 +328,9 @@ services.loftbox.guest = {
 
 Names match `[a-z][a-z0-9-]{0,15}` and `defaultAgent` must be one of them (asserted).
 
-**Process.** `loft-agent-<name>.socket` listens on `/run/loft/agents/<name>.sock` with `Accept=yes`. Each connection starts `loft-agent-<name>@.service` as `loft` in `/var/lib/loft/workspace`, with the socket as stdin and stdout, stderr to the journal, `HOME=/var/lib/loft/agents/<name>`, and `ProtectSystem=strict` with only the workspace and that home writable. `loftd` opens one connection per agent on first use and runs every session of that agent over it. If the process exits, its in-flight turns fail and the next use reconnects.
+**Process.** `loft-agent-<name>.socket` listens on `/run/loft/agents/<name>.sock` with `Accept=yes`. Each connection starts `loft-agent-<name>@.service` as `agent-<name>` in `/var/lib/loft/workspace`, with the socket as stdin and stdout, stderr to the journal, `HOME=/var/lib/loft/agents/<name>`, and `ProtectSystem=strict` with only the workspace and that home writable. `loftd` opens one connection per agent on first use and runs every session of that agent over it. If the process exits, its in-flight turns fail and the next use reconnects.
 
-**Environment** (`/run/loft/agent.env`, then the agent's own file):
+**Environment** (`/run/loft/agents/<name>.env`):
 
 | Variable | Value |
 |---|---|
@@ -337,13 +338,13 @@ Names match `[a-z][a-z0-9-]{0,15}` and `defaultAgent` must be one of them (asser
 | `LOFT_MODELS_FILE` | `/run/loft/models.json`: entitled models, default first, each with `id`, `api` (pi-ai API id), `baseUrl`, `contextWindow` and `maxTokens` |
 | `LOFT_DEFAULT_MODEL` | the first entry's `id` |
 | `LOFT_WORKSPACE` | `/var/lib/loft/workspace` |
-| `HTTP_PROXY`, `HTTPS_PROXY`, `NO_PROXY` | `http://gateway.internal:3128`; `NO_PROXY=localhost,127.0.0.1,gateway.internal` |
+| `HTTP_PROXY`, `HTTPS_PROXY`, `NO_PROXY` | `http://<name>:<egress token>@gateway.internal:3128` (§6.1); `NO_PROXY=localhost,127.0.0.1,gateway.internal` |
 
 **ACP as `loftd` uses it.** `loftd` is the only ACP client. The browser never talks to an agent.
 
 | Method | Use |
 |---|---|
-| `initialize` | `protocolVersion: 1`, with `fs` and `terminal` client capabilities off. Agents read files and run commands themselves, as `loft`, inside their unit's sandbox; `loftd` never acts on an agent's behalf. |
+| `initialize` | `protocolVersion: 1`, with `fs` and `terminal` client capabilities off. Agents read files and run commands themselves, as their own user, inside their unit's sandbox; `loftd` never acts on an agent's behalf. |
 | `authenticate` | for agents on `gateway` sign-in, never called: they reach models with the gateway key from their environment, and an agent that demands sign-in reports an error in the UI. For agents on `user` sign-in, `loftd` shows the agent's `authMethods` in the UI and calls `authenticate` with the user's choice; it advertises the `auth.terminal` capability, so methods that need a terminal run in the workspace terminal. |
 | `session/new` | `cwd` is the workspace; `mcpServers` is the computer server (§7.3) |
 | `session/prompt`, `session/cancel` | from the UI |
@@ -369,9 +370,9 @@ The default agent: TypeScript on Node 24, built from `agent/` with pnpm and pinn
 | Part | Implementation |
 |---|---|
 | Models | Each `LOFT_MODELS_FILE` entry becomes a pi-ai model with the gateway `baseUrl` and `LOFT_GATEWAY_KEY` as its API key, offered as the session's `model` config option. pi-ai handles each provider's wire format, streaming, tool-call encoding, prompt-cache markers, and thinking blocks carried across turns and models, so the model can change mid-session. pi-ai telemetry is off. |
-| Loop | First-party, per session: build context → pi-ai `stream` → run tool calls → append results → repeat until a final answer, cancellation or the step limit. A gateway `400` or budget error ends the turn with the error shown, not retried. |
+| Loop | First-party, per session: build context → pi-ai `stream` → run tool calls → append results → repeat until a final answer or cancellation. There is no step or time limit by default, so long tasks run to the end; `LOFT_MAX_STEPS` in the agent's `env` sets one. A gateway `400` or budget error ends the turn with the error shown, not retried. The session and its history stay intact, so the next prompt (for example "continue") picks up where it stopped once the budget allows. |
 | Context | The system prompt and tool definitions come first and never change within a session, and history is append-only, so provider prompt caches keep hitting. Compaction summarizes older turns in one large step when the context nears the window. A workspace `AGENTS.md` is part of the system prompt. |
-| Tools | `shell` (runs as `loft` in the workspace, with timeout and output cap), `fs` (read/write/edit/search, confined to the workspace), and the tools of the MCP servers passed in `session/new`, which include `computer_*` |
+| Tools | `shell` (runs as `agent-loft` in the workspace, with an output cap and a per-command timeout the model chooses, with no default ceiling), `fs` (read/write/edit/search, confined to the workspace), and the tools of the MCP servers passed in `session/new`, which include `computer_*` |
 | Approval | A `mode` config option: `ask` (default; `shell`, `fs` writes and `computer_*` input go through `session/request_permission`) or `auto`. The takeover lock (§7.3) applies in both. |
 | Storage | `node:sqlite` at `$HOME/agent.db`: sessions, messages (stored as pi-ai messages, so they replay to any model), tool calls. It advertises `loadSession`. Files stay in the workspace. |
 | Usage | Reports per-turn tokens and cost from pi-ai as `usage_update`. The gateway's metering is what counts against the budget. |
@@ -399,6 +400,7 @@ Each host service exposes Prometheus `/metrics` on loopback: gateway requests, t
   provider-<name>              model provider keys        (supplied)
   gateway-admin.token          portal → gateway control   (generated)
   egress-policy.token          egress proxy → gateway, read-only (generated)
+  egress-identity.key          signs per-agent egress tokens (generated)
 /var/lib/loftbox/
   portal.db                    tenants, slots, sessions, events, agent policy
   gateway/gateway.db           keys, budgets, pricing overrides, request log, policies
@@ -552,7 +554,7 @@ Oxlint with the `correctness` category as errors, run on `web/` and `agent/`, wi
 | Guest loopback | Agents can't reach `:8000`, the agent sockets or the X display. |
 | Agents | Each configured agent completes a prompt turn through `/acp/ws`, takes a screenshot through `computer_*`, and round-trips a `session/request_permission` to the UI. A reloaded tab replays the session. |
 | Gateway | pi-ai, configured from a real `models.json`, runs one streamed tool-call conversation per served format through the gateway. Each returns intact, a repeated prefix reports cache-read tokens (against a real provider in `check host --real`), and cost is recorded from `prices.json`. Requests with a hosted tool, `mcp_servers`, `store: true` or an unentitled model are refused by default. A hosted tool type the admin allows is forwarded and its calls are priced in the request log. |
-| Agent policy | An agent is offered only to tenants the admin allows. An agent on `user` sign-in reaches its `signInHosts` through the egress proxy, and the same hosts stay denied for tenants with no such agent. |
+| Agent policy | An agent is offered only to tenants the admin allows. An agent on `user` sign-in reaches its `signInHosts` through the egress proxy, while other agents, the terminal and Chromium in the same guest are denied them. Egress audit lines name the agent, and one agent can't read another's environment. |
 | Budget | Usage is recorded per tenant, and an exhausted budget is denied. |
 | Admission | Users outside the allow rules are refused, and suspend stops the VM and disables the key. |
 | Slots | With `capacity = 1`, the second tenant queues and is served after the first idles, and the first tenant's data survives the next bind. |
