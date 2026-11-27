@@ -26,6 +26,56 @@ let
     XAUTHORITY = "${run}/xauthority";
   };
 
+  agentNames = lib.sort builtins.lessThan (builtins.attrNames cfg.agents);
+  agentEntries = lib.imap0 (idx: name: {
+    inherit idx name;
+    spec = cfg.agents.${name};
+  }) agentNames;
+  agentSockets = map (n: "loft-agent-${n}.socket") agentNames;
+
+  agentModule = types.submodule {
+    options = {
+      label = mkOption {
+        type = types.str;
+      };
+      package = mkOption {
+        type = types.package;
+        default = loftPkgs.loft-agent;
+      };
+      command = mkOption {
+        type = types.listOf types.str;
+        default = [
+          "loft-agent"
+          "acp"
+        ];
+      };
+      env = mkOption {
+        type = types.attrsOf types.str;
+        default = { };
+      };
+      policy = {
+        tenants = mkOption {
+          type = types.either (types.enum [
+            "all"
+            "none"
+          ]) (types.listOf types.str);
+          default = "all";
+        };
+        signIn = mkOption {
+          type = types.enum [
+            "gateway"
+            "user"
+          ];
+          default = "gateway";
+        };
+      };
+      signInHosts = mkOption {
+        type = types.listOf types.str;
+        default = [ ];
+      };
+    };
+  };
+
   confined = {
     NoNewPrivileges = true;
     ProtectSystem = "strict";
@@ -39,6 +89,19 @@ let
     Restart = "always";
     RestartSec = 1;
   };
+
+  socketConfined = builtins.removeAttrs confined [
+    "Restart"
+    "RestartSec"
+  ];
+
+  agentExecStart =
+    a:
+    let
+      bin = builtins.head a.command;
+      exe = if lib.hasPrefix "/" bin then bin else "${a.package}/bin/${bin}";
+    in
+    lib.escapeShellArgs ([ exe ] ++ builtins.tail a.command);
 
   desktopUnit =
     {
@@ -91,24 +154,32 @@ in
         "input"
       ];
     };
-    agent = {
-      package = mkOption {
-        type = types.package;
-        default = loftPkgs.loft-agent;
-      };
-      command = mkOption {
-        type = types.listOf types.str;
-        default = [
-          "loft-agent"
-          "serve"
-          "--listen"
-          "127.0.0.1:3081"
-        ];
-      };
+    defaultAgent = mkOption {
+      type = types.str;
+      default = "loft";
+    };
+    agents = mkOption {
+      type = types.attrsOf agentModule;
+      default = { };
     };
   };
 
   config = {
+    services.loftbox.guest.agents.loft = {
+      label = lib.mkDefault "Loft";
+      package = lib.mkDefault loftPkgs.loft-agent;
+      command = lib.mkDefault [
+        "loft-agent"
+        "acp"
+      ];
+      env = lib.mkDefault { };
+      policy = {
+        tenants = lib.mkDefault "all";
+        signIn = lib.mkDefault "gateway";
+      };
+      signInHosts = lib.mkDefault [ ];
+    };
+
     assertions = [
       {
         assertion = !(config.systemd.services.loftd.serviceConfig.RestrictSUIDSGID or false);
@@ -122,6 +193,23 @@ in
           "loft-computer-cua"
         ];
         message = "Desktop X clients must share /tmp with Xvnc, which runs with -nolisten local.";
+      }
+      {
+        assertion = lib.all (
+          name:
+          builtins.match "[a-z][a-z0-9-]{0,15}" name != null
+          && name != "guest"
+          && name != "terminal"
+        ) agentNames;
+        message = "Guest agent names must match [a-z][a-z0-9-]{0,15} and not be guest or terminal.";
+      }
+      {
+        assertion = cfg.agents != { } -> builtins.hasAttr cfg.defaultAgent cfg.agents;
+        message = "services.loftbox.guest.defaultAgent must name one of services.loftbox.guest.agents.";
+      }
+      {
+        assertion = lib.all (a: a.command != [ ]) (lib.attrValues cfg.agents);
+        message = "Every configured guest agent must have a non-empty command.";
       }
     ];
 
@@ -160,41 +248,62 @@ in
 
     users.mutableUsers = false;
     users.allowNoPasswordLogin = true;
-    users.groups = {
-      loftd.gid = uids.loftd;
-      loft.gid = uids.loft;
-      computer.gid = uids.computer;
-      loftws.gid = 910;
-      loftvnc.gid = 911;
-    };
-    users.users = {
-      loftd = {
-        isSystemUser = true;
-        uid = uids.loftd;
-        group = "loftd";
-        extraGroups = [
-          "loftws"
-          "loftvnc"
-        ];
-      };
-      loft = {
-        isSystemUser = true;
-        uid = uids.loft;
-        group = "loft";
-        extraGroups = [ "loftws" ];
-        home = "${state}/agent";
-      };
-      computer = {
-        isSystemUser = true;
-        uid = uids.computer;
-        group = "computer";
-        extraGroups = [
-          "loftws"
-          "loftvnc"
-        ];
-        home = "${state}/browser";
-      };
-    };
+    users.groups =
+      {
+        loftd.gid = uids.loftd;
+        loft.gid = uids.loft;
+        computer.gid = uids.computer;
+        loftws.gid = 910;
+        loftvnc.gid = 911;
+      }
+      // lib.listToAttrs (
+        map (e: {
+          name = "agent-${e.name}";
+          value.gid = 920 + e.idx;
+        }) agentEntries
+      );
+
+    users.users =
+      {
+        loftd = {
+          isSystemUser = true;
+          uid = uids.loftd;
+          group = "loftd";
+          extraGroups = [
+            "loftws"
+            "loftvnc"
+          ];
+        };
+        loft = {
+          isSystemUser = true;
+          uid = uids.loft;
+          group = "loft";
+          extraGroups = [ "loftws" ];
+          home = "${state}/terminal";
+        };
+        computer = {
+          isSystemUser = true;
+          uid = uids.computer;
+          group = "computer";
+          extraGroups = [
+            "loftws"
+            "loftvnc"
+          ];
+          home = "${state}/browser";
+        };
+      }
+      // lib.listToAttrs (
+        map (e: {
+          name = "agent-${e.name}";
+          value = {
+            isSystemUser = true;
+            uid = 920 + e.idx;
+            group = "agent-${e.name}";
+            extraGroups = [ "loftws" ];
+            home = "${state}/agents/${e.name}";
+          };
+        }) agentEntries
+      );
 
     networking.useDHCP = false;
     networking.useNetworkd = true;
@@ -225,7 +334,7 @@ in
         chain output {
           type filter hook output priority filter; policy drop;
           ct state established,related accept
-          oif lo tcp dport { 3081, 8000 } meta skuid != ${toString uids.loftd} drop
+          oif lo tcp dport 8000 meta skuid != ${toString uids.loftd} drop
           oif lo accept
           ip daddr 10.77.0.0/16 ip daddr & 0.0.0.255 == 0.0.0.1 tcp dport { 80, 3128 } accept
         }
@@ -233,6 +342,12 @@ in
     };
 
     environment.systemPackages = cfg.packages;
+    environment.etc."loft-guest/agents.json".text = builtins.toJSON {
+      inherit (cfg) defaultAgent;
+      agents = lib.mapAttrs (_: a: {
+        inherit (a) label env;
+      }) cfg.agents;
+    };
 
     programs.chromium = {
       enable = true;
@@ -251,153 +366,252 @@ in
       };
     };
 
-    systemd.services = {
-      loft-setup = {
-        description = "Bind this guest to its tenant from /etc/loft";
-        wantedBy = [ "multi-user.target" ];
-        before = [
-          "systemd-networkd.service"
-          "loftd.service"
-          "loft-agent.service"
-          "loft-desktop.service"
-        ];
-        unitConfig.RequiresMountsFor = [
-          "/etc/loft"
-          state
-        ];
-        serviceConfig = {
-          Type = "oneshot";
-          RemainAfterExit = true;
-          ExecStart = "${lib.getExe' loftPkgs.loftd "loftd"} setup";
+    systemd.sockets =
+      {
+        loft-terminal = {
+          description = "Loftbox workspace terminal socket";
+          wantedBy = [ "multi-user.target" ];
+          requires = [ "loft-setup.service" ];
+          after = [ "loft-setup.service" ];
+          socketConfig = {
+            ListenStream = "${run}/terminal.sock";
+            Accept = true;
+            SocketUser = "loftd";
+            SocketGroup = "loftd";
+            SocketMode = "0600";
+          };
         };
-      };
+      }
+      // lib.listToAttrs (
+        map (name: {
+          name = "loft-agent-${name}";
+          value = {
+            description = "Loftbox ACP socket for ${name}";
+            wantedBy = [ "multi-user.target" ];
+            requires = [ "loft-setup.service" ];
+            after = [ "loft-setup.service" ];
+            unitConfig.ConditionPathExists = "${run}/agents/${name}.env";
+            socketConfig = {
+              ListenStream = "${run}/agents/${name}.sock";
+              Accept = true;
+              SocketUser = "loftd";
+              SocketGroup = "loftd";
+              SocketMode = "0600";
+            };
+          };
+        }) agentNames
+      );
 
-      loftd = {
-        description = "Loftbox guest daemon";
-        wantedBy = [ "multi-user.target" ];
-        requires = [ "loft-setup.service" ];
-        after = [
-          "loft-setup.service"
-          "systemd-networkd.service"
-        ];
-        serviceConfig = confined // {
-          RestrictSUIDSGID = false;
-          User = "loftd";
-          Group = "loftd";
-          ExecStart = lib.escapeShellArgs [
-            (lib.getExe' loftPkgs.loftd "loftd")
-            "serve"
-            "-vnc"
-            vncSocket
-            "-allow"
-            (lib.concatStringsSep "," cfg.computer.allow)
-          ];
-          ReadWritePaths = [ state ];
-        };
-      };
-
-      loft-desktop = {
-        description = "Loftbox desktop (Xvnc on a unix socket)";
-        wantedBy = [ "multi-user.target" ];
-        requires = [ "loft-setup.service" ];
-        after = [ "loft-setup.service" ];
-        serviceConfig = {
-          User = "computer";
-          Group = "loftvnc";
-          RuntimeDirectory = "loft/desktop";
-          RuntimeDirectoryMode = "0750";
-          ExecStart = lib.escapeShellArgs [
-            "${pkgs.tigervnc}/bin/Xvnc"
-            display
-            "-nolisten"
-            "tcp"
-            "-nolisten"
-            "local"
-            "-rfbunixpath"
-            vncSocket
-            "-rfbunixmode"
-            "0660"
-            "-SecurityTypes"
-            "None"
-            "-auth"
-            "${run}/xauthority"
-            "-geometry"
-            "1280x800"
-            "-depth"
-            "24"
-          ];
-          Restart = "always";
-          RestartSec = 1;
-          NoNewPrivileges = true;
-        };
-      };
-
-      loft-desktop-wm = desktopUnit {
-        description = "Loftbox desktop window manager";
-        exec = [ "${pkgs.openbox}/bin/openbox" ];
-      };
-
-      loft-desktop-browser = desktopUnit {
-        description = "Loftbox desktop browser";
-        exec = [
-          "${pkgs.chromium}/bin/chromium"
-          "--no-first-run"
-          "--no-default-browser-check"
-          "--disable-gpu"
-          "--user-data-dir=${state}/browser/profile"
-          "--start-maximized"
-        ];
-        extra = {
-          StateDirectory = "loft/browser";
-          StateDirectoryMode = "0700";
-        };
-      };
-
-      loft-computer-cua = desktopUnit {
-        description = "Cua computer server";
-        exec = [
-          "${loftPkgs.cua-computer-server}/bin/cua-computer-server"
-          "--host"
-          "127.0.0.1"
-          "--port"
-          "8000"
-        ];
-        extra.Environment = [ "CUA_TELEMETRY=0" ];
-      };
-
-      loft-agent = {
-        description = "Loftbox agent";
-        wantedBy = [ "multi-user.target" ];
-        requires = [ "loft-setup.service" ];
-        after = [
-          "loft-setup.service"
-          "loftd.service"
-        ];
-        path = [
-          cfg.agent.package
-          pkgs.bash
-          pkgs.coreutils
-        ]
-        ++ cfg.packages;
-        serviceConfig = confined // {
-          User = "loft";
-          Group = "loft";
-          SupplementaryGroups = [ "loftws" ];
-          EnvironmentFile = "${run}/agent.env";
-          WorkingDirectory = "${state}/workspace";
-          ExecStart = lib.escapeShellArgs (
-            [ "${cfg.agent.package}/bin/${builtins.head cfg.agent.command}" ] ++ builtins.tail cfg.agent.command
-          );
-          ReadWritePaths = [
-            "${state}/workspace"
-            "${state}/agent"
-          ];
-          InaccessiblePaths = [
+    systemd.services =
+      {
+        loft-setup = {
+          description = "Bind this guest to its tenant from /etc/loft";
+          wantedBy = [ "multi-user.target" ];
+          before = [
+            "systemd-networkd.service"
+            "loftd.service"
+            "loft-desktop.service"
+            "loft-terminal.socket"
+          ]
+          ++ agentSockets;
+          unitConfig.RequiresMountsFor = [
             "/etc/loft"
-            "-${desktopRun}"
+            state
           ];
+          serviceConfig = {
+            Type = "oneshot";
+            RemainAfterExit = true;
+            ExecStart = "${lib.getExe' loftPkgs.loftd "loftd"} setup";
+          };
         };
-      };
-    };
+
+        loftd = {
+          description = "Loftbox guest daemon";
+          wantedBy = [ "multi-user.target" ];
+          requires = [ "loft-setup.service" ];
+          after = [
+            "loft-setup.service"
+            "systemd-networkd.service"
+            "loft-terminal.socket"
+          ]
+          ++ agentSockets;
+          serviceConfig = confined // {
+            RestrictSUIDSGID = false;
+            User = "loftd";
+            Group = "loftd";
+            ExecStart = lib.escapeShellArgs [
+              (lib.getExe' loftPkgs.loftd "loftd")
+              "serve"
+              "-vnc"
+              vncSocket
+              "-term"
+              "${run}/terminal.sock"
+              "-sessions"
+              "${state}/sessions"
+              "-allow"
+              (lib.concatStringsSep "," cfg.computer.allow)
+            ];
+            ReadWritePaths = [
+              "${state}/workspace"
+              "${state}/sessions"
+              "${state}/actions.jsonl"
+            ];
+          };
+        };
+
+        loft-desktop = {
+          description = "Loftbox desktop (Xvnc on a unix socket)";
+          wantedBy = [ "multi-user.target" ];
+          requires = [ "loft-setup.service" ];
+          after = [ "loft-setup.service" ];
+          serviceConfig = {
+            User = "computer";
+            Group = "loftvnc";
+            RuntimeDirectory = "loft/desktop";
+            RuntimeDirectoryMode = "0750";
+            ExecStart = lib.escapeShellArgs [
+              "${pkgs.tigervnc}/bin/Xvnc"
+              display
+              "-nolisten"
+              "tcp"
+              "-nolisten"
+              "local"
+              "-rfbunixpath"
+              vncSocket
+              "-rfbunixmode"
+              "0660"
+              "-SecurityTypes"
+              "None"
+              "-auth"
+              "${run}/xauthority"
+              "-geometry"
+              "1280x800"
+              "-depth"
+              "24"
+            ];
+            Restart = "always";
+            RestartSec = 1;
+            NoNewPrivileges = true;
+          };
+        };
+
+        loft-desktop-wm = desktopUnit {
+          description = "Loftbox desktop window manager";
+          exec = [ "${pkgs.openbox}/bin/openbox" ];
+        };
+
+        loft-desktop-browser = desktopUnit {
+          description = "Loftbox desktop browser";
+          exec = [
+            "${pkgs.chromium}/bin/chromium"
+            "--no-first-run"
+            "--no-default-browser-check"
+            "--disable-gpu"
+            "--user-data-dir=${state}/browser/profile"
+            "--start-maximized"
+          ];
+          extra = {
+            UMask = "0007";
+            StateDirectory = "loft/browser";
+            StateDirectoryMode = "0700";
+          };
+        };
+
+        loft-computer-cua = desktopUnit {
+          description = "Cua computer server";
+          exec = [
+            "${loftPkgs.cua-computer-server}/bin/cua-computer-server"
+            "--host"
+            "127.0.0.1"
+            "--port"
+            "8000"
+          ];
+          extra.Environment = [ "CUA_TELEMETRY=0" ];
+        };
+
+        "loft-terminal@" = {
+          description = "Loftbox workspace terminal";
+          requires = [ "loft-setup.service" ];
+          after = [ "loft-setup.service" ];
+          path = [
+            pkgs.bashInteractive
+            pkgs.coreutils
+            pkgs.findutils
+            pkgs.gnugrep
+            pkgs.gnused
+            loftPkgs.loftd
+          ]
+          ++ cfg.packages;
+          serviceConfig = socketConfined // {
+            User = "loft";
+            Group = "loft";
+            SupplementaryGroups = [ "loftws" ];
+            UMask = "0007";
+            EnvironmentFile = "${run}/terminal.env";
+            WorkingDirectory = "${state}/workspace";
+            StandardInput = "socket";
+            StandardOutput = "socket";
+            StandardError = "journal";
+            ExecStart = lib.escapeShellArgs [
+              (lib.getExe' loftPkgs.loftd "loftd")
+              "pty"
+              "-shell"
+              "${pkgs.bashInteractive}/bin/bash"
+            ];
+            ReadWritePaths = [
+              "${state}/workspace"
+              "${state}/terminal"
+            ];
+            InaccessiblePaths = [
+              "/etc/loft"
+              "-${desktopRun}"
+              "${state}/sessions"
+              "${state}/agents"
+            ];
+          };
+        };
+      }
+      // lib.listToAttrs (
+        map (e: {
+          name = "loft-agent-${e.name}@";
+          value = {
+            description = "Loftbox ACP agent (${e.name})";
+            requires = [ "loft-setup.service" ];
+            after = [ "loft-setup.service" ];
+            path = [
+              e.spec.package
+              loftPkgs.loftd
+              pkgs.bash
+              pkgs.coreutils
+              pkgs.findutils
+              pkgs.gnugrep
+              pkgs.gnused
+            ]
+            ++ cfg.packages;
+            serviceConfig = socketConfined // {
+              User = "agent-${e.name}";
+              Group = "agent-${e.name}";
+              SupplementaryGroups = [ "loftws" ];
+              UMask = "0007";
+              EnvironmentFile = "${run}/agents/${e.name}.env";
+              WorkingDirectory = "${state}/workspace";
+              StandardInput = "socket";
+              StandardOutput = "socket";
+              StandardError = "journal";
+              ExecStart = agentExecStart e.spec;
+              ReadWritePaths = [
+                "${state}/workspace"
+                "${state}/agents/${e.name}"
+              ];
+              InaccessiblePaths = [
+                "/etc/loft"
+                "-${desktopRun}"
+                "${state}/sessions"
+                "${state}/terminal"
+              ];
+            };
+          };
+        }) agentEntries
+      );
   };
 }
