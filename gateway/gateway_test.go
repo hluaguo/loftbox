@@ -3,6 +3,7 @@ package gateway_test
 import (
 	"bufio"
 	"bytes"
+	"database/sql"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -457,13 +458,31 @@ func TestBudget(t *testing.T) {
 	}
 	for range 200 {
 		resp, _ := h.do(h.inference, "POST", f.path, key, f.first(f.model, false))
-		if resp.StatusCode == http.StatusPaymentRequired {
+		if resp.StatusCode == http.StatusTooManyRequests {
 			break
 		}
 	}
 	resp, body := h.do(h.inference, "POST", f.path, key, f.first(f.model, false))
-	if resp.StatusCode != http.StatusPaymentRequired || resp.Header.Get("X-Loftbox-Gateway-Error") != "budget_exhausted" {
-		t.Fatalf("over budget: %d %s", resp.StatusCode, body)
+	if resp.StatusCode != http.StatusTooManyRequests || resp.Header.Get("X-Loftbox-Gateway-Error") != "loftbox_budget" || resp.Header.Get("Retry-After") == "" {
+		t.Fatalf("over budget openai: %d hdr=%v %s", resp.StatusCode, resp.Header, body)
+	}
+	var oai struct {
+		Error struct {
+			Code string `json:"code"`
+		} `json:"error"`
+	}
+	if json.Unmarshal(body, &oai) != nil || oai.Error.Code != "loftbox_budget" {
+		t.Fatalf("openai 429 body %s", body)
+	}
+	anth, abody := h.do(h.inference, "POST", "/v1/messages", key, formats[2].first("stub-messages", false))
+	var ae struct {
+		Type  string `json:"type"`
+		Error struct {
+			Type string `json:"type"`
+		} `json:"error"`
+	}
+	if anth.StatusCode != http.StatusTooManyRequests || anth.Header.Get("Retry-After") == "" || json.Unmarshal(abody, &ae) != nil || ae.Type != "error" || ae.Error.Type != "loftbox_budget" {
+		t.Fatalf("anthropic 429: %d %v %s", anth.StatusCode, anth.Header, abody)
 	}
 	other := h.key(bob)
 	if resp, _ := h.do(h.inference, "POST", f.path, other, f.first(f.model, false)); resp.StatusCode != 200 {
@@ -483,6 +502,58 @@ func TestBudget(t *testing.T) {
 	}
 }
 
+func TestBudgetNeverHasNoRetryAfter(t *testing.T) {
+	h := newHarness(t, func(c *gateway.Config) {
+		c.Defaults.BudgetUSD = 0.00001
+		c.Defaults.BudgetReset = gateway.Never
+	})
+	key := h.key(alice)
+	f := formats[0]
+	for range 100 {
+		resp, _ := h.do(h.inference, "POST", f.path, key, f.first(f.model, false))
+		if resp.StatusCode == http.StatusTooManyRequests {
+			if resp.Header.Get("Retry-After") != "" {
+				t.Fatalf("never-resetting budget set Retry-After=%q", resp.Header.Get("Retry-After"))
+			}
+			return
+		}
+	}
+	t.Fatal("budget never exhausted")
+}
+
+func TestHourlySpendLimit(t *testing.T) {
+	h := newHarness(t)
+	key := h.key(alice)
+	resp, body := h.do(h.control, "GET", "/control/keys/"+string(alice), h.admin, nil)
+	var k gateway.Key
+	if json.Unmarshal(body, &k) != nil || resp.StatusCode != 200 || k.HourlyLimitUSD != 0 {
+		t.Fatalf("default hourly limit: %d %s", resp.StatusCode, body)
+	}
+	if resp, body := h.do(h.control, "PATCH", "/control/keys/"+string(alice), h.admin, map[string]any{"hourlyLimitUsd": 0.00005}); resp.StatusCode != 200 {
+		t.Fatalf("patch hourly limit: %d %s", resp.StatusCode, body)
+	}
+	f := formats[0]
+	hit := false
+	for range 50 {
+		r, _ := h.do(h.inference, "POST", f.path, key, f.first(f.model, false))
+		if r.StatusCode == http.StatusTooManyRequests {
+			if r.Header.Get("X-Loftbox-Gateway-Error") != "loftbox_budget" || r.Header.Get("Retry-After") == "" {
+				t.Fatalf("hourly 429 headers=%v", r.Header)
+			}
+			hit = true
+			break
+		}
+		h.clock.Advance(time.Second)
+	}
+	if !hit {
+		t.Fatal("hourly spend limit never triggered")
+	}
+	h.clock.Advance(time.Hour + time.Second)
+	if r, body := h.do(h.inference, "POST", f.path, key, f.first(f.model, false)); r.StatusCode != 200 {
+		t.Fatalf("after hourly window expired: %d %s", r.StatusCode, body)
+	}
+}
+
 func TestRateLimit(t *testing.T) {
 	h := newHarness(t, func(c *gateway.Config) { c.Defaults.RPM = 2 })
 	key := h.key(alice)
@@ -492,12 +563,160 @@ func TestRateLimit(t *testing.T) {
 			t.Fatalf("request %d: %d", i, resp.StatusCode)
 		}
 	}
-	if resp, _ := h.do(h.inference, "POST", f.path, key, f.first(f.model, false)); resp.StatusCode != 429 {
-		t.Fatalf("third: %d", resp.StatusCode)
+	resp, body := h.do(h.inference, "POST", f.path, key, f.first(f.model, false))
+	if resp.StatusCode != 429 || resp.Header.Get("X-Loftbox-Gateway-Error") != "loftbox_budget" || resp.Header.Get("Retry-After") == "" {
+		t.Fatalf("third: %d %v %s", resp.StatusCode, resp.Header, body)
 	}
 	h.clock.Advance(30 * time.Second)
 	if resp, _ := h.do(h.inference, "POST", f.path, key, f.first(f.model, false)); resp.StatusCode != 200 {
 		t.Fatalf("after refill: %d", resp.StatusCode)
+	}
+}
+
+func TestHostedToolsGovernanceAndMetering(t *testing.T) {
+	h := newHarness(t)
+	key := h.key(alice)
+	if resp, _ := h.do(h.control, "PATCH", "/control/keys/"+string(alice), h.admin, map[string]any{"allowedHostedTools": []string{"web_search"}}); resp.StatusCode != 400 {
+		t.Fatalf("allowed unpriced hosted tool: %d", resp.StatusCode)
+	}
+	for tool, usd := range map[string]float64{
+		"web_search": 0.02, "web_fetch": 0.01, "code_execution": 0.05, "file_search": 0.03, "remote_mcp": 0.04,
+	} {
+		if resp, body := h.do(h.control, "PUT", "/control/hosted-tools/"+tool, h.admin, map[string]any{"priceUsd": usd}); resp.StatusCode != 200 {
+			t.Fatalf("put tool price %s: %d %s", tool, resp.StatusCode, body)
+		}
+	}
+	if resp, body := h.do(h.control, "GET", "/control/hosted-tools", h.admin, nil); resp.StatusCode != 200 || !strings.Contains(string(body), `"web_search":0.02`) {
+		t.Fatalf("get hosted tools: %d %s", resp.StatusCode, body)
+	}
+	if resp, body := h.do(h.control, "PATCH", "/control/keys/"+string(alice), h.admin, map[string]any{
+		"allowedHostedTools": []string{"web_search", "remote_mcp", "code_execution"},
+	}); resp.StatusCode != 200 {
+		t.Fatalf("patch hosted tools: %d %s", resp.StatusCode, body)
+	}
+	user := []any{map[string]any{"role": "user", "content": "hi"}}
+	anthReq := map[string]any{
+		"model": "stub-messages", "stream": true, "messages": user,
+		"tools":       []any{map[string]any{"type": "web_search_20250305", "name": "web_search"}},
+		"mcp_servers": []any{map[string]any{"type": "url", "url": "https://mcp.example.com/sse", "name": "stub"}},
+	}
+	if resp, body := h.do(h.inference, "POST", "/v1/messages", key, anthReq); resp.StatusCode != 200 {
+		t.Fatalf("anthropic hosted tools: %d %s", resp.StatusCode, body)
+	}
+	h.clock.Advance(time.Millisecond)
+	respReq := map[string]any{
+		"model": "stub-responses", "stream": false, "input": "hi",
+		"tools": []any{
+			map[string]any{"type": "web_search_preview"},
+			map[string]any{"type": "code_interpreter"},
+			map[string]any{"type": "mcp", "server_url": "https://mcp.example.com"},
+		},
+	}
+	if resp, body := h.do(h.inference, "POST", "/v1/responses", key, respReq); resp.StatusCode != 200 {
+		t.Fatalf("responses hosted tools: %d %s", resp.StatusCode, body)
+	}
+	h.clock.Advance(time.Millisecond)
+	compReq := map[string]any{
+		"model": "stub-completions", "stream": false, "messages": user,
+		"web_search_options": map[string]any{},
+	}
+	if resp, body := h.do(h.inference, "POST", "/v1/chat/completions", key, compReq); resp.StatusCode != 200 {
+		t.Fatalf("completions web_search_options: %d %s", resp.StatusCode, body)
+	}
+	reqs := h.requests(alice)
+	if len(reqs) != 3 {
+		t.Fatalf("got %d requests", len(reqs))
+	}
+	if reqs[2].CostUSD < 0.06 {
+		t.Fatalf("anthropic hosted cost too low: %+v", reqs[2])
+	}
+	if reqs[1].CostUSD < 0.11 {
+		t.Fatalf("responses hosted cost too low: %+v", reqs[1])
+	}
+	if reqs[0].CostUSD < 0.02 {
+		t.Fatalf("completions hosted cost too low: %+v", reqs[0])
+	}
+	if resp, body := h.do(h.inference, "POST", "/v1/messages", key, map[string]any{
+		"model": "stub-messages", "messages": user,
+		"tools": []any{map[string]any{"type": "web_fetch_20250910", "name": "web_fetch"}},
+	}); resp.StatusCode != 400 || resp.Header.Get("X-Loftbox-Gateway-Error") != "provider_tool_refused" {
+		t.Fatalf("disallowed web_fetch: %d %s", resp.StatusCode, body)
+	}
+	if resp, _ := h.do(h.control, "DELETE", "/control/hosted-tools/web_search", h.admin, nil); resp.StatusCode != 204 {
+		t.Fatalf("delete tool price: %d", resp.StatusCode)
+	}
+	if resp, _ := h.do(h.inference, "POST", "/v1/chat/completions", key, compReq); resp.StatusCode != 400 {
+		t.Fatalf("unpriced tool still allowed: %d", resp.StatusCode)
+	}
+	if resp, body := h.do(h.inference, "POST", "/v1/responses", key, map[string]any{
+		"model": "stub-responses", "stream": true, "input": "hi",
+		"tools": []any{map[string]any{"type": "mcp", "server_url": "https://mcp.example.com"}},
+	}); resp.StatusCode != 200 || !strings.Contains(string(body), `"mcp_call"`) {
+		t.Fatalf("responses streamed mcp: %d %s", resp.StatusCode, body)
+	}
+}
+
+func TestNullRefusedFieldsAreTolerated(t *testing.T) {
+	h := newHarness(t)
+	key := h.key(alice)
+	if resp, body := h.do(h.inference, "POST", "/v1/responses", key, map[string]any{
+		"model": "stub-responses", "input": "hi", "previous_response_id": nil, "background": false,
+	}); resp.StatusCode != 200 {
+		t.Fatalf("null/false responses fields refused: %d %s", resp.StatusCode, body)
+	}
+	if resp, body := h.do(h.inference, "POST", "/v1/messages", key, map[string]any{
+		"model": "stub-messages", "messages": []any{map[string]any{"role": "user", "content": "hi"}}, "mcp_servers": []any{},
+	}); resp.StatusCode != 200 {
+		t.Fatalf("empty mcp_servers refused: %d %s", resp.StatusCode, body)
+	}
+}
+
+func TestEgressAgentRuleValidation(t *testing.T) {
+	h := newHarness(t)
+	if resp, body := h.do(h.control, "PUT", "/control/egress", h.admin, map[string]any{
+		"mode": "denylist", "rules": []any{map[string]any{"host": "example.com", "action": "allow", "agent": "loft"}},
+	}); resp.StatusCode != 200 {
+		t.Fatalf("valid agent rule: %d %s", resp.StatusCode, body)
+	}
+	if resp, _ := h.do(h.control, "PUT", "/control/egress", h.admin, map[string]any{
+		"mode": "denylist", "rules": []any{map[string]any{"host": "example.com", "action": "allow", "agent": "BAD_AGENT"}},
+	}); resp.StatusCode != 400 {
+		t.Fatalf("invalid agent name accepted: %d", resp.StatusCode)
+	}
+}
+
+func TestOpenStoreMigratesLegacyKeysTable(t *testing.T) {
+	dbPath := filepath.Join(t.TempDir(), "legacy.db")
+	db, err := sql.Open("sqlite", dbPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.ExecContext(t.Context(), `
+		CREATE TABLE keys (
+			tenant TEXT PRIMARY KEY,
+			hash TEXT NOT NULL UNIQUE,
+			allowed_models TEXT NOT NULL,
+			budget_usd REAL NOT NULL,
+			spent_usd REAL NOT NULL DEFAULT 0,
+			period_start INTEGER NOT NULL,
+			rpm INTEGER NOT NULL,
+			disabled INTEGER NOT NULL DEFAULT 0,
+			created INTEGER NOT NULL
+		);
+		INSERT INTO keys (tenant, hash, allowed_models, budget_usd, period_start, rpm, created)
+		VALUES ('`+string(alice)+`', 'h1', '["m1"]', 10, 0, 60, 0);
+	`); err != nil {
+		t.Fatal(err)
+	}
+	db.Close()
+	s, err := gateway.OpenStore(t.Context(), dbPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	k, err := s.Key(t.Context(), alice)
+	if err != nil || len(k.AllowedHostedTools) != 0 || k.HourlyLimitUSD != 0 {
+		t.Fatalf("migrated key: %+v %v", k, err)
 	}
 }
 

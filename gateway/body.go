@@ -60,11 +60,6 @@ func (o *object) get(key string) (json.RawMessage, bool) {
 	return nil, false
 }
 
-func (o *object) has(key string) bool {
-	_, ok := o.get(key)
-	return ok
-}
-
 func (o *object) set(key string, value json.RawMessage) {
 	for i, f := range o.fields {
 		if f.key == key {

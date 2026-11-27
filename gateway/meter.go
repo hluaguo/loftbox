@@ -8,13 +8,36 @@ import (
 )
 
 type Usage struct {
-	In         int64
-	Out        int64
-	CacheRead  int64
-	CacheWrite int64
+	In          int64
+	Out         int64
+	CacheRead   int64
+	CacheWrite  int64
+	HostedTools map[HostedTool]int64
 }
 
 func (u Usage) Total() int64 { return u.In + u.Out + u.CacheRead + u.CacheWrite }
+
+func (u *Usage) setHostedMax(tool HostedTool, n int64) {
+	if n <= 0 {
+		return
+	}
+	if u.HostedTools == nil {
+		u.HostedTools = map[HostedTool]int64{}
+	}
+	if n > u.HostedTools[tool] {
+		u.HostedTools[tool] = n
+	}
+}
+
+func (u *Usage) addHosted(tool HostedTool, n int64) {
+	if n <= 0 {
+		return
+	}
+	if u.HostedTools == nil {
+		u.HostedTools = map[HostedTool]int64{}
+	}
+	u.HostedTools[tool] += n
+}
 
 type openAIUsage struct {
 	PromptTokens        int64 `json:"prompt_tokens"`
@@ -39,11 +62,29 @@ func (u openAIUsage) normalize() Usage {
 	return Usage{In: prompt - cached, Out: out, CacheRead: cached}
 }
 
+var anthropicServerTools = map[string]HostedTool{
+	"web_search_requests":     ToolWebSearch,
+	"web_fetch_requests":      ToolWebFetch,
+	"code_execution_requests": ToolCodeExecution,
+	"file_search_requests":    ToolFileSearch,
+	"mcp_requests":            ToolRemoteMCP,
+	"remote_mcp_requests":     ToolRemoteMCP,
+}
+
+var openAIOutputTools = map[string]HostedTool{
+	"web_search_call":       ToolWebSearch,
+	"web_fetch_call":        ToolWebFetch,
+	"code_interpreter_call": ToolCodeExecution,
+	"file_search_call":      ToolFileSearch,
+	"mcp_call":              ToolRemoteMCP,
+}
+
 type anthropicUsage struct {
-	InputTokens              *int64 `json:"input_tokens"`
-	OutputTokens             *int64 `json:"output_tokens"`
-	CacheCreationInputTokens *int64 `json:"cache_creation_input_tokens"`
-	CacheReadInputTokens     *int64 `json:"cache_read_input_tokens"`
+	InputTokens              *int64           `json:"input_tokens"`
+	OutputTokens             *int64           `json:"output_tokens"`
+	CacheCreationInputTokens *int64           `json:"cache_creation_input_tokens"`
+	CacheReadInputTokens     *int64           `json:"cache_read_input_tokens"`
+	ServerToolUse            map[string]int64 `json:"server_tool_use"`
 }
 
 func (u anthropicUsage) apply(to *Usage) {
@@ -60,23 +101,71 @@ func (u anthropicUsage) apply(to *Usage) {
 			*f.dst = *f.src
 		}
 	}
+	for k, n := range u.ServerToolUse {
+		if tool, ok := anthropicServerTools[k]; ok {
+			to.setHostedMax(tool, n)
+		}
+	}
+}
+
+type outputItem struct {
+	Type string `json:"type"`
+}
+
+func countOutputItems(items []outputItem, to *Usage) {
+	counts := map[HostedTool]int64{}
+	for _, it := range items {
+		if tool, ok := openAIOutputTools[it.Type]; ok {
+			counts[tool]++
+		}
+	}
+	for tool, n := range counts {
+		to.addHosted(tool, n)
+	}
 }
 
 type meter struct {
-	api       API
-	usage     Usage
-	seen      bool
-	dropUsage bool
+	api          API
+	usage        Usage
+	seen         bool
+	dropUsage    bool
+	webSearchOpt bool
+	mcpBlocks    int64
+}
+
+func (m *meter) finalize(status int) {
+	if m.webSearchOpt && status >= 200 && status < 300 {
+		m.usage.setHostedMax(ToolWebSearch, 1)
+	}
 }
 
 func (m *meter) body(data []byte) {
 	switch m.api {
 	case Messages:
 		var b struct {
-			Usage *anthropicUsage `json:"usage"`
+			Usage   *anthropicUsage `json:"usage"`
+			Content []outputItem    `json:"content"`
+		}
+		if json.Unmarshal(data, &b) == nil {
+			if b.Usage != nil {
+				b.Usage.apply(&m.usage)
+				m.seen = true
+			}
+			for _, block := range b.Content {
+				if block.Type == "mcp_tool_use" {
+					m.mcpBlocks++
+				}
+			}
+			m.usage.setHostedMax(ToolRemoteMCP, m.mcpBlocks)
+		}
+	case Responses:
+		var b struct {
+			Usage  *openAIUsage `json:"usage"`
+			Output []outputItem `json:"output"`
 		}
 		if json.Unmarshal(data, &b) == nil && b.Usage != nil {
-			b.Usage.apply(&m.usage)
+			m.usage = b.Usage.normalize()
+			countOutputItems(b.Output, &m.usage)
 			m.seen = true
 		}
 	default:
@@ -105,12 +194,15 @@ func (m *meter) event(data []byte) (drop bool) {
 		return m.dropUsage && len(c.Choices) == 0
 	case Responses:
 		var r struct {
+			Type     string `json:"type"`
 			Response *struct {
-				Usage *openAIUsage `json:"usage"`
+				Usage  *openAIUsage `json:"usage"`
+				Output []outputItem `json:"output"`
 			} `json:"response"`
 		}
 		if json.Unmarshal(data, &r) == nil && r.Response != nil && r.Response.Usage != nil {
 			m.usage = r.Response.Usage.normalize()
+			countOutputItems(r.Response.Output, &m.usage)
 			m.seen = true
 		}
 	case Messages:
@@ -119,10 +211,15 @@ func (m *meter) event(data []byte) (drop bool) {
 			Message *struct {
 				Usage *anthropicUsage `json:"usage"`
 			} `json:"message"`
-			Usage *anthropicUsage `json:"usage"`
+			ContentBlock *outputItem     `json:"content_block"`
+			Usage        *anthropicUsage `json:"usage"`
 		}
 		if json.Unmarshal(data, &e) != nil {
 			return false
+		}
+		if e.ContentBlock != nil && e.ContentBlock.Type == "mcp_tool_use" {
+			m.mcpBlocks++
+			m.usage.setHostedMax(ToolRemoteMCP, m.mcpBlocks)
 		}
 		if e.Message != nil && e.Message.Usage != nil {
 			e.Message.Usage.apply(&m.usage)
