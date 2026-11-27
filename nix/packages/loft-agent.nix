@@ -34,7 +34,7 @@ stdenvNoCC.mkDerivation (finalAttrs: {
     inherit (finalAttrs) pname version src;
     pnpm = pnpm_12;
     fetcherVersion = 5;
-    hash = lib.fakeHash;
+    hash = "sha256-PCoi8HBkvGKDLWxj60HIsevgm0iN6ErCP6yP8qMujW4=";
   };
 
   nativeBuildInputs = [
@@ -60,7 +60,7 @@ stdenvNoCC.mkDerivation (finalAttrs: {
 
   installPhase = ''
     runHook preInstall
-    pnpm prune --prod --ignore-scripts
+    pnpm install --prod --offline --ignore-scripts --frozen-lockfile
     mkdir -p $out/lib/loft-agent
     cp -r package.json src node_modules $out/lib/loft-agent/
     makeWrapper ${lib.getExe nodejs_24} $out/bin/loft-agent \
