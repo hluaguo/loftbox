@@ -224,11 +224,15 @@ func ensureDir(path string, perm fs.FileMode, owner, grp string, chown Owner) er
 	if err := os.MkdirAll(path, perm.Perm()); err != nil {
 		return fmt.Errorf("mkdir %s: %w", path, err)
 	}
-	if err := os.Chmod(path, perm); err != nil {
-		return fmt.Errorf("chmod %s: %w", path, err)
-	}
 	if err := chown(path, owner, grp); err != nil {
 		return fmt.Errorf("chown %s: %w", path, err)
+	}
+	err := os.Chmod(path, perm)
+	if err != nil && errors.Is(err, fs.ErrPermission) && perm&fs.ModeSetgid != 0 && os.Geteuid() != 0 {
+		err = os.Chmod(path, perm.Perm())
+	}
+	if err != nil {
+		return fmt.Errorf("chmod %s: %w", path, err)
 	}
 	return nil
 }

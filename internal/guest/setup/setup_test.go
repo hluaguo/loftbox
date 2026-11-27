@@ -2,6 +2,7 @@ package setup_test
 
 import (
 	"encoding/json"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
@@ -144,8 +145,17 @@ func TestRunWritesGuestRuntime(t *testing.T) {
 	if got := read(t, filepath.Join(p.Run, "loftd.key")); got != "loftd-key-456" {
 		t.Fatalf("loftd.key %q", got)
 	}
-	if info, _ := os.Stat(filepath.Join(p.State, "workspace")); info.Mode()&os.ModeSetgid == 0 {
+	probe := filepath.Join(t.TempDir(), "probe")
+	if err := os.Mkdir(probe, 0o770); err != nil {
+		t.Fatal(err)
+	}
+	setgidAllowed := os.Chmod(probe, 0o2770|fs.ModeSetgid) == nil
+	if info, err := os.Stat(filepath.Join(p.State, "workspace")); err != nil {
+		t.Fatal(err)
+	} else if setgidAllowed && info.Mode()&os.ModeSetgid == 0 {
 		t.Fatalf("workspace not setgid: %v", info.Mode())
+	} else if info.Mode().Perm() != 0o770 {
+		t.Fatalf("workspace perm %v, want 0770", info.Mode().Perm())
 	}
 	want := map[string]string{
 		"agents/loft.env":  "agent-loft:agent-loft",
