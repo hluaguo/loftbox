@@ -85,66 +85,106 @@ func (g *Gateway) listModels(w http.ResponseWriter, r *http.Request) {
 func (g *Gateway) infer(api API) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		start := g.clock.Now()
-		k, model, p, ref := g.admit(api, r)
+		k, model, p, prices, ref := g.admit(api, r)
 		if ref != nil {
 			g.metrics.refusals.Add(1, ref.code)
-			api.writeError(w, ref.status, ref.code, ref.msg)
+			api.writeRefusal(w, ref)
 			return
 		}
 		rec := Request{ID: newID(), TS: start, Tenant: k.Tenant, Model: model.ID, Provider: model.Provider}
-		m := &meter{api: api, dropUsage: p.injectedUsage}
+		m := &meter{api: api, dropUsage: p.injectedUsage, webSearchOpt: p.usedWebSearchOpt}
 		rec.Status = g.forward(w, r, api, model, p, m)
-		if m.seen {
+		m.finalize(rec.Status)
+		if m.seen || len(m.usage.HostedTools) > 0 {
 			rec.TokensIn, rec.TokensOut, rec.CacheRead, rec.CacheWrite = m.usage.In, m.usage.Out, m.usage.CacheRead, m.usage.CacheWrite
-			rec.CostUSD = model.Cost.USD(m.usage)
+			rec.CostUSD = model.Cost.USD(m.usage) + hostedCost(m.usage.HostedTools, prices)
 		}
 		rec.LatencyMS = g.clock.Now().Sub(start).Milliseconds()
 		g.record(context.WithoutCancel(r.Context()), rec)
 	})
 }
 
-func (g *Gateway) admit(api API, r *http.Request) (Key, Model, *prepared, *refusal) {
+func (g *Gateway) checkHourly(ctx context.Context, k Key, now time.Time) *refusal {
+	if k.HourlyLimitUSD <= 0 {
+		return nil
+	}
+	charges, err := g.store.HourlyRequests(ctx, k.Tenant, now.Add(-time.Hour))
+	if err != nil {
+		return refuse(http.StatusInternalServerError, "internal_error", "hourly spend unavailable")
+	}
+	var total float64
+	for _, c := range charges {
+		total += c.CostUSD
+	}
+	if total < k.HourlyLimitUSD {
+		return nil
+	}
+	wait := time.Hour
+	remaining := total
+	for _, c := range charges {
+		remaining -= c.CostUSD
+		if remaining < k.HourlyLimitUSD {
+			wait = max(c.TS.Add(time.Hour).Sub(now), time.Second)
+			break
+		}
+	}
+	return refuseRetry(http.StatusTooManyRequests, "loftbox_budget", wait, "hourly spend limit of $%.2f reached", k.HourlyLimitUSD)
+}
+
+func (g *Gateway) admit(api API, r *http.Request) (Key, Model, *prepared, map[HostedTool]float64, *refusal) {
 	k, ref := g.authenticate(r)
 	if ref != nil {
-		return Key{}, Model{}, nil, ref
+		return Key{}, Model{}, nil, nil, ref
+	}
+	prices, err := g.toolPrices(r.Context())
+	if err != nil {
+		return Key{}, Model{}, nil, nil, refuse(http.StatusInternalServerError, "internal_error", "hosted tool prices unavailable")
 	}
 	raw, err := io.ReadAll(http.MaxBytesReader(nil, r.Body, maxRequestBytes))
 	if err != nil {
-		return Key{}, Model{}, nil, refuse(http.StatusRequestEntityTooLarge, "request_too_large", "request body over %d bytes", maxRequestBytes)
+		return Key{}, Model{}, nil, nil, refuse(http.StatusRequestEntityTooLarge, "request_too_large", "request body over %d bytes", maxRequestBytes)
 	}
-	p, ref := prepare(api, raw)
+	p, ref := prepare(api, raw, k.allowedToolSet(prices))
 	if ref != nil {
-		return Key{}, Model{}, nil, ref
+		return Key{}, Model{}, nil, nil, ref
 	}
 	catalog, err := g.Catalog(r.Context())
 	if err != nil {
-		return Key{}, Model{}, nil, refuse(http.StatusInternalServerError, "internal_error", "catalog unavailable")
+		return Key{}, Model{}, nil, nil, refuse(http.StatusInternalServerError, "internal_error", "catalog unavailable")
 	}
 	model, ok := catalog[p.model]
 	switch {
 	case !ok:
-		return Key{}, Model{}, nil, refuse(http.StatusNotFound, "model_not_found", "model %s is not served", p.model)
+		return Key{}, Model{}, nil, nil, refuse(http.StatusNotFound, "model_not_found", "model %s is not served", p.model)
 	case model.API != api:
-		return Key{}, Model{}, nil, refuse(http.StatusBadRequest, "wrong_format", "model %s is served as %s, not on this path", p.model, model.API)
+		return Key{}, Model{}, nil, nil, refuse(http.StatusBadRequest, "wrong_format", "model %s is served as %s, not on this path", p.model, model.API)
 	case !k.allows(p.model):
-		return Key{}, Model{}, nil, refuse(http.StatusForbidden, "model_not_entitled", "model %s is not entitled for this key", p.model)
+		return Key{}, Model{}, nil, nil, refuse(http.StatusForbidden, "model_not_entitled", "model %s is not entitled for this key", p.model)
 	case model.Cost == nil:
-		return Key{}, Model{}, nil, refuse(http.StatusForbidden, "model_not_priced", "model %s has no price", p.model)
+		return Key{}, Model{}, nil, nil, refuse(http.StatusForbidden, "model_not_priced", "model %s has no price", p.model)
 	}
 	defaults, err := g.defaults(r.Context())
 	if err != nil {
-		return Key{}, Model{}, nil, refuse(http.StatusInternalServerError, "internal_error", "settings unavailable")
+		return Key{}, Model{}, nil, nil, refuse(http.StatusInternalServerError, "internal_error", "settings unavailable")
 	}
-	if eff := g.effective(k, defaults.BudgetReset, g.clock.Now()); eff.SpentUSD >= eff.BudgetUSD {
-		return Key{}, Model{}, nil, refuse(http.StatusPaymentRequired, "budget_exhausted", "budget of $%.2f is used up for this period", eff.BudgetUSD)
+	now := g.clock.Now()
+	if eff := g.effective(k, defaults.BudgetReset, now); eff.SpentUSD >= eff.BudgetUSD {
+		var wait time.Duration
+		if next, ok := defaults.BudgetReset.Next(now); ok {
+			wait = max(next.Sub(now), time.Second)
+		}
+		return Key{}, Model{}, nil, nil, refuseRetry(http.StatusTooManyRequests, "loftbox_budget", wait, "budget of $%.2f is used up for this period", eff.BudgetUSD)
+	}
+	if ref := g.checkHourly(r.Context(), k, now); ref != nil {
+		return Key{}, Model{}, nil, nil, ref
 	}
 	if ok, wait := g.limiter.allow(k.Tenant, k.RPM); !ok {
-		return Key{}, Model{}, nil, refuse(http.StatusTooManyRequests, "rate_limited", "rate limit of %d requests per minute; retry in %s", k.RPM, wait.Round(time.Second))
+		return Key{}, Model{}, nil, nil, refuseRetry(http.StatusTooManyRequests, "loftbox_budget", max(wait, time.Second), "rate limit of %d requests per minute; retry in %s", k.RPM, wait.Round(time.Second))
 	}
 	if _, ok := g.keys[model.Provider]; !ok {
-		return Key{}, Model{}, nil, refuse(http.StatusServiceUnavailable, "provider_unavailable", "provider %s has no key configured", model.Provider)
+		return Key{}, Model{}, nil, nil, refuse(http.StatusServiceUnavailable, "provider_unavailable", "provider %s has no key configured", model.Provider)
 	}
-	return k, model, p, nil
+	return k, model, p, prices, nil
 }
 
 func (g *Gateway) forward(w http.ResponseWriter, r *http.Request, api API, model Model, p *prepared, m *meter) int {

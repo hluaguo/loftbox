@@ -52,6 +52,8 @@ type turn struct {
 	model      string
 	stream     bool
 	tool       string
+	hosted     []string
+	mcpBlock   bool
 	toolResult bool
 	usage      usage
 }
@@ -60,8 +62,16 @@ type usage struct {
 	prompt, cached, written, output int64
 }
 
+type convInfo struct {
+	msgs       []json.RawMessage
+	tools      []string
+	hosted     []string
+	mcpBlock   bool
+	toolResult bool
+}
+
 type format interface {
-	conversation(body map[string]json.RawMessage) (msgs []json.RawMessage, tools []string, toolResult bool)
+	conversation(body map[string]json.RawMessage) convInfo
 	write(w http.ResponseWriter, t turn)
 }
 
@@ -80,12 +90,14 @@ func (s *Stub) serve(f format) http.HandlerFunc {
 		var t turn
 		_ = json.Unmarshal(body["model"], &t.model)
 		_ = json.Unmarshal(body["stream"], &t.stream)
-		msgs, tools, toolResult := f.conversation(body)
-		if len(tools) > 0 && !toolResult {
-			t.tool = tools[0]
+		info := f.conversation(body)
+		if len(info.tools) > 0 && !info.toolResult {
+			t.tool = info.tools[0]
 		}
-		t.toolResult = toolResult
-		t.usage = s.meter(msgs, len(raw), strings.Contains(string(raw), `"cache_control"`))
+		t.hosted = info.hosted
+		t.mcpBlock = info.mcpBlock
+		t.toolResult = info.toolResult
+		t.usage = s.meter(info.msgs, len(raw), strings.Contains(string(raw), `"cache_control"`))
 		s.mu.Lock()
 		s.seen = append(s.seen, Seen{Path: r.URL.Path, Header: r.Header.Clone(), Body: body})
 		s.mu.Unlock()
@@ -142,18 +154,21 @@ func reply(t turn) string {
 
 type completions struct{}
 
-func (completions) conversation(body map[string]json.RawMessage) ([]json.RawMessage, []string, bool) {
+func (completions) conversation(body map[string]json.RawMessage) convInfo {
 	var msgs []json.RawMessage
 	_ = json.Unmarshal(body["messages"], &msgs)
 	var tools []struct {
+		Type     string `json:"type"`
 		Function struct {
 			Name string `json:"name"`
 		} `json:"function"`
 	}
 	_ = json.Unmarshal(body["tools"], &tools)
-	names := make([]string, 0, len(tools))
+	var names []string
 	for _, t := range tools {
-		names = append(names, t.Function.Name)
+		if t.Type == "" || t.Type == "function" {
+			names = append(names, t.Function.Name)
+		}
 	}
 	result := false
 	for _, m := range msgs {
@@ -163,7 +178,7 @@ func (completions) conversation(body map[string]json.RawMessage) ([]json.RawMess
 		_ = json.Unmarshal(m, &msg)
 		result = result || msg.Role == "tool"
 	}
-	return msgs, names, result
+	return convInfo{msgs: msgs, tools: names, toolResult: result}
 }
 
 func (completions) write(w http.ResponseWriter, t turn) {
@@ -209,7 +224,23 @@ func (completions) write(w http.ResponseWriter, t turn) {
 
 type responses struct{}
 
-func (responses) conversation(body map[string]json.RawMessage) ([]json.RawMessage, []string, bool) {
+func responsesHostedItem(kind string) string {
+	switch {
+	case strings.HasPrefix(kind, "web_search"):
+		return "web_search_call"
+	case strings.HasPrefix(kind, "web_fetch"):
+		return "web_fetch_call"
+	case kind == "code_interpreter", strings.HasPrefix(kind, "code_execution"):
+		return "code_interpreter_call"
+	case strings.HasPrefix(kind, "file_search"):
+		return "file_search_call"
+	case kind == "mcp":
+		return "mcp_call"
+	}
+	return ""
+}
+
+func (responses) conversation(body map[string]json.RawMessage) convInfo {
 	var input []json.RawMessage
 	if json.Unmarshal(body["input"], &input) != nil {
 		input = []json.RawMessage{body["input"]}
@@ -218,12 +249,17 @@ func (responses) conversation(body map[string]json.RawMessage) ([]json.RawMessag
 		input = append([]json.RawMessage{inst}, input...)
 	}
 	var tools []struct {
+		Type string `json:"type"`
 		Name string `json:"name"`
 	}
 	_ = json.Unmarshal(body["tools"], &tools)
-	names := make([]string, 0, len(tools))
+	var names, hosted []string
 	for _, t := range tools {
-		names = append(names, t.Name)
+		if t.Type == "" || t.Type == "function" {
+			names = append(names, t.Name)
+		} else if callType := responsesHostedItem(t.Type); callType != "" {
+			hosted = append(hosted, callType)
+		}
 	}
 	result := false
 	for _, item := range input {
@@ -233,7 +269,7 @@ func (responses) conversation(body map[string]json.RawMessage) ([]json.RawMessag
 		_ = json.Unmarshal(item, &it)
 		result = result || it.Type == "function_call_output"
 	}
-	return input, names, result
+	return convInfo{msgs: input, tools: names, hosted: hosted, toolResult: result}
 }
 
 func (responses) write(w http.ResponseWriter, t turn) {
@@ -244,16 +280,21 @@ func (responses) write(w http.ResponseWriter, t turn) {
 		"input_tokens_details":  map[string]int64{"cached_tokens": t.usage.cached},
 		"output_tokens_details": map[string]int64{"reasoning_tokens": 0},
 	}
-	item := map[string]any{"type": "message", "id": "msg_stub", "status": "completed", "role": "assistant",
+	var items []any
+	for i, kind := range t.hosted {
+		items = append(items, map[string]any{"type": kind, "id": fmt.Sprintf("ht_%d", i), "status": "completed"})
+	}
+	mainItem := map[string]any{"type": "message", "id": "msg_stub", "status": "completed", "role": "assistant",
 		"content": []any{map[string]any{"type": "output_text", "text": reply(t), "annotations": []any{}}}}
 	if t.tool != "" {
-		item = map[string]any{"type": "function_call", "id": "fc_stub", "call_id": "call_stub", "name": t.tool, "arguments": "{}", "status": "completed"}
+		mainItem = map[string]any{"type": "function_call", "id": "fc_stub", "call_id": "call_stub", "name": t.tool, "arguments": "{}", "status": "completed"}
 	}
+	items = append(items, mainItem)
 	resp := func(status string, output []any, usage any) map[string]any {
 		return map[string]any{"id": "resp_stub", "object": "response", "created_at": 0, "status": status, "model": t.model, "output": output, "usage": usage}
 	}
 	if !t.stream {
-		httpx.WriteJSON(w, http.StatusOK, resp("completed", []any{item}, u))
+		httpx.WriteJSON(w, http.StatusOK, resp("completed", items, u))
 		return
 	}
 	startSSE(w)
@@ -265,56 +306,112 @@ func (responses) write(w http.ResponseWriter, t turn) {
 		sse(w, name, v)
 	}
 	ev("response.created", map[string]any{"response": resp("in_progress", []any{}, nil)})
+	outIdx := 0
+	for i, kind := range t.hosted {
+		ht := map[string]any{"type": kind, "id": fmt.Sprintf("ht_%d", i), "status": "completed"}
+		ev("response.output_item.added", map[string]any{"output_index": outIdx, "item": ht})
+		ev("response.output_item.done", map[string]any{"output_index": outIdx, "item": ht})
+		outIdx++
+	}
 	if t.tool != "" {
 		pending := map[string]any{"type": "function_call", "id": "fc_stub", "call_id": "call_stub", "name": t.tool, "arguments": "", "status": "in_progress"}
-		ev("response.output_item.added", map[string]any{"output_index": 0, "item": pending})
-		ev("response.function_call_arguments.delta", map[string]any{"output_index": 0, "item_id": "fc_stub", "delta": "{}"})
-		ev("response.function_call_arguments.done", map[string]any{"output_index": 0, "item_id": "fc_stub", "arguments": "{}"})
+		ev("response.output_item.added", map[string]any{"output_index": outIdx, "item": pending})
+		ev("response.function_call_arguments.delta", map[string]any{"output_index": outIdx, "item_id": "fc_stub", "delta": "{}"})
+		ev("response.function_call_arguments.done", map[string]any{"output_index": outIdx, "item_id": "fc_stub", "arguments": "{}"})
 	} else {
 		pending := map[string]any{"type": "message", "id": "msg_stub", "status": "in_progress", "role": "assistant", "content": []any{}}
-		ev("response.output_item.added", map[string]any{"output_index": 0, "item": pending})
-		ev("response.content_part.added", map[string]any{"output_index": 0, "item_id": "msg_stub", "content_index": 0, "part": map[string]any{"type": "output_text", "text": "", "annotations": []any{}}})
+		ev("response.output_item.added", map[string]any{"output_index": outIdx, "item": pending})
+		ev("response.content_part.added", map[string]any{"output_index": outIdx, "item_id": "msg_stub", "content_index": 0, "part": map[string]any{"type": "output_text", "text": "", "annotations": []any{}}})
 		for _, word := range strings.SplitAfter(reply(t), " ") {
-			ev("response.output_text.delta", map[string]any{"output_index": 0, "item_id": "msg_stub", "content_index": 0, "delta": word})
+			ev("response.output_text.delta", map[string]any{"output_index": outIdx, "item_id": "msg_stub", "content_index": 0, "delta": word})
 		}
-		ev("response.output_text.done", map[string]any{"output_index": 0, "item_id": "msg_stub", "content_index": 0, "text": reply(t)})
-		ev("response.content_part.done", map[string]any{"output_index": 0, "item_id": "msg_stub", "content_index": 0, "part": item["content"].([]any)[0]})
+		ev("response.output_text.done", map[string]any{"output_index": outIdx, "item_id": "msg_stub", "content_index": 0, "text": reply(t)})
+		ev("response.content_part.done", map[string]any{"output_index": outIdx, "item_id": "msg_stub", "content_index": 0, "part": mainItem["content"].([]any)[0]})
 	}
-	ev("response.output_item.done", map[string]any{"output_index": 0, "item": item})
-	ev("response.completed", map[string]any{"response": resp("completed", []any{item}, u)})
+	ev("response.output_item.done", map[string]any{"output_index": outIdx, "item": mainItem})
+	ev("response.completed", map[string]any{"response": resp("completed", items, u)})
 }
 
 type messages struct{}
 
-func (messages) conversation(body map[string]json.RawMessage) ([]json.RawMessage, []string, bool) {
+func messagesServerToolKey(kind string) string {
+	switch {
+	case strings.HasPrefix(kind, "web_search"):
+		return "web_search_requests"
+	case strings.HasPrefix(kind, "web_fetch"):
+		return "web_fetch_requests"
+	case strings.HasPrefix(kind, "code_execution"):
+		return "code_execution_requests"
+	case strings.HasPrefix(kind, "file_search"):
+		return "file_search_requests"
+	case kind == "mcp", strings.HasPrefix(kind, "mcp_"):
+		return "mcp_requests"
+	}
+	return ""
+}
+
+func (messages) conversation(body map[string]json.RawMessage) convInfo {
 	var msgs []json.RawMessage
 	_ = json.Unmarshal(body["messages"], &msgs)
 	if sys, ok := body["system"]; ok {
 		msgs = append([]json.RawMessage{sys}, msgs...)
 	}
 	var tools []struct {
+		Type string `json:"type"`
 		Name string `json:"name"`
 	}
 	_ = json.Unmarshal(body["tools"], &tools)
-	names := make([]string, 0, len(tools))
+	var names, hosted []string
 	for _, t := range tools {
-		names = append(names, t.Name)
+		if t.Type == "" || t.Type == "custom" {
+			names = append(names, t.Name)
+		} else if key := messagesServerToolKey(t.Type); key != "" {
+			hosted = append(hosted, key)
+		}
 	}
-	return msgs, names, strings.Contains(string(body["messages"]), `"tool_result"`)
+	var mcpServers []json.RawMessage
+	_ = json.Unmarshal(body["mcp_servers"], &mcpServers)
+	return convInfo{
+		msgs:       msgs,
+		tools:      names,
+		hosted:     hosted,
+		mcpBlock:   len(mcpServers) > 0,
+		toolResult: strings.Contains(string(body["messages"]), `"tool_result"`),
+	}
 }
 
 func (messages) write(w http.ResponseWriter, t turn) {
 	input := t.usage.prompt - t.usage.cached - t.usage.written
-	u := map[string]int64{"input_tokens": input, "cache_read_input_tokens": t.usage.cached, "cache_creation_input_tokens": t.usage.written, "output_tokens": t.usage.output}
+	u := map[string]any{
+		"input_tokens":                input,
+		"cache_read_input_tokens":     t.usage.cached,
+		"cache_creation_input_tokens": t.usage.written,
+		"output_tokens":               t.usage.output,
+	}
+	serverUsage := map[string]int64{}
+	for _, k := range t.hosted {
+		serverUsage[k]++
+	}
+	if t.mcpBlock {
+		serverUsage["mcp_requests"]++
+	}
+	if len(serverUsage) > 0 {
+		u["server_tool_use"] = serverUsage
+	}
+	var blocks []any
+	if t.mcpBlock {
+		blocks = append(blocks, map[string]any{"type": "mcp_tool_use", "id": "mcptoolu_stub", "name": "remote", "server_name": "stub", "input": map[string]any{}})
+	}
 	block := map[string]any{"type": "text", "text": reply(t)}
 	stop := "end_turn"
 	if t.tool != "" {
 		block = map[string]any{"type": "tool_use", "id": "toolu_stub", "name": t.tool, "input": map[string]any{}}
 		stop = "tool_use"
 	}
+	blocks = append(blocks, block)
 	msg := map[string]any{"id": "msg_stub", "type": "message", "role": "assistant", "model": t.model, "stop_reason": stop, "stop_sequence": nil}
 	if !t.stream {
-		msg["content"] = []any{block}
+		msg["content"] = blocks
 		msg["usage"] = u
 		httpx.WriteJSON(w, http.StatusOK, msg)
 		return
@@ -324,16 +421,26 @@ func (messages) write(w http.ResponseWriter, t turn) {
 	msg["stop_reason"] = nil
 	msg["usage"] = map[string]int64{"input_tokens": input, "cache_read_input_tokens": t.usage.cached, "cache_creation_input_tokens": t.usage.written, "output_tokens": 1}
 	sse(w, "message_start", map[string]any{"type": "message_start", "message": msg})
+	idx := 0
+	if t.mcpBlock {
+		sse(w, "content_block_start", map[string]any{"type": "content_block_start", "index": idx, "content_block": map[string]any{"type": "mcp_tool_use", "id": "mcptoolu_stub", "name": "remote", "server_name": "stub", "input": map[string]any{}}})
+		sse(w, "content_block_stop", map[string]any{"type": "content_block_stop", "index": idx})
+		idx++
+	}
 	if t.tool != "" {
-		sse(w, "content_block_start", map[string]any{"type": "content_block_start", "index": 0, "content_block": map[string]any{"type": "tool_use", "id": "toolu_stub", "name": t.tool, "input": map[string]any{}}})
-		sse(w, "content_block_delta", map[string]any{"type": "content_block_delta", "index": 0, "delta": map[string]any{"type": "input_json_delta", "partial_json": "{}"}})
+		sse(w, "content_block_start", map[string]any{"type": "content_block_start", "index": idx, "content_block": map[string]any{"type": "tool_use", "id": "toolu_stub", "name": t.tool, "input": map[string]any{}}})
+		sse(w, "content_block_delta", map[string]any{"type": "content_block_delta", "index": idx, "delta": map[string]any{"type": "input_json_delta", "partial_json": "{}"}})
 	} else {
-		sse(w, "content_block_start", map[string]any{"type": "content_block_start", "index": 0, "content_block": map[string]any{"type": "text", "text": ""}})
+		sse(w, "content_block_start", map[string]any{"type": "content_block_start", "index": idx, "content_block": map[string]any{"type": "text", "text": ""}})
 		for _, word := range strings.SplitAfter(reply(t), " ") {
-			sse(w, "content_block_delta", map[string]any{"type": "content_block_delta", "index": 0, "delta": map[string]any{"type": "text_delta", "text": word}})
+			sse(w, "content_block_delta", map[string]any{"type": "content_block_delta", "index": idx, "delta": map[string]any{"type": "text_delta", "text": word}})
 		}
 	}
-	sse(w, "content_block_stop", map[string]any{"type": "content_block_stop", "index": 0})
-	sse(w, "message_delta", map[string]any{"type": "message_delta", "delta": map[string]any{"stop_reason": stop, "stop_sequence": nil}, "usage": map[string]int64{"output_tokens": t.usage.output}})
+	sse(w, "content_block_stop", map[string]any{"type": "content_block_stop", "index": idx})
+	deltaUsage := map[string]any{"output_tokens": t.usage.output}
+	if len(serverUsage) > 0 {
+		deltaUsage["server_tool_use"] = serverUsage
+	}
+	sse(w, "message_delta", map[string]any{"type": "message_delta", "delta": map[string]any{"stop_reason": stop, "stop_sequence": nil}, "usage": deltaUsage})
 	sse(w, "message_stop", map[string]any{"type": "message_stop"})
 }

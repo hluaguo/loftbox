@@ -2,6 +2,7 @@ package gateway
 
 import (
 	"fmt"
+	"regexp"
 	"slices"
 	"strings"
 	"time"
@@ -30,23 +31,88 @@ func (p Period) Start(now time.Time) time.Time {
 	return time.Unix(0, 0).UTC()
 }
 
+func (p Period) Next(now time.Time) (time.Time, bool) {
+	switch p {
+	case Daily:
+		return p.Start(now).AddDate(0, 0, 1), true
+	case Weekly:
+		return p.Start(now).AddDate(0, 0, 7), true
+	case Monthly:
+		return p.Start(now).AddDate(0, 1, 0), true
+	}
+	return time.Time{}, false
+}
+
 func (p Period) Valid() bool { return p == Daily || p == Weekly || p == Monthly || p == Never }
 
+type HostedTool string
+
+const (
+	ToolWebSearch     HostedTool = "web_search"
+	ToolWebFetch      HostedTool = "web_fetch"
+	ToolCodeExecution HostedTool = "code_execution"
+	ToolFileSearch    HostedTool = "file_search"
+	ToolRemoteMCP     HostedTool = "remote_mcp"
+)
+
+var AllHostedTools = []HostedTool{
+	ToolWebSearch,
+	ToolWebFetch,
+	ToolCodeExecution,
+	ToolFileSearch,
+	ToolRemoteMCP,
+}
+
+func (t HostedTool) Valid() bool {
+	return slices.Contains(AllHostedTools, t)
+}
+
+func validateToolPrices(prices map[HostedTool]float64) error {
+	for tool, price := range prices {
+		if !tool.Valid() {
+			return fmt.Errorf("unknown hosted tool %q", tool)
+		}
+		if price < 0 {
+			return fmt.Errorf("hosted tool %s price %v is negative", tool, price)
+		}
+	}
+	return nil
+}
+
+func hostedCost(counts map[HostedTool]int64, prices map[HostedTool]float64) float64 {
+	var total float64
+	for tool, n := range counts {
+		if n > 0 {
+			total += float64(n) * prices[tool]
+		}
+	}
+	return total
+}
+
 type Defaults struct {
-	Models      []string `json:"models"`
-	BudgetUSD   float64  `json:"budgetUsd"`
-	BudgetReset Period   `json:"budgetReset"`
-	RPM         int      `json:"rpm"`
+	Models             []string     `json:"models"`
+	AllowedHostedTools []HostedTool `json:"allowedHostedTools,omitempty"`
+	BudgetUSD          float64      `json:"budgetUsd"`
+	HourlyLimitUSD     float64      `json:"hourlyLimitUsd,omitempty"`
+	BudgetReset        Period       `json:"budgetReset"`
+	RPM                int          `json:"rpm"`
 }
 
 func (d Defaults) validate() error {
 	switch {
 	case d.BudgetUSD < 0:
 		return fmt.Errorf("default budget %v is negative", d.BudgetUSD)
+	case d.HourlyLimitUSD < 0:
+		return fmt.Errorf("default hourly limit %v is negative", d.HourlyLimitUSD)
 	case !d.BudgetReset.Valid():
 		return fmt.Errorf("budget reset %q is not daily, weekly, monthly or never", d.BudgetReset)
 	case d.RPM <= 0:
 		return fmt.Errorf("rpm %d must be positive", d.RPM)
+	}
+	for _, t := range d.AllowedHostedTools {
+		if !t.Valid() {
+			return fmt.Errorf("unknown hosted tool %q", t)
+		}
 	}
 	return nil
 }
@@ -61,6 +127,13 @@ const (
 type EgressRule struct {
 	Host   string `json:"host"`
 	Action string `json:"action"`
+	Agent  string `json:"agent,omitempty"`
+}
+
+var egressAgentPattern = regexp.MustCompile(`^[a-z][a-z0-9-]{0,15}$`)
+
+func validEgressAgent(name string) bool {
+	return name == "" || name == "guest" || name == "terminal" || egressAgentPattern.MatchString(name)
 }
 
 type EgressPolicy struct {
@@ -79,6 +152,9 @@ func (p EgressPolicy) Validate() error {
 		}
 		if r.Action != "allow" && r.Action != "deny" {
 			return fmt.Errorf("egress rule %s: action %q is not allow or deny", r.Host, r.Action)
+		}
+		if !validEgressAgent(r.Agent) {
+			return fmt.Errorf("egress rule %s: invalid agent %q", r.Host, r.Agent)
 		}
 	}
 	return nil

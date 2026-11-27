@@ -3,7 +3,10 @@ package gateway
 import (
 	"encoding/json"
 	"fmt"
+	"math"
 	"net/http"
+	"strconv"
+	"time"
 )
 
 type API string
@@ -83,14 +86,27 @@ func (a API) writeError(w http.ResponseWriter, status int, code, msg string) {
 	_ = json.NewEncoder(w).Encode(body)
 }
 
+func (a API) writeRefusal(w http.ResponseWriter, r *refusal) {
+	if r.retryAfter > 0 {
+		secs := max(1, int(math.Ceil(r.retryAfter.Seconds())))
+		w.Header().Set("Retry-After", strconv.Itoa(secs))
+	}
+	a.writeError(w, r.status, r.code, r.msg)
+}
+
 type refusal struct {
-	status int
-	code   string
-	msg    string
+	status     int
+	code       string
+	msg        string
+	retryAfter time.Duration
 }
 
 func (r *refusal) Error() string { return fmt.Sprintf("%d %s: %s", r.status, r.code, r.msg) }
 
 func refuse(status int, code, format string, args ...any) *refusal {
 	return &refusal{status: status, code: code, msg: fmt.Sprintf(format, args...)}
+}
+
+func refuseRetry(status int, code string, after time.Duration, format string, args ...any) *refusal {
+	return &refusal{status: status, code: code, msg: fmt.Sprintf(format, args...), retryAfter: after}
 }
