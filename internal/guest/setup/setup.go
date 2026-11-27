@@ -32,7 +32,14 @@ func DefaultPaths() Paths {
 	return Paths{Config: "/etc/loft", Run: "/run/loft", State: "/var/lib/loft", NetClass: "/sys/class/net", Hosts: "/etc/hosts", NetworkDir: "/run/systemd/network"}
 }
 
-type Owner func(path, user, group string) error
+type Ops struct {
+	Chown func(path, user, group string) error
+	Chmod func(path string, mode fs.FileMode) error
+}
+
+func SystemOps() Ops {
+	return Ops{Chown: Chown, Chmod: os.Chmod}
+}
 
 func Chown(path, owner, group string) error {
 	u, err := user.Lookup(owner)
@@ -114,7 +121,7 @@ func text(s string) func(io.Writer) error {
 	return func(w io.Writer) error { _, err := io.WriteString(w, s); return err }
 }
 
-func install(f file, chown Owner) error {
+func install(f file, ops Ops) error {
 	tmp := f.path + ".tmp"
 	out, err := os.OpenFile(tmp, os.O_CREATE|os.O_TRUNC|os.O_WRONLY, f.perm)
 	if err != nil {
@@ -127,10 +134,10 @@ func install(f file, chown Owner) error {
 	if err := out.Close(); err != nil {
 		return fmt.Errorf("close %s: %w", f.path, err)
 	}
-	if err := os.Chmod(tmp, f.perm); err != nil {
+	if err := ops.Chmod(tmp, f.perm); err != nil {
 		return fmt.Errorf("chmod %s: %w", f.path, err)
 	}
-	if err := chown(tmp, f.owner, f.grp); err != nil {
+	if err := ops.Chown(tmp, f.owner, f.grp); err != nil {
 		return fmt.Errorf("chown %s: %w", f.path, err)
 	}
 	if err := os.Rename(tmp, f.path); err != nil {
@@ -139,7 +146,7 @@ func install(f file, chown Owner) error {
 	return nil
 }
 
-func Run(p Paths, chown Owner) error {
+func Run(p Paths, ops Ops) error {
 	slot, err := SlotFromNICs(p.NetClass)
 	if err != nil {
 		return err
@@ -176,17 +183,17 @@ func Run(p Paths, chown Owner) error {
 		owner, grp string
 	}{
 		{p.Run, 0o755, "root", "root"},
-		{filepath.Join(p.State, "workspace"), 0o2770 | fs.ModeSetgid, "loft", "loftws"},
+		{filepath.Join(p.State, "workspace"), 0o770 | fs.ModeSetgid, "loft", "loftws"},
 		{filepath.Join(p.State, "agent"), 0o700, "loft", "loft"},
 		{p.NetworkDir, 0o755, "root", "root"},
 	} {
 		if err := os.MkdirAll(dir.path, dir.perm.Perm()); err != nil {
 			return fmt.Errorf("mkdir %s: %w", dir.path, err)
 		}
-		if err := os.Chmod(dir.path, dir.perm); err != nil {
+		if err := ops.Chmod(dir.path, dir.perm); err != nil {
 			return fmt.Errorf("chmod %s: %w", dir.path, err)
 		}
-		if err := chown(dir.path, dir.owner, dir.grp); err != nil {
+		if err := ops.Chown(dir.path, dir.owner, dir.grp); err != nil {
 			return fmt.Errorf("chown %s: %w", dir.path, err)
 		}
 	}
@@ -221,7 +228,7 @@ func Run(p Paths, chown Owner) error {
 			slot.MAC(), slot.GuestIP(), gw))},
 	}
 	for _, f := range files {
-		if err := install(f, chown); err != nil {
+		if err := install(f, ops); err != nil {
 			return err
 		}
 	}
@@ -233,7 +240,7 @@ func Run(p Paths, chown Owner) error {
 	if err := af.Close(); err != nil {
 		return fmt.Errorf("actions log: %w", err)
 	}
-	return chown(actions, "loftd", "loftd")
+	return ops.Chown(actions, "loftd", "loftd")
 }
 
 type Loftd struct {

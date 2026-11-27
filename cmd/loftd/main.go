@@ -32,7 +32,7 @@ func main() {
 	var err error
 	switch os.Args[1] {
 	case "setup":
-		err = setup.Run(setup.DefaultPaths(), setup.Chown)
+		err = setup.Run(setup.DefaultPaths(), setup.SystemOps())
 	case "serve":
 		err = serve(ctx, log, os.Args[2:])
 	default:

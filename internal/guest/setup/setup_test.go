@@ -1,6 +1,7 @@
 package setup_test
 
 import (
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
@@ -13,11 +14,26 @@ import (
 
 var alice = tenant.Derive("https://idp.test", "alice")
 
-type owners map[string]string
+type fakeOps struct {
+	owners map[string]string
+	modes  map[string]fs.FileMode
+}
 
-func (o owners) chown(path, user, group string) error {
-	o[strings.TrimSuffix(filepath.Base(path), ".tmp")] = user + ":" + group
-	return nil
+func newFakeOps() *fakeOps {
+	return &fakeOps{owners: map[string]string{}, modes: map[string]fs.FileMode{}}
+}
+
+func (f *fakeOps) ops() setup.Ops {
+	return setup.Ops{
+		Chown: func(path, user, group string) error {
+			f.owners[strings.TrimSuffix(filepath.Base(path), ".tmp")] = user + ":" + group
+			return nil
+		},
+		Chmod: func(path string, mode fs.FileMode) error {
+			f.modes[strings.TrimSuffix(filepath.Base(path), ".tmp")] = mode
+			return os.Chmod(path, mode.Perm())
+		},
+	}
 }
 
 func fixture(t *testing.T, slot int, nicSlot int) setup.Paths {
@@ -60,8 +76,8 @@ func read(t *testing.T, path string) string {
 
 func TestRunWritesGuestRuntime(t *testing.T) {
 	p := fixture(t, 3, 3)
-	own := owners{}
-	if err := setup.Run(p, own.chown); err != nil {
+	ops := newFakeOps()
+	if err := setup.Run(p, ops.ops()); err != nil {
 		t.Fatal(err)
 	}
 	env := read(t, filepath.Join(p.Run, "agent.env"))
@@ -83,13 +99,16 @@ func TestRunWritesGuestRuntime(t *testing.T) {
 	if got := read(t, filepath.Join(p.Run, "loftd.key")); got != "loftd-key-456" {
 		t.Fatalf("loftd.key %q", got)
 	}
-	if info, _ := os.Stat(filepath.Join(p.State, "workspace")); info.Mode()&os.ModeSetgid == 0 {
-		t.Fatalf("workspace not setgid: %v", info.Mode())
+	if ops.modes["workspace"] != 0o770|fs.ModeSetgid {
+		t.Fatalf("workspace mode %v", ops.modes["workspace"])
+	}
+	if info, _ := os.Stat(filepath.Join(p.State, "workspace")); info.Mode().Perm() != 0o770 {
+		t.Fatalf("workspace perm %v", info.Mode().Perm())
 	}
 	want := map[string]string{"agent.env": "loft:loft", "loftd.key": "loftd:loftd", "models.json": "root:loft", "workspace": "loft:loftws", "agent": "loft:loft", "actions.jsonl": "loftd:loftd", "xauthority": "computer:computer"}
 	for name, owner := range want {
-		if own[name] != owner {
-			t.Errorf("%s owned by %q, want %q", name, own[name], owner)
+		if ops.owners[name] != owner {
+			t.Errorf("%s owned by %q, want %q", name, ops.owners[name], owner)
 		}
 	}
 	host, err := os.Hostname()
@@ -107,7 +126,7 @@ func TestRunWritesGuestRuntime(t *testing.T) {
 
 func TestRunRefusesAnotherSlotsConfig(t *testing.T) {
 	p := fixture(t, 2, 5)
-	if err := setup.Run(p, owners{}.chown); err == nil || !strings.Contains(err.Error(), "slot 2") {
+	if err := setup.Run(p, newFakeOps().ops()); err == nil || !strings.Contains(err.Error(), "slot 2") {
 		t.Fatalf("err %v", err)
 	}
 	if _, err := os.Stat(filepath.Join(p.Run, "agent.env")); !os.IsNotExist(err) {
