@@ -31,6 +31,7 @@ The specification for the Loftbox web apps, as it currently stands: visual langu
 | [ade-patterns.md](ade-patterns.md) | Which behaviours from Orca, T3 Code, Cindy and Vibe Kanban are worth adopting, each with the Loftbox file it would change |
 | [workspace-pane-and-extensions.md](workspace-pane-and-extensions.md) | Second round: right pane, computer, files, artifacts, connectors, skills, admin permission |
 | [admin-and-signin.md](admin-and-signin.md) | The Bifrost study, the admin panel's five pages, the portal sign-in screen, and the agent sign-in card |
+| [ui-review-2026-11.md](ui-review-2026-11.md) | The design system as used: accessibility, keyboard, motion, drift and cross-app findings, with severity, the shared fixes, and what is already right |
 
 ## Status
 
