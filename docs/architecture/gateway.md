@@ -45,5 +45,6 @@ Usage always comes from the provider's own report: the final chunk on `/v1/chat/
 - The hourly limit's `Retry-After` is computed from the oldest charges inside the window, so it names the earliest moment the tenant drops under the limit.
 - Request and response bodies are never stored.
 - A model without a price cannot be entitled, and a hosted-tool type cannot be enabled without a price.
+- A price override is checked when the catalog is built, not only when it is written: a row with a negative rate, an unordered tier or no cost is logged, naming the model, and skipped, so the built-in price applies (or the model is not served when it had none) instead of one bad row billing at a bad rate or failing every request.
 - A price's tiers are checked on the way in: every rate is non-negative and each `inputTokensAbove` is above the one before it, so `Cost.USD` bills the tier the admin meant. `LoadPrices` and `PUT /control/prices/{model}` refuse a price that breaks either rule.
 - `gateway/prices.json` must be regenerated (`loftdev gen prices`) when the pinned pi-ai version changes; `loftdev check` fails when the pin and the file disagree.

@@ -269,9 +269,18 @@ func (g *Gateway) Catalog(ctx context.Context) (map[string]Model, error) {
 		}
 	}
 	for _, m := range overrides {
-		if g.providerConfigured(m.Provider) {
-			catalog[m.ID] = m
+		if !g.providerConfigured(m.Provider) {
+			continue
 		}
+		if err := m.validate(); err != nil {
+			g.log.Warn("ignoring invalid price override", "model", m.ID, "err", err)
+			continue
+		}
+		if m.Cost == nil {
+			g.log.Warn("ignoring invalid price override", "model", m.ID, "reason", "no cost")
+			continue
+		}
+		catalog[m.ID] = m
 	}
 	g.catalog = catalog
 	return catalog, nil

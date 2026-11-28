@@ -144,3 +144,48 @@ func TestPriceEditAppliesToTheNextRequest(t *testing.T) {
 		t.Fatalf("the edited price did not raise the cost: %v then %v", before[0].CostUSD, got.CostUSD)
 	}
 }
+
+func TestCatalogIgnoresABadPriceOverride(t *testing.T) {
+	for _, c := range []struct {
+		name     string
+		format   format
+		override gateway.Model
+	}{
+		{"negative tier", formats[0], gateway.Model{ID: "stub-completions", Provider: "stub", API: gateway.Completions,
+			Cost: &gateway.Cost{Input: 1, Output: 2, CacheRead: 0.1, CacheWrite: 1.25,
+				Tiers: []gateway.Tier{{InputTokensAbove: 0, Input: -1000, Output: -1000, CacheRead: -1000, CacheWrite: -1000}}}}},
+		{"no cost", formats[1], gateway.Model{ID: "stub-responses", Provider: "stub", API: gateway.Responses}},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			h := newHarness(t)
+			key := h.key(alice)
+			c.override.BaseURL = h.upstream + "/v1"
+			store, err := gateway.OpenStore(t.Context(), h.db)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := store.PutPrice(t.Context(), c.override); err != nil {
+				t.Fatalf("seed %s: %v", c.override.ID, err)
+			}
+			store.Close()
+			if resp, body := h.do(h.control, "DELETE", "/control/prices/absent", h.admin, nil); resp.StatusCode != http.StatusNoContent {
+				t.Fatalf("rebuild the catalog: %d %s", resp.StatusCode, body)
+			}
+			if resp, body := h.do(h.inference, "POST", c.format.path, key, c.format.first(c.format.model, false)); resp.StatusCode != http.StatusOK {
+				t.Fatalf("%s: %d %s", c.format.model, resp.StatusCode, body)
+			}
+			reqs := h.requests(alice)
+			if len(reqs) != 1 {
+				t.Fatalf("recorded %d requests", len(reqs))
+			}
+			got := reqs[0]
+			want := (float64(got.TokensIn)*1 + float64(got.TokensOut)*2 + float64(got.CacheRead)*0.1 + float64(got.CacheWrite)*1.25) / 1e6
+			if math.Abs(got.CostUSD-want) > 1e-12 {
+				t.Fatalf("%s billed %v, want the built-in rate %v: %+v", got.Model, got.CostUSD, want, got)
+			}
+			if logs := h.logs.String(); !strings.Contains(logs, "ignoring invalid price override") || !strings.Contains(logs, c.override.ID) {
+				t.Fatalf("no warning naming %s:\n%s", c.override.ID, logs)
+			}
+		})
+	}
+}

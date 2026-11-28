@@ -7,11 +7,13 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -37,6 +39,25 @@ type harness struct {
 	admin     string
 	egress    string
 	upstream  string
+	db        string
+	logs      *logBuffer
+}
+
+type logBuffer struct {
+	mu sync.Mutex
+	b  bytes.Buffer
+}
+
+func (l *logBuffer) Write(p []byte) (int, error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.b.Write(p)
+}
+
+func (l *logBuffer) String() string {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.b.String()
 }
 
 func newHarness(t *testing.T, mutate ...func(*gateway.Config)) *harness {
@@ -79,12 +100,13 @@ func newHarness(t *testing.T, mutate ...func(*gateway.Config)) *harness {
 		m(&cfg)
 	}
 	fake := clock.NewFake(time.Date(2026, 3, 30, 12, 0, 0, 0, time.UTC))
-	gw, err := gateway.New(t.Context(), cfg, gateway.Options{Clock: fake, Prices: &gateway.Prices{}})
+	logs := &logBuffer{}
+	gw, err := gateway.New(t.Context(), cfg, gateway.Options{Clock: fake, Log: slog.New(slog.NewTextHandler(logs, nil)), Prices: &gateway.Prices{}})
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { gw.Close() })
-	h := &harness{t: t, gw: gw, stub: st, clock: fake, admin: "admin-token", egress: "egress-token", upstream: upstream.URL}
+	h := &harness{t: t, gw: gw, stub: st, clock: fake, admin: "admin-token", egress: "egress-token", upstream: upstream.URL, db: cfg.DB, logs: logs}
 	h.inference = httptest.NewServer(gw.Inference())
 	h.control = httptest.NewServer(gw.Control())
 	t.Cleanup(h.inference.Close)
