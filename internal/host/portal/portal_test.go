@@ -639,6 +639,12 @@ func TestSuspendAndAdminAPI(t *testing.T) {
 	if resp, _ := admin.get("http://loft.test/api/admin/gateway/models"); resp.StatusCode != 200 {
 		t.Fatalf("gateway models via admin: %d", resp.StatusCode)
 	}
+	if resp, body := admin.get("http://loft.test/api/admin/gateway/keys/" + string(bob) + "/models"); resp.StatusCode != 200 {
+		t.Fatalf("tenant models via admin: %d %s", resp.StatusCode, body)
+	}
+	if resp, _ := admin.get("http://loft.test/api/admin/gateway/keys/" + string(bob) + "/nested/models"); resp.StatusCode != http.StatusNotFound {
+		t.Fatalf("nested tenant models path: %d", resp.StatusCode)
+	}
 	if resp, _ := admin.post("/api/admin/gateway/keys/../defaults"); resp.StatusCode == 200 {
 		t.Fatal("gateway path traversal accepted")
 	}

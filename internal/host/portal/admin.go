@@ -362,6 +362,16 @@ func (s *Server) adminGateway(w http.ResponseWriter, r *http.Request, _ Session)
 	switch {
 	case head == "prices" && rest != "" && !strings.Contains(rest, "/") && (r.Method == http.MethodPut || r.Method == http.MethodDelete):
 	case head == "hosted-tools" && rest != "" && !strings.Contains(rest, "/") && (r.Method == http.MethodPut || r.Method == http.MethodDelete):
+	case head == "keys" && rest != "" && strings.HasSuffix(rest, "/models") && r.Method == http.MethodGet:
+		id, cut := strings.CutSuffix(rest, "/models")
+		if !cut || strings.Contains(id, "/") {
+			httpx.Error(w, http.StatusNotFound, "not an admin gateway path")
+			return
+		}
+		if _, err := tenant.Parse(id); err != nil {
+			httpx.Error(w, http.StatusBadRequest, err.Error())
+			return
+		}
 	case head == "keys" && rest != "" && !strings.Contains(rest, "/") && (r.Method == http.MethodGet || r.Method == http.MethodPatch):
 		if _, err := tenant.Parse(rest); err != nil {
 			httpx.Error(w, http.StatusBadRequest, err.Error())
