@@ -58,6 +58,8 @@ One JSONL file per session in `/var/lib/loft/sessions`, one line per update, app
 
 The header is written to `<id>.jsonl.tmp` and renamed into place, so an interrupted create leaves no session under its final name. `List` skips a `.jsonl` whose header cannot be read rather than failing the whole list: one file the guest can no longer parse costs that session its place in the list, not every tab its session list. `Read` still refuses such a file, so attaching it reports why. `TestListSurvivesASessionFileWithoutAHeader` holds both.
 
+A line that cannot be appended is not the turn's result, so the turn carries on: the update is still broadcast, the turn still ends with its stop reason, and the loss is one `session log write failed` warning at warn level carrying the session id, the operation (`title`, `prompt`, `update`, `mode`, `config` or `turn`), the error, and the clause that a partial last line would make the session unreplayable. Every append in the manager routes its error through `Manager.logWrite`; the header is the one line not covered, because `Create` returns its error to `session.new` and the caller reports it. `TestSessionLogWriteFailureWarnsAndTheTurnFinishes` deletes the sessions directory mid-session and holds both halves: three warnings (prompt, update, turn) and a `turn` frame that still finishes.
+
 ## Surface
 
 Every request needs `X-Loftbox-Tenant` and a constant-time match on `X-Loftbox-Key`; Caddy adds both from `/auth`, so another host process that reaches the hostfwd port gets nothing. Routes are in `internal/guest/loftd/server.go`; `/status`, `/acp/ws`, `/terminal/ws`, `/desktop/` and `/desktop/ws`, `/files/{path}` (GET, PUT, DELETE) and `/`.

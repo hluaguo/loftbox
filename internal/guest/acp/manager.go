@@ -366,6 +366,17 @@ func (m *Manager) unsubscribeAllLocked(sub *wsSubscriber) {
 	sub.attachedSession = ""
 }
 
+func (m *Manager) logWrite(sessionID, op string, err error) {
+	if err == nil {
+		return
+	}
+	m.cfg.Log.Warn("session log write failed",
+		"session", sessionID,
+		"op", op,
+		"err", err,
+		"consequence", "if the write left a partial line the session can no longer be replayed")
+}
+
 func (m *Manager) StartPrompt(sessionID string, blocks []json.RawMessage) error {
 	if len(blocks) == 0 {
 		return errors.New("empty prompt")
@@ -387,7 +398,9 @@ func (m *Manager) StartPrompt(sessionID string, blocks []json.RawMessage) error 
 	if ls.meta.Title == "" {
 		if derived := deriveTitle(blocks); derived != "" {
 			ls.meta.Title = derived
-			_ = m.cfg.Sessions.AppendTitle(sessionID, now, derived)
+			if werr := m.cfg.Sessions.AppendTitle(sessionID, now, derived); werr != nil {
+				m.logWrite(sessionID, "title", werr)
+			}
 		}
 	}
 
@@ -403,7 +416,9 @@ func (m *Manager) StartPrompt(sessionID string, blocks []json.RawMessage) error 
 			continue
 		}
 		ls.meta.Updated = now
-		_ = m.cfg.Sessions.AppendUpdate(sessionID, now, upd)
+		if werr := m.cfg.Sessions.AppendUpdate(sessionID, now, upd); werr != nil {
+			m.logWrite(sessionID, "prompt", werr)
+		}
 		m.broadcastLocked(sessionID, wsServerMsg{
 			Type:   "update",
 			ID:     sessionID,
@@ -441,7 +456,9 @@ func (m *Manager) runPrompt(ls *liveSession, blocks []json.RawMessage) {
 	m.notifyBusyLocked()
 	if err != nil {
 		msg := m.turnError(ls.meta.Agent, err)
-		_ = m.cfg.Sessions.AppendTurn(id, now, "", msg)
+		if werr := m.cfg.Sessions.AppendTurn(id, now, "", msg); werr != nil {
+			m.logWrite(id, "turn", werr)
+		}
 		m.broadcastLocked(id, wsServerMsg{
 			Type:   "turn",
 			ID:     id,
@@ -457,7 +474,9 @@ func (m *Manager) runPrompt(ls *liveSession, blocks []json.RawMessage) {
 	if res.StopReason == "cancelled" {
 		status = "cancelled"
 	}
-	_ = m.cfg.Sessions.AppendTurn(id, now, res.StopReason, "")
+	if werr := m.cfg.Sessions.AppendTurn(id, now, res.StopReason, ""); werr != nil {
+		m.logWrite(id, "turn", werr)
+	}
 	m.broadcastLocked(id, wsServerMsg{
 		Type:       "turn",
 		ID:         id,
@@ -543,7 +562,9 @@ func (m *Manager) SetConfigOption(ctx context.Context, sessionID, configID, valu
 			"sessionUpdate": "current_mode_update",
 			"currentModeId": value,
 		}); uerr == nil {
-			_ = m.cfg.Sessions.AppendUpdate(sessionID, now, upd)
+			if werr := m.cfg.Sessions.AppendUpdate(sessionID, now, upd); werr != nil {
+				m.logWrite(sessionID, "mode", werr)
+			}
 			m.broadcastLocked(sessionID, wsServerMsg{
 				Type:   "update",
 				ID:     sessionID,
@@ -566,7 +587,9 @@ func (m *Manager) SetConfigOption(ctx context.Context, sessionID, configID, valu
 	m.mu.Lock()
 	ls.configOptions = res.ConfigOptions
 	ls.meta.Updated = now
-	_ = m.cfg.Sessions.AppendConfig(sessionID, now, res.ConfigOptions, nil, nil)
+	if werr := m.cfg.Sessions.AppendConfig(sessionID, now, res.ConfigOptions, nil, nil); werr != nil {
+		m.logWrite(sessionID, "config", werr)
+	}
 	if upd, uerr := json.Marshal(struct {
 		SessionUpdate string            `json:"sessionUpdate"`
 		ConfigOptions []json.RawMessage `json:"configOptions"`
@@ -692,7 +715,9 @@ func (m *Manager) ensureSessionLoaded(ctx context.Context, ls *liveSession) (*Co
 		ls.models = res.Models
 	}
 	if res.ConfigOptions != nil || len(res.Modes) > 0 || len(res.Models) > 0 {
-		_ = m.cfg.Sessions.AppendConfig(ls.meta.ID, now, res.ConfigOptions, res.Modes, res.Models)
+		if werr := m.cfg.Sessions.AppendConfig(ls.meta.ID, now, res.ConfigOptions, res.Modes, res.Models); werr != nil {
+			m.logWrite(ls.meta.ID, "config", werr)
+		}
 	}
 	m.mu.Unlock()
 	return conn, nil
@@ -798,7 +823,9 @@ func (m *Manager) handleNotify(agentName string, conn *Conn, method string, para
 		return
 	}
 	ls.meta.Updated = now
-	_ = m.cfg.Sessions.AppendUpdate(ls.meta.ID, now, note.Update)
+	if werr := m.cfg.Sessions.AppendUpdate(ls.meta.ID, now, note.Update); werr != nil {
+		m.logWrite(ls.meta.ID, "update", werr)
+	}
 	applyLiveUpdateState(ls, note.Update)
 	m.broadcastLocked(ls.meta.ID, wsServerMsg{
 		Type:   "update",
