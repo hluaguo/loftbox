@@ -4,7 +4,7 @@ Lint is the first gate, and a fix that recurs becomes a rule. Both linters fail 
 
 ## Order
 
-`loftdev lint` runs `loftbox-vet ./...` → `loft-oxlint web/ agent/` → typecheck of `agent/` and `web/workspace`. `loftdev check` adds the lint rule self-tests, then the Go, agent, workspace, gateway and Nix checks ([verification.md](verification.md)).
+`loftdev lint` runs `loftbox-vet ./...` → `loft-oxlint web/ agent/` → typecheck of `agent/`, `web/portal`, `web/admin` and `web/workspace`. `loftdev lint --only go` runs only the vet; `--only web` runs oxlint and the typechecks. `loftdev check` adds the lint rule self-tests, then the Go, agent, web, gateway and Nix checks ([verification.md](verification.md)).
 
 In Nix, every Go derivation runs `loftbox-vet -sandbox -C .` before `go test`, so a finding fails the build that produced it. `lint/` is its own module and source filter: editing a rule does not rebuild the guest.
 
@@ -39,6 +39,8 @@ The exemption file is also checked here: a stale entry, a glob, a count over `bu
 
 `lint/exemptions.json` is the only way to turn a rule off: `{ "budget": 0, "exemptions": [] }`, where each entry is `{rule, path, reason}` and covers one file. `oxlint:<plugin>/<rule>` entries belong to `loft-oxlint`. The budget can only go down, and the check compares against `main`.
 
-## Trap
+## Traps
 
 The oxlint JS plugins reserve a large fixed address range; on a Linux box with little RAM and heuristic overcommit they panic in `oxc_allocator`. Give the process more memory or set `vm.overcommit_memory=1`.
+
+`loftbox-vet` loads all syntax for a module and runs ~150 analyzers over the whole graph. It peaked at 596 MB for one package, 1.49 GB for seven packages and about 4 GB for the repo, which is enough to OOM a shared host. `loftdev lint` sets `GOMEMLIMIT=2GiB` by default (`LOFTDEV_VET_MEMLIMIT` overrides it), but that is a soft limit: one full run per host, never two ([devex.md](devex.md)).

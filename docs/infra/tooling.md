@@ -6,7 +6,7 @@
 
 | Command | Does |
 |---|---|
-| `lint` | `loftbox-vet`, `loft-oxlint`, typecheck of `agent/` and `web/workspace` ([lint.md](lint.md)) |
+| `lint [--only go\|web]` | `loftbox-vet`, `loft-oxlint`, typecheck of `agent/`, `web/portal`, `web/admin` and `web/workspace`; `--only go` is vet only, `--only web` is oxlint and typechecks ([lint.md](lint.md)) |
 | `check [host [-real]]` | Everything in [verification.md](verification.md) |
 | `gen prices -from <pi-ai dir> [-check]` | regenerate `gateway/prices.json`, or verify it matches the pinned pi-ai |
 | `slots [-n N]` | print the slot table (TAP name, host and guest IP, MAC, hostfwd) for N slots |
@@ -14,27 +14,28 @@
 | `init`, `deploy`, `rollback` | deployment ([deploy.md](deploy.md)) |
 | `secrets set <name>` | write a secret to the target over SSH ([deploy.md](deploy.md)) |
 
-Build the tool once per checkout:
+Inside `nix develop`, build the tool once per checkout:
 
 ```bash
+nix develop
 go build -o .lab/bin/loftdev ./cmd/loftdev
 ```
 
-With flakes available, `nix develop` gives Go, Node 24 and pnpm 12, which is everything the commands need.
+The dev shell provides Go 1.27, Node 24 and pnpm 12, which is everything the commands need. In a fresh shell `go` is not on `PATH`, which is the first thing a newcomer hits.
 
 ## Environment
 
 - `LOFTDEV_NIX` wraps every `nix` call, e.g. `LOFTDEV_NIX="podman exec -w /src <container> nix"` when Nix runs in a container.
-- `loftdev lint` and `check` run `pnpm install --frozen-lockfile` in `agent/` and `lint/oxlint/` when `node_modules` is missing.
+- `loftdev lint` and `check` run `pnpm install --frozen-lockfile` in `agent/`, `lint/oxlint/` and each `web/` app when that package's `node_modules` is missing.
+- `loftdev lint` runs `loftbox-vet` with `GOMEMLIMIT=2GiB`; set `LOFTDEV_VET_MEMLIMIT` (for example `512MiB`, or `off`) to change it. The limit is soft: see the memory section in [devex.md](devex.md).
 
-## Web prototype
+## Web apps
 
-`loftdev lint` and `check` skip `web/`, so check the prototype by hand:
+`loftdev lint` typechecks `agent/`, `web/portal`, `web/admin` and `web/workspace`, and `loftdev check` also runs each app's tests. To iterate in a browser, run the app's dev server from `web/`:
 
 ```bash
 pnpm --dir web install --frozen-lockfile
-pnpm --dir web/workspace run typecheck
-pnpm --dir web/workspace test
+pnpm --filter @loftbox/workspace dev
 ```
 
-`web/` is still oxlinted, because `loft-oxlint` runs over the whole tree.
+`loft-oxlint` covers the whole tree, so a `web/` change needs `loftdev lint --only web`.

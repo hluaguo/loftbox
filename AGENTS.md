@@ -38,8 +38,8 @@ This file is the entry point: the project in one screen, the rules that bite, an
 
 ```bash
 go build -o .lab/bin/loftdev ./cmd/loftdev
-.lab/bin/loftdev lint                 # loftbox-vet, loft-oxlint, typecheck agent/ and web/workspace
-.lab/bin/loftdev check                # lint, rule self-tests, go test, agent and workspace tests, pi-ai pin, gateway e2e, nix checks
+.lab/bin/loftdev lint                 # loftbox-vet, loft-oxlint, typecheck agent/, web/portal, web/admin, web/workspace; --only go|web for one half
+.lab/bin/loftdev check                # lint, rule self-tests, go test -p 1, agent and web tests, pi-ai pin, gateway e2e, nix checks
 .lab/bin/loftdev up | status | ssh <cmd> | down   # dev host VM (nixos qemu-vm, examples/dev.nix)
 .lab/bin/loftdev gen prices -from <pi-ai dir> [-check]
 .lab/bin/loftdev init -ssh root@host -domain … -email … -google-client-id … -ssh-allow <cidr> && .lab/bin/loftdev deploy
@@ -70,5 +70,6 @@ These documents are the current agreement, not a constitution. The product will 
 - **`PrivateTmp=` hides `/tmp/.X11-unix`:** desktop X clients must not set it, because Xvnc runs `-nolisten local`.
 - **pnpm 12.9.0 is pinned in every `packageManager`**; a newer global pnpm switches to it automatically.
 - **oxlint's JS plugins panic on little RAM with heuristic overcommit**; give it memory or set `vm.overcommit_memory=1`.
+- **`loftbox-vet` holds the whole package graph in memory:** 596 MB for one package, 1.49 GB for seven, ~4 GB for the repo, so two `loftdev lint` runs can OOM the host. `loftdev lint` sets `GOMEMLIMIT=2GiB` (`LOFTDEV_VET_MEMLIMIT` overrides it), but that is soft: one full lint per host ([devex.md](docs/infra/devex.md)).
 
 More, with the reasoning, in [`docs/architecture/`](docs/architecture/README.md) and [`docs/infra/`](docs/infra/README.md).
