@@ -79,7 +79,7 @@ func (s *Server) Handler() http.Handler {
 		mux.HandleFunc("GET /terminal/ws", s.cfg.Terminal.ServeWS)
 	}
 	mux.HandleFunc("GET /desktop/ws", s.cfg.Desktop.ServeWS)
-	mux.Handle("GET /desktop/", http.StripPrefix("/desktop/", http.FileServerFS(s.cfg.Viewer)))
+	mux.Handle("GET /desktop/", s.desktopApp())
 	mux.HandleFunc("GET /files/{path...}", s.getFile)
 	mux.HandleFunc("PUT /files/{path...}", s.putFile)
 	mux.HandleFunc("DELETE /files/{path...}", s.deleteFile)

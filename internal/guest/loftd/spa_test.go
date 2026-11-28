@@ -181,3 +181,126 @@ func TestWorkspaceAppRequiresCredentials(t *testing.T) {
 		}
 	}
 }
+
+const viewerIndex = "<!doctype html><html><body>desktop viewer</body></html>"
+
+func newViewerEnv(t *testing.T) *env {
+	t.Helper()
+	return newEnvWithViewer(t, fstest.MapFS{
+		"index.html":              {Data: []byte(viewerIndex)},
+		"assets/index-def456.js":  {Data: []byte("console.log('viewer')")},
+		"assets/index-def456.css": {Data: []byte("body{margin:0}")},
+		"splash.html":             {Data: []byte("<html>splash</html>")},
+	})
+}
+
+func TestDesktopViewerStaticServing(t *testing.T) {
+	e := newViewerEnv(t)
+	html := http.Header{"Accept": {"text/html,application/xhtml+xml"}}
+	any := http.Header{"Accept": {"*/*"}}
+	cases := []struct {
+		name        string
+		path        string
+		hdr         http.Header
+		status      int
+		contains    string
+		absent      string
+		contentType string
+		cache       string
+		csp         bool
+		app         bool
+	}{
+		{
+			name: "index", path: "/desktop/", hdr: html, status: http.StatusOK,
+			contains: viewerIndex, absent: workspaceIndex, contentType: "text/html", cache: "no-store", csp: true, app: true,
+		},
+		{
+			name: "index by name", path: "/desktop/index.html", hdr: any, status: http.StatusOK,
+			contains: viewerIndex, contentType: "text/html", cache: "no-store", csp: true, app: true,
+		},
+		{
+			name: "hashed script", path: "/desktop/assets/index-def456.js", hdr: any, status: http.StatusOK,
+			contains: "console.log('viewer')", contentType: "javascript", cache: "public, max-age=31536000, immutable", app: true,
+		},
+		{
+			name: "hashed style", path: "/desktop/assets/index-def456.css", hdr: any, status: http.StatusOK,
+			contains: "body{margin:0}", contentType: "text/css", cache: "public, max-age=31536000, immutable", app: true,
+		},
+		{
+			name: "static html", path: "/desktop/splash.html", hdr: any, status: http.StatusOK,
+			contains: "<html>splash</html>", contentType: "text/html", cache: "no-store", csp: true, app: true,
+		},
+		{
+			name: "in app path", path: "/desktop/desk/session/one", hdr: html, status: http.StatusOK,
+			contains: viewerIndex, contentType: "text/html", cache: "no-store", csp: true, app: true,
+		},
+		{
+			name: "missing asset", path: "/desktop/assets/missing-xyz.js", hdr: html, status: http.StatusNotFound,
+			absent: viewerIndex, app: true,
+		},
+		{
+			name: "missing file", path: "/desktop/missing.html", hdr: any, status: http.StatusNotFound,
+			absent: viewerIndex, app: true,
+		},
+		{
+			name: "workspace app is not the viewer", path: "/", hdr: html, status: http.StatusOK,
+			contains: "loftbox workspace", absent: viewerIndex, contentType: "text/html", cache: "no-store", csp: true, app: true,
+		},
+		{
+			name: "viewer asset is not on the workspace", path: "/assets/index-def456.js", hdr: any, status: http.StatusNotFound,
+			absent: viewerIndex, app: true,
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			resp, body := e.reqWith(t, http.MethodGet, tc.path, "", tc.hdr, true)
+			if resp.StatusCode != tc.status {
+				t.Fatalf("%s: status %d, want %d (%q)", tc.path, resp.StatusCode, tc.status, body)
+			}
+			if tc.contains != "" && !strings.Contains(body, tc.contains) {
+				t.Fatalf("%s: body %q does not contain %q", tc.path, body, tc.contains)
+			}
+			if tc.absent != "" && strings.Contains(body, tc.absent) {
+				t.Fatalf("%s: body %q must not contain %q", tc.path, body, tc.absent)
+			}
+			if tc.contentType != "" && !strings.Contains(resp.Header.Get("Content-Type"), tc.contentType) {
+				t.Fatalf("%s: content type %q, want %q", tc.path, resp.Header.Get("Content-Type"), tc.contentType)
+			}
+			if cache := resp.Header.Get("Cache-Control"); tc.cache != "" && cache != tc.cache {
+				t.Fatalf("%s: cache control %q, want %q", tc.path, cache, tc.cache)
+			}
+			if tc.csp {
+				policy := resp.Header.Get("Content-Security-Policy")
+				if !strings.Contains(policy, "default-src 'self'") {
+					t.Fatalf("%s: csp %q", tc.path, policy)
+				}
+				frame := "frame-ancestors 'self'"
+				if strings.HasPrefix(tc.path, "/desktop/") && !strings.Contains(policy, frame) {
+					t.Fatalf("%s: csp %q does not allow the workspace to frame the viewer", tc.path, policy)
+				}
+			}
+			if tc.app {
+				if resp.Header.Get("X-Content-Type-Options") != "nosniff" {
+					t.Fatalf("%s: missing nosniff", tc.path)
+				}
+				if resp.Header.Get("Referrer-Policy") == "" {
+					t.Fatalf("%s: missing referrer policy", tc.path)
+				}
+			}
+		})
+	}
+}
+
+func TestDesktopViewerRequiresCredentials(t *testing.T) {
+	e := newViewerEnv(t)
+	html := http.Header{"Accept": {"text/html"}}
+	for _, p := range []string{"/desktop/", "/desktop/assets/index-def456.js", "/desktop/splash.html", "/desktop/desk/one"} {
+		resp, body := e.reqWith(t, http.MethodGet, p, "", html, false)
+		if resp.StatusCode != http.StatusUnauthorized {
+			t.Errorf("%s without credentials: %d %q", p, resp.StatusCode, body)
+		}
+		if strings.Contains(body, viewerIndex) {
+			t.Errorf("%s without credentials served the viewer", p)
+		}
+	}
+}

@@ -225,6 +225,10 @@ func newEnvWithUI(t *testing.T, ui fs.FS) *env {
 	return newEnvWith(t, ui, placeholderViewer, nil)
 }
 
+func newEnvWithViewer(t *testing.T, viewer fs.FS) *env {
+	return newEnvWith(t, placeholderUI, viewer, nil)
+}
+
 func newEnvWithClock(t *testing.T) (*env, *clock.Fake) {
 	fake := clock.NewFake(time.Now())
 	return newEnvWith(t, placeholderUI, placeholderViewer, fake), fake
