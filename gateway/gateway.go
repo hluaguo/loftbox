@@ -32,18 +32,19 @@ type Provider struct {
 }
 
 type Config struct {
-	DB                string                 `json:"db"`
-	Control           string                 `json:"control"`
-	InferenceLoopback string                 `json:"inferenceLoopback,omitempty"`
-	Slots             int                    `json:"slots"`
-	SecretsDir        string                 `json:"secretsDir"`
-	AdminTokenFile    string                 `json:"adminTokenFile"`
-	EgressTokenFile   string                 `json:"egressTokenFile"`
-	GuestURL          string                 `json:"guestUrl"`
-	Providers         []Provider             `json:"providers"`
-	Defaults          Defaults               `json:"defaults"`
-	ToolPrices        map[HostedTool]float64 `json:"toolPrices,omitempty"`
-	Egress            EgressPolicy           `json:"egress"`
+	DB                   string                 `json:"db"`
+	Control              string                 `json:"control"`
+	InferenceLoopback    string                 `json:"inferenceLoopback,omitempty"`
+	Slots                int                    `json:"slots"`
+	SecretsDir           string                 `json:"secretsDir"`
+	AdminTokenFile       string                 `json:"adminTokenFile"`
+	EgressTokenFile      string                 `json:"egressTokenFile"`
+	GuestURL             string                 `json:"guestUrl"`
+	Providers            []Provider             `json:"providers"`
+	Defaults             Defaults               `json:"defaults"`
+	RequestRetentionDays int                    `json:"requestRetentionDays"`
+	ToolPrices           map[HostedTool]float64 `json:"toolPrices,omitempty"`
+	Egress               EgressPolicy           `json:"egress"`
 }
 
 type upstreamKey struct {
@@ -51,8 +52,13 @@ type upstreamKey struct {
 	keyless bool
 }
 
+const defaultRequestRetention = 30 * 24 * time.Hour
+
 type Gateway struct {
 	store       *Store
+	retention   time.Duration
+	pruneMu     sync.Mutex
+	pruned      time.Time
 	clock       clock.Clock
 	log         *slog.Logger
 	prices      Prices
@@ -111,6 +117,9 @@ func New(ctx context.Context, cfg Config, opts Options) (*Gateway, error) {
 	if err := cfg.Egress.Validate(); err != nil {
 		return nil, err
 	}
+	if cfg.RequestRetentionDays < 0 {
+		return nil, fmt.Errorf("requestRetentionDays %d must not be negative", cfg.RequestRetentionDays)
+	}
 	g := &Gateway{
 		clock:     opts.Clock,
 		log:       opts.Log,
@@ -146,6 +155,11 @@ func New(ctx context.Context, cfg Config, opts Options) (*Gateway, error) {
 		return nil, err
 	}
 	g.store = store
+	g.retention = defaultRequestRetention
+	if cfg.RequestRetentionDays > 0 {
+		g.retention = time.Duration(cfg.RequestRetentionDays) * 24 * time.Hour
+	}
+	g.prune(ctx, g.clock.Now())
 	g.limiter = newLimiter(g.clock)
 	if err := store.PutSetting(ctx, settingDefaults, cfg.Defaults, true); err != nil {
 		return nil, err
@@ -167,6 +181,33 @@ func New(ctx context.Context, cfg Config, opts Options) (*Gateway, error) {
 }
 
 func (g *Gateway) Close() error { return g.store.Close() }
+
+func (g *Gateway) prune(ctx context.Context, now time.Time) {
+	if g.retention <= 0 || g.store == nil {
+		return
+	}
+	removed, err := g.store.PruneRequests(ctx, now.Add(-g.retention))
+	if err != nil {
+		g.log.Error("prune request log", "err", err)
+		return
+	}
+	if removed > 0 {
+		g.log.Info("pruned request log", "rows", removed, "retention", g.retention.String())
+	}
+}
+
+func (g *Gateway) pruneDue(ctx context.Context) {
+	now := g.clock.Now()
+	g.pruneMu.Lock()
+	due := g.pruned.IsZero() || now.Sub(g.pruned) >= time.Hour
+	if due {
+		g.pruned = now
+	}
+	g.pruneMu.Unlock()
+	if due {
+		g.prune(ctx, now)
+	}
+}
 
 func (g *Gateway) loadSecrets(cfg Config) error {
 	var err error

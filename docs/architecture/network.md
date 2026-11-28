@@ -27,13 +27,13 @@ Policy decides in this order: deny `localhost` and single-label hosts, deny inte
 
 ## Growth on the host
 
-`retentionDays` (30) feeds one thing: a logrotate rule for `/var/lib/loftbox/egress/audit.jsonl` that rotates daily, keeps 30 compressed generations and uses `copytruncate`. A file per day has no size cap, so a tenant in a retry loop can fill the data disk inside a single day; the audit line is written per request, and tunnels carry no idle deadline, so a long tunnel is one line but an unbounded byte count.
+`retentionDays` (30) feeds two things: a logrotate rule for `/var/lib/loftbox/egress/audit.jsonl` that rotates daily, keeps 30 compressed generations and uses `copytruncate`, and `gateway.json`'s `requestRetentionDays`. A file per day has no size cap, so a tenant in a retry loop can fill the data disk inside a single day; the audit line is written per request, and tunnels carry no idle deadline, so a long tunnel is one line but an unbounded byte count.
 
 Nothing prunes the rest:
 
 | State | Grows with | Retention |
 |---|---|---|
-| `gateway/gateway.db` `requests` table | one row per inference request, forever | none: no `DELETE`, no `VACUUM`, so the file also keeps its freed pages |
+| `gateway/gateway.db` `requests` table | one row per inference request, about 168 bytes each | `retentionDays` (30): the gateway deletes rows older than that at startup and at most once an hour, so the table holds one retention window of traffic and the file plateaus at its peak, since SQLite reuses the freed pages instead of shrinking |
 | `portal.db` | tenants, sessions, events, enter codes | none |
 | `tenants/<T>/state.img` | guest sessions, workspace, vaults | `guest.stateMiB`, checked only to be at least 1024 MiB |
 | `/var/log/journal` | every host unit, Caddy and the portal included | systemd's default, `SystemMaxUse` = 10% of the filesystem capped at 4 GiB; nothing here sets it |

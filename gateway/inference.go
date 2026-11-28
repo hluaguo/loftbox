@@ -270,6 +270,7 @@ func (g *Gateway) record(ctx context.Context, rec Request) {
 	if err := g.store.Record(ctx, rec, defaults.BudgetReset.Start(rec.TS)); err != nil {
 		g.log.Error("record request", "tenant", rec.Tenant, "err", err)
 	}
+	g.pruneDue(ctx)
 	status := strconv.Itoa(rec.Status)
 	g.metrics.requests.Add(1, rec.Model, status)
 	g.metrics.tokens.Add(float64(rec.TokensIn), rec.Model, "input")

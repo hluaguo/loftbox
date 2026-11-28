@@ -292,6 +292,18 @@ func (s *Store) Record(ctx context.Context, r Request, periodStart time.Time) er
 	return nil
 }
 
+func (s *Store) PruneRequests(ctx context.Context, before time.Time) (int64, error) {
+	res, err := s.db.ExecContext(ctx, `DELETE FROM requests WHERE ts < ?`, before.UnixMilli())
+	if err != nil {
+		return 0, fmt.Errorf("prune requests before %s: %w", before.UTC().Format(time.RFC3339), err)
+	}
+	removed, err := res.RowsAffected()
+	if err != nil {
+		return 0, fmt.Errorf("prune requests: %w", err)
+	}
+	return removed, nil
+}
+
 func (s *Store) HourlyRequests(ctx context.Context, id tenant.ID, since time.Time) ([]hourlyCharge, error) {
 	rows, err := s.db.QueryContext(ctx, `SELECT ts, cost_usd FROM requests WHERE tenant = ? AND ts > ? ORDER BY ts ASC`, id, since.UnixMilli())
 	if err != nil {

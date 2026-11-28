@@ -188,6 +188,7 @@ let
   gatewayConfig = json.generate "gateway.json" {
     db = "${stateDir}/gateway/gateway.db";
     control = "127.0.0.1:3000";
+    requestRetentionDays = cfg.retentionDays;
     slots = cfg.capacity;
     secretsDir = creds "loftbox-gateway";
     adminTokenFile = "${creds "loftbox-gateway"}/gateway-admin.token";
