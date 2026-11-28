@@ -4,6 +4,7 @@ import { expect, test } from "vitest"
 import { App } from "../src/app.tsx"
 import { LoftdContext } from "../src/loftd-context.ts"
 import { createLoftd } from "../src/loftd.ts"
+import { setViewportWidth } from "./viewport.ts"
 
 function renderApp(loftd: Loftd = createLoftd({ delayScale: 0 })) {
   return render(() => (
@@ -11,6 +12,30 @@ function renderApp(loftd: Loftd = createLoftd({ delayScale: 0 })) {
       <App />
     </LoftdContext>
   ))
+}
+
+function rows(pattern: RegExp): HTMLElement[] {
+  return screen
+    .queryAllByRole("button", { name: pattern })
+    .filter((element) => !(element.getAttribute("aria-label") ?? "").startsWith("Task actions for "))
+}
+
+function task(pattern: RegExp): HTMLElement {
+  const [first] = rows(pattern)
+  if (!first) throw new Error(`No task row matched ${String(pattern)}`)
+  return first
+}
+
+function taskIn(scope: HTMLElement, pattern: RegExp): HTMLElement {
+  const [first] = within(scope)
+    .queryAllByRole("button", { name: pattern })
+    .filter((element) => !(element.getAttribute("aria-label") ?? "").startsWith("Task actions for "))
+  if (!first) throw new Error(`No task row matched ${String(pattern)}`)
+  return first
+}
+
+async function openableTask(pattern: RegExp): Promise<HTMLElement> {
+  return waitFor(() => task(pattern))
 }
 
 function composer(agent = "Loft") {
@@ -32,7 +57,7 @@ async function startFromSuggestion(label: string) {
 test("starts on a new task with the side panel closed and past tasks under Recent", async () => {
   renderApp()
   const recent = await screen.findByRole("region", { name: "Recent" })
-  expect(within(recent).getByRole("button", { name: /Q3 sales summary/ })).toBeTruthy()
+  expect(taskIn(recent, /Q3 sales summary/)).toBeTruthy()
   expect(screen.getByRole("heading", { name: "What should we work on?" })).toBeTruthy()
   expect(composer()).toBeTruthy()
   expect(screen.getByRole("tablist", { name: "Workspace" }).closest("[inert]")).toBeTruthy()
@@ -40,7 +65,7 @@ test("starts on a new task with the side panel closed and past tasks under Recen
 
 test("a suggestion fills the composer instead of sending", async () => {
   renderApp()
-  await screen.findByRole("button", { name: /Q3 sales summary/ })
+  await openableTask(/Q3 sales summary/)
   screen.getByRole("button", { name: "Summarize what's in my files" }).click()
   await waitFor(() => expect(composer().value).toMatch(/Look through my workspace files/))
   expect(screen.getByRole("heading", { name: "What should we work on?" })).toBeTruthy()
@@ -50,7 +75,7 @@ test("a suggestion fills the composer instead of sending", async () => {
 
 test("opening a past task replays its work summary and the file it made", async () => {
   renderApp()
-  ;(await screen.findByRole("button", { name: /Q3 sales summary/ })).click()
+  ;(await openableTask(/Q3 sales summary/)).click()
   expect(await screen.findByText(/Here's the Q3 picture/)).toBeTruthy()
   const work = screen.getByRole("button", { name: "Read 1 file, ran 1 step, updated 1 file" })
   expect(screen.queryByRole("list", { name: "What Loft did" })).toBeNull()
@@ -64,7 +89,7 @@ test("opening a past task replays its work summary and the file it made", async 
 
 test("opening a file from a reply opens it as a tab beside the task, and Show in files lists it where it can be deleted", async () => {
   renderApp()
-  ;(await screen.findByRole("button", { name: /Q3 sales summary/ })).click()
+  ;(await openableTask(/Q3 sales summary/)).click()
   ;(await screen.findByRole("button", { name: "Open q3-sales-summary.md" })).click()
   const tabs = screen.getByRole("tablist", { name: "Open in this task" })
   const fileTab = await within(tabs).findByRole("tab", { name: "q3-sales-summary.md" })
@@ -76,15 +101,16 @@ test("opening a file from a reply opens it as a tab beside the task, and Show in
   ;(await screen.findByRole("button", { name: "Show in files" })).click()
   const filesTab = await screen.findByRole("tab", { name: "Files" })
   await waitFor(() => expect(filesTab.getAttribute("aria-selected")).toBe("true"))
-  const filesList = await screen.findByRole("list", { name: "Workspace files" })
+  const filesList = await screen.findByRole("list", { name: "This task's outputs" })
   expect(within(filesList).getByText("q3-sales-summary.md")).toBeTruthy()
   screen.getByRole("button", { name: "Delete q3-sales-summary.md" }).click()
-  await waitFor(() => expect(within(filesList).queryByText("q3-sales-summary.md")).toBeNull())
+  ;(await screen.findByRole("button", { name: "Confirm delete q3-sales-summary.md" })).click()
+  await waitFor(() => expect(screen.queryByRole("button", { name: "Delete q3-sales-summary.md" })).toBeNull())
 })
 
 test("terminal keeps output across tab switches and desktop toggles control", async () => {
   renderApp()
-  await screen.findByRole("button", { name: /Q3 sales summary/ })
+  await openableTask(/Q3 sales summary/)
   screen.getByRole("button", { name: "Show desktop and files" }).click()
   const frame = (await screen.findByTitle("Workspace desktop")) as HTMLIFrameElement
   expect(frame.getAttribute("src")).not.toContain("control=1")
@@ -125,11 +151,11 @@ test("terminal keeps output across tab switches and desktop toggles control", as
 
 test("a task waiting for approval moves to Needs you, and allowing it saves the file", async () => {
   renderApp()
-  await screen.findByRole("button", { name: /Q3 sales summary/ })
+  await openableTask(/Q3 sales summary/)
   await startFromSuggestion("Turn a spreadsheet into a chart and summary")
   const approval = await screen.findByRole("region", { name: "Approval needed" })
   const needsYou = await screen.findByRole("region", { name: "Needs you" })
-  expect(within(needsYou).getByRole("button", { name: /Turn sales-q3\.csv/ })).toBeTruthy()
+  expect(taskIn(needsYou, /Turn sales-q3\.csv/)).toBeTruthy()
   within(approval).getByRole("button", { name: "Allow" }).click()
   expect(await screen.findByText(/Done\. Here's the short version/)).toBeTruthy()
   await waitFor(() => expect(screen.queryByRole("region", { name: "Needs you" })).toBeNull())
@@ -141,7 +167,7 @@ test("a task waiting for approval moves to Needs you, and allowing it saves the 
 
 test("declining permission skips saving the file", async () => {
   renderApp()
-  await screen.findByRole("button", { name: /Q3 sales summary/ })
+  await openableTask(/Q3 sales summary/)
   await startFromSuggestion("Summarize what's in my files")
   const approval = await screen.findByRole("region", { name: "Approval needed" })
   within(approval).getByRole("button", { name: "Don't allow" }).click()
@@ -152,7 +178,7 @@ test("declining permission skips saving the file", async () => {
 
 test("typing while an approval is pending declines it and sends the message next", async () => {
   renderApp()
-  await screen.findByRole("button", { name: /Q3 sales summary/ })
+  await openableTask(/Q3 sales summary/)
   await startFromSuggestion("Summarize what's in my files")
   await screen.findByRole("region", { name: "Approval needed" })
   await waitFor(() => expect(composer().placeholder).toBe("Or tell Loft what to do instead…"))
@@ -164,7 +190,7 @@ test("typing while an approval is pending declines it and sends the message next
 
 test("messages sent while the agent works are queued and sent when it finishes", async () => {
   renderApp(createLoftd({ delayScale: 0.05 }))
-  await screen.findByRole("button", { name: /Q3 sales summary/ })
+  await openableTask(/Q3 sales summary/)
   await startFromSuggestion("Summarize what's in my files")
   await screen.findByRole("button", { name: "Stop" })
   await type("Keep it under one page")
@@ -180,7 +206,7 @@ test("messages sent while the agent works are queued and sent when it finishes",
 
 test("removing a queued message keeps it from sending", async () => {
   renderApp(createLoftd({ delayScale: 0.05 }))
-  await screen.findByRole("button", { name: /Q3 sales summary/ })
+  await openableTask(/Q3 sales summary/)
   await startFromSuggestion("Summarize what's in my files")
   await screen.findByRole("button", { name: "Stop" })
   await type("Never mind this")
@@ -195,7 +221,7 @@ test("removing a queued message keeps it from sending", async () => {
 
 test("files attached in the composer upload to the workspace and travel with the message", async () => {
   renderApp()
-  await screen.findByRole("button", { name: /Q3 sales summary/ })
+  await openableTask(/Q3 sales summary/)
   const picker = document.querySelector('input[type="file"]') as HTMLInputElement | null
   expect(picker).not.toBeNull()
   if (picker) fireEvent.change(picker, { target: { files: [new File(["notes"], "meeting-notes.txt", { type: "text/plain" })] } })
@@ -214,14 +240,14 @@ test("files attached in the composer upload to the workspace and travel with the
 test("reloading closes an approval that was already answered", async () => {
   const loftd = createLoftd({ delayScale: 0 })
   renderApp(loftd)
-  await screen.findByRole("button", { name: /Q3 sales summary/ })
+  await openableTask(/Q3 sales summary/)
   await startFromSuggestion("Turn a spreadsheet into a chart and summary")
   within(await screen.findByRole("region", { name: "Approval needed" })).getByRole("button", { name: "Allow" }).click()
   await waitFor(() => expect(screen.getByRole("button", { name: "Copy reply" })).toBeTruthy())
   cleanup()
 
   renderApp(loftd)
-  ;(await screen.findByRole("button", { name: /Turn sales-q3\.csv/ })).click()
+  ;(await openableTask(/Turn sales-q3\.csv/)).click()
   expect(await screen.findByText(/Allowed: Save turn-sales-q3-csv-into-a-chart-a\.html/)).toBeTruthy()
   expect(screen.queryByRole("region", { name: "Approval needed" })).toBeNull()
   expect(screen.queryByRole("region", { name: "Needs you" })).toBeNull()
@@ -229,11 +255,11 @@ test("reloading closes an approval that was already answered", async () => {
 
 test("search filters the task list", async () => {
   renderApp()
-  await screen.findByRole("button", { name: /Q3 sales summary/ })
+  await openableTask(/Q3 sales summary/)
   const search = screen.getByRole("textbox", { name: "Search tasks" })
   fireEvent.input(search, { target: { value: "pricing" } })
-  await waitFor(() => expect(screen.queryByRole("button", { name: /Q3 sales summary/ })).toBeNull())
-  expect(screen.getByRole("button", { name: /Competitor pricing/ })).toBeTruthy()
+  await waitFor(() => expect(rows(/Q3 sales summary/)).toHaveLength(0))
+  expect(task(/Competitor pricing/)).toBeTruthy()
   fireEvent.input(search, { target: { value: "zebra" } })
   expect(await screen.findByText(/No tasks match/)).toBeTruthy()
 })
@@ -250,7 +276,7 @@ test("picks another agent from the sidebar menu", async () => {
 
 test("a skill from the composer menu shows as a chip and sends as its command", async () => {
   renderApp()
-  await screen.findByRole("button", { name: /Q3 sales summary/ })
+  await openableTask(/Q3 sales summary/)
   screen.getByRole("button", { name: "Skills and connectors" }).click()
   const skills = await screen.findByRole("region", { name: "Skills" })
   expect(within(skills).getByText(/From your admin/)).toBeTruthy()
@@ -265,7 +291,7 @@ test("a skill from the composer menu shows as a chip and sends as its command", 
 
 test("connectors can be connected, and blocked ones ask the admin", async () => {
   renderApp()
-  await screen.findByRole("button", { name: /Q3 sales summary/ })
+  await openableTask(/Q3 sales summary/)
   screen.getByRole("button", { name: "Skills and connectors" }).click()
   const connectors = await screen.findByRole("region", { name: "Connectors" })
   within(connectors).getByRole("button", { name: "Connect HubSpot" }).click()
@@ -277,7 +303,7 @@ test("connectors can be connected, and blocked ones ask the admin", async () => 
 
 test("taking control of the desktop shows a hand-back bar above the composer", async () => {
   renderApp()
-  ;(await screen.findByRole("button", { name: /Q3 sales summary/ })).click()
+  ;(await openableTask(/Q3 sales summary/)).click()
   await screen.findByRole("button", { name: "Open q3-sales-summary.md" })
   screen.getByRole("button", { name: "Show desktop and files" }).click()
   screen.getByRole("button", { name: "Take control" }).click()
@@ -289,13 +315,13 @@ test("taking control of the desktop shows a hand-back bar above the composer", a
 
 test("an agent that needs an app shows a connect card, and continues once connected", async () => {
   renderApp()
-  await screen.findByRole("button", { name: /Q3 sales summary/ })
+  await openableTask(/Q3 sales summary/)
   await type("Which HubSpot deals need attention?")
   screen.getByRole("button", { name: "Send" }).click()
   const card = await screen.findByRole("region", { name: "Connect HubSpot" })
   expect(within(card).getByText("Connect HubSpot to continue")).toBeTruthy()
   const needsYou = await screen.findByRole("region", { name: "Needs you" })
-  expect(within(needsYou).getByRole("button", { name: /HubSpot deals/ })).toBeTruthy()
+  expect(taskIn(needsYou, /HubSpot deals/)).toBeTruthy()
   within(card).getByRole("button", { name: "Connect" }).click()
   expect(await screen.findByText(/12 open deals/)).toBeTruthy()
   expect(within(card).getByText("HubSpot connected")).toBeTruthy()
@@ -303,7 +329,7 @@ test("an agent that needs an app shows a connect card, and continues once connec
 
 test("an app the admin hasn't turned on offers Ask admin in the conversation", async () => {
   renderApp()
-  await screen.findByRole("button", { name: /Q3 sales summary/ })
+  await openableTask(/Q3 sales summary/)
   await type("Pull my Salesforce pipeline")
   screen.getByRole("button", { name: "Send" }).click()
   const card = await screen.findByRole("region", { name: "Connect Salesforce" })
@@ -314,7 +340,7 @@ test("an app the admin hasn't turned on offers Ask admin in the conversation", a
 
 test("a tool the admin blocked explains who decides instead of showing the raw error", async () => {
   renderApp()
-  await screen.findByRole("button", { name: /Q3 sales summary/ })
+  await openableTask(/Q3 sales summary/)
   await type("Search the web for Contoso's latest news")
   screen.getByRole("button", { name: "Send" }).click()
   expect(await screen.findByText("Web search isn't turned on for your workspace")).toBeTruthy()
@@ -324,7 +350,7 @@ test("a tool the admin blocked explains who decides instead of showing the raw e
 
 test("an agent can hand the desktop to the user to sign in, and continues after hand back", async () => {
   renderApp()
-  await screen.findByRole("button", { name: /Q3 sales summary/ })
+  await openableTask(/Q3 sales summary/)
   await type("Sign in to the supplier portal and get the invoice")
   screen.getByRole("button", { name: "Send" }).click()
   const card = await screen.findByRole("region", { name: "Your turn on the desktop" })
@@ -334,4 +360,100 @@ test("an agent can hand the desktop to the user to sign in, and continues after 
   within(await screen.findByRole("region", { name: "Desktop control" })).getByRole("button", { name: "Hand back" }).click()
   expect(await screen.findByText(/you're signed in/)).toBeTruthy()
   expect(screen.getByText("You handed the desktop back")).toBeTruthy()
+})
+
+test("Ask to revise brings the file into the composer and returns to the task", async () => {
+  renderApp()
+  ;(await openableTask(/Q3 sales summary/)).click()
+  ;(await screen.findByRole("button", { name: "Open q3-sales-summary.md" })).click()
+  const tabs = screen.getByRole("tablist", { name: "Open in this task" })
+  await within(tabs).findByRole("tab", { name: "q3-sales-summary.md" })
+  screen.getByRole("button", { name: "Ask to revise" }).click()
+  await waitFor(() => expect(within(tabs).getByRole("tab", { name: "Q3 sales summary" }).getAttribute("aria-selected")).toBe("true"))
+  const toSend = await screen.findByRole("list", { name: "Files to send" })
+  expect(within(toSend).getByText("q3-sales-summary.md")).toBeTruthy()
+  expect(document.activeElement).toBe(composer())
+  screen.getByRole("button", { name: "Remove q3-sales-summary.md" }).click()
+  await waitFor(() => expect(screen.queryByRole("list", { name: "Files to send" })).toBeNull())
+})
+
+test("settling a task folds it into Settled and new work brings it back", async () => {
+  renderApp()
+  await openableTask(/Q3 sales summary/)
+  expect(screen.queryByRole("button", { name: "Settled (1)" })).toBeNull()
+  screen.getByRole("button", { name: "Task actions for Competitor pricing" }).click()
+  ;(await screen.findByRole("menuitem", { name: "Settle task" })).click()
+  const settled = await screen.findByRole("button", { name: "Settled (1)" })
+  expect(rows(/Competitor pricing/)).toHaveLength(0)
+  expect(screen.queryByText("Competitor pricing")).toBeNull()
+  settled.click()
+  ;(await waitFor(() => task(/Competitor pricing/))).click()
+  expect(await screen.findByRole("textbox", { name: "Message Loft" })).toBeTruthy()
+  cleanup()
+  renderApp()
+  ;(await screen.findByRole("button", { name: "Settled (1)" })).click()
+  ;(await waitFor(() => task(/Competitor pricing/))).click()
+  expect(await screen.findByRole("textbox", { name: "Message Loft" })).toBeTruthy()
+  await type("Refresh the pricing comparison")
+  screen.getByRole("button", { name: "Send" }).click()
+  await waitFor(() => expect(screen.queryByRole("button", { name: "Settled (1)" })).toBeNull())
+  const working = await screen.findByRole("region", { name: "Working" })
+  expect(taskIn(working, /Competitor pricing/)).toBeTruthy()
+})
+
+test("a composed draft survives a remount", async () => {
+  const loftd = createLoftd({ delayScale: 0 })
+  renderApp(loftd)
+  await screen.findByRole("heading", { name: "What should we work on?" })
+  await type("Compare the two pricing pages before Friday")
+  cleanup()
+  renderApp(loftd)
+  await waitFor(() => expect(composer().value).toBe("Compare the two pricing pages before Friday"))
+})
+
+test("structured questions run end to end and keep a recap of the answer", async () => {
+  renderApp()
+  await openableTask(/Q3 sales summary/)
+  fireEvent.click(screen.getByRole("button", { name: "Show other ideas" }))
+  await screen.findByRole("button", { name: "Draft a follow-up email from my notes" })
+  fireEvent.click(screen.getByRole("button", { name: "Show other ideas" }))
+  await waitFor(() => expect(screen.queryByRole("button", { name: "Check a website's pricing for me" })).toBeTruthy())
+  await startFromSuggestion("Check a website's pricing for me")
+  const card = await screen.findByRole("region", { name: "Company" })
+  expect(within(card).getByText("Which company's pricing should I check?")).toBeTruthy()
+  expect(within(card).getByText("Suggested")).toBeTruthy()
+  const option = within(card).getByRole("button", { name: /Contoso/ })
+  fireEvent.click(option)
+  await waitFor(() => expect(option.getAttribute("aria-pressed")).toBe("true"))
+  fireEvent.click(within(card).getByRole("button", { name: "Send answer" }))
+  const recap = await screen.findByRole("region", { name: "Answered question from Loft" })
+  expect(within(recap).getByText("Contoso")).toBeTruthy()
+  expect(await screen.findByText(/Here's how Contoso prices their plans/)).toBeTruthy()
+  expect(await screen.findByText(/\$32 per seat \/ month/)).toBeTruthy()
+})
+
+test("a narrow viewport opens tasks in a drawer and keeps the side pane mounted as a sheet", async () => {
+  setViewportWidth(500)
+  renderApp()
+  window.dispatchEvent(new Event("resize"))
+  await screen.findByRole("heading", { name: "What should we work on?" })
+  expect(screen.queryByRole("navigation", { name: "Tasks" })).toBeNull()
+  expect(screen.queryByRole("button", { name: "Show desktop and files" })).toBeTruthy()
+  const showTasks = await screen.findByRole("button", { name: "Show tasks" })
+  showTasks.click()
+  expect(await screen.findByRole("navigation", { name: "Tasks" })).toBeTruthy()
+  fireEvent.keyDown(document, { key: "Escape" })
+  await waitFor(() => expect(screen.queryByRole("navigation", { name: "Tasks" })).toBeNull())
+  screen.getByRole("button", { name: "Show tasks" }).click()
+  ;(await screen.findByRole("button", { name: "Close tasks" })).click()
+  await waitFor(() => expect(screen.queryByRole("navigation", { name: "Tasks" })).toBeNull())
+
+  screen.getByRole("button", { name: "Show desktop and files" }).click()
+  const desktop = (await screen.findByTitle("Workspace desktop")) as HTMLIFrameElement
+  expect(desktop.closest("[inert]")).toBeNull()
+  screen.getByRole("button", { name: "Close panel" }).click()
+  await waitFor(() => expect(desktop.closest("[inert]")).toBeTruthy())
+  expect(screen.getByTitle("Workspace desktop")).toBe(desktop)
+  screen.getByRole("button", { name: "Show desktop and files" }).click()
+  await waitFor(() => expect(desktop.closest("[inert]")).toBeNull())
 })

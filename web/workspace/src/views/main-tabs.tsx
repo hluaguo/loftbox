@@ -4,7 +4,7 @@ import type { JSX } from "@solidjs/web"
 import { Button as BaseButton } from "@ui-sdk/solid/button"
 import { Tabs, TabsList, TabsPanel, TabsTab } from "@ui-sdk/solid/tabs"
 import { For } from "solid-js"
-import { FilePreview } from "./file-preview.tsx"
+import { type CiteSelection, FilePreview } from "./file-preview.tsx"
 import { fileFormat, fileName } from "./format.ts"
 
 export const TASK_TAB = "task"
@@ -21,6 +21,9 @@ export function MainTabs(props: {
   onShowInFiles: (path: string) => void
   actions: JSX.Element
   task: JSX.Element
+  leading?: JSX.Element
+  onAskToRevise?: (path: string) => void
+  onCite?: (cite: CiteSelection) => void
 }) {
   return (
     <Tabs
@@ -31,6 +34,7 @@ export function MainTabs(props: {
       class="flex min-h-0 flex-1 flex-col"
     >
       <header class="flex h-12 shrink-0 items-center gap-2 border-b border-line ps-1 pe-4">
+        {props.leading}
         <h1 class="sr-only">{props.title}</h1>
         <TabsList aria-label="Open in this task" class="flex h-full min-w-0 flex-1 items-center gap-1 overflow-x-auto">
           <TabsTab value={TASK_TAB} class={cls(tabClass, "pe-3")}>
@@ -57,7 +61,7 @@ export function MainTabs(props: {
                   aria-label={`Close ${fileName(path)}`}
                   tabindex={-1}
                   onClick={() => props.onClose(path)}
-                  class="ms-1 me-1 grid size-5 place-items-center rounded text-ink-subtle opacity-0 transition hover:bg-hover hover:text-ink group-hover/tab:opacity-100 group-has-data-selected/tab:opacity-100 motion-reduce:transition-none"
+                  class="ms-1 me-1 grid size-5 place-items-center rounded text-ink-subtle opacity-0 transition hover:bg-hover hover:text-ink group-hover/tab:opacity-100 group-has-data-selected/tab:opacity-100 [@media(hover:none)]:opacity-100 motion-reduce:transition-none"
                 >
                   <Icon name="close" class="size-3" />
                 </BaseButton>
@@ -79,7 +83,12 @@ export function MainTabs(props: {
               if (event.key === "Escape") props.onActive(TASK_TAB)
             }}
           >
-            <FilePreview path={path} onShowInFiles={() => props.onShowInFiles(path)} />
+            <FilePreview
+              path={path}
+              onShowInFiles={() => props.onShowInFiles(path)}
+              onAskToRevise={props.onAskToRevise}
+              onCite={props.onCite}
+            />
           </TabsPanel>
         )}
       </For>

@@ -1,7 +1,9 @@
-import { useSubscription } from "@loftbox/shared/effects"
+import { useSubscription, useTimeout } from "@loftbox/shared/effects"
 import { Button } from "@loftbox/shared/ui/button"
+import { cls } from "@loftbox/shared/ui/cls"
 import { EmptyState } from "@loftbox/shared/ui/empty-state"
 import { Icon, Spinner } from "@loftbox/shared/ui/icon"
+import { Segmented } from "@loftbox/shared/ui/segmented"
 import { createSignal, For, Match, Show, Switch } from "solid-js"
 import { useLoftd } from "../loftd-context.ts"
 import { fileFormat, fileName } from "./format.ts"
@@ -9,8 +11,16 @@ import { RichText } from "./rich-text.tsx"
 
 export type PreviewKind = "markdown" | "table" | "image" | "page" | "pdf" | "text" | "none"
 
+export type CiteSelection = { readonly path: string; readonly excerpt: string }
+
+type FrameState = "loading" | "ready" | "unavailable"
+type MarkdownView = "rendered" | "source"
+
+type PendingCite = { readonly left: number; readonly top: number; readonly excerpt: string }
+
 const TEXT = new Set(["txt", "json", "log", "yaml", "yml", "xml", "ts", "js", "py", "sh"])
 const IMAGE = new Set(["png", "jpg", "jpeg", "gif", "webp", "svg"])
+const EXCERPT_LIMIT = 400
 
 export function previewKind(path: string): PreviewKind {
   const ext = path.split(".").at(-1)?.toLowerCase() ?? ""
@@ -47,10 +57,27 @@ export function parseTable(source: string, separator = ","): string[][] {
   return rows
 }
 
-function Table(props: { source: string; separator: string }) {
+function excerptOf(source: string): string {
+  const text = source.replace(/\s+/g, " ").trim()
+  return text.length > EXCERPT_LIMIT ? `${text.slice(0, EXCERPT_LIMIT)}…` : text
+}
+
+function Table(props: {
+  source: string
+  separator: string
+  setBody: (element: HTMLDivElement) => void
+  onSelect: () => void
+  onScroll: () => void
+}) {
   const rows = () => parseTable(props.source, props.separator)
   return (
-    <div class="min-h-0 flex-1 overflow-auto p-4">
+    <div
+      ref={props.setBody}
+      role="presentation"
+      onMouseUp={() => props.onSelect()}
+      onScroll={() => props.onScroll()}
+      class="min-h-0 flex-1 overflow-auto p-4"
+    >
       <table class="w-full border-collapse text-[13px]">
         <thead>
           <tr>
@@ -71,39 +98,146 @@ function Table(props: { source: string; separator: string }) {
   )
 }
 
-export function FilePreview(props: { path: string; onShowInFiles: () => void }) {
+type PreviewProps = {
+  readonly path: string
+  readonly onShowInFiles: () => void
+  readonly onAskToRevise?: (path: string) => void
+  readonly onCite?: (cite: CiteSelection) => void
+}
+
+function PreviewPanel(props: PreviewProps) {
   const { files } = useLoftd()
   const [text, setText] = createSignal<string | null>(null)
   const [failed, setFailed] = createSignal(false)
+  const [frame, setFrame] = createSignal<FrameState>("loading")
+  const [view, setView] = createSignal<MarkdownView>("rendered")
+  const [fullscreen, setFullscreen] = createSignal(false)
+  const [copied, setCopied] = createSignal(false)
+  const [copyFailed, setCopyFailed] = createSignal(false)
+  const [body, setBody] = createSignal<HTMLElement>()
+  const [citeAt, setCiteAt] = createSignal<PendingCite | null>(null)
+  const later = useTimeout()
   const kind = () => previewKind(props.path)
+  const format = () => fileFormat(props.path)
+  const readable = () => kind() === "markdown" || kind() === "table" || kind() === "text"
+  const previewable = () => kind() === "page" || kind() === "image" || kind() === "pdf" || kind() === "markdown"
+  const name = () => fileName(props.path)
+
   const load = () => {
-    const path = props.path
-    if (kind() !== "markdown" && kind() !== "table" && kind() !== "text") return
-    files
-      .read(path)
-      .then((body) => {
-        if (path === props.path) setText(body)
-        return body
-      })
-      .catch(() => setFailed(true))
+    if (!readable()) return
+    files.read(props.path).then(
+      (source) => {
+        setText(source)
+        setFailed(false)
+        return source
+      },
+      () => {
+        setFailed(true)
+        return undefined
+      },
+    )
   }
+
   useSubscription(() => {
     load()
     return files.subscribe(load)
   })
-  const format = () => fileFormat(props.path)
+
+  const copy = () => {
+    const clipboard = navigator.clipboard
+    if (!clipboard) {
+      setCopyFailed(true)
+      return
+    }
+    clipboard.writeText(text() ?? "").then(
+      () => {
+        setCopyFailed(false)
+        setCopied(true)
+        later(() => setCopied(false), 1500)
+        return undefined
+      },
+      () => {
+        setCopied(false)
+        setCopyFailed(true)
+        return undefined
+      },
+    )
+  }
+
+  const hideCite = () => setCiteAt(null)
+
+  const readSelection = () => {
+    const container = body()
+    const selection = window.getSelection()
+    if (!container || !selection || selection.isCollapsed || selection.rangeCount === 0) {
+      hideCite()
+      return
+    }
+    const excerpt = excerptOf(selection.toString())
+    if (!excerpt || !container.contains(selection.anchorNode)) {
+      hideCite()
+      return
+    }
+    const rect = selection.getRangeAt(0).getBoundingClientRect()
+    setCiteAt({ left: rect.left + rect.width / 2, top: rect.top, excerpt })
+  }
+
+  const cite = () => {
+    const pending = citeAt()
+    if (!pending) return
+    props.onCite?.({ path: props.path, excerpt: pending.excerpt })
+    window.getSelection()?.removeAllRanges()
+    hideCite()
+  }
+
+  const loadHandlers = { onLoad: () => setFrame("ready"), onError: () => setFrame("unavailable") }
+
   return (
-    <div class="flex min-h-0 flex-1 flex-col">
+    <div
+      role="presentation"
+      class={cls("flex min-h-0 flex-1 flex-col", fullscreen() && "fixed inset-0 z-40 bg-surface")}
+      tabindex={-1}
+      onKeyDown={(event: KeyboardEvent) => {
+        if (event.key === "Escape" && fullscreen()) setFullscreen(false)
+      }}
+    >
       <div class="flex h-10 shrink-0 items-center gap-2 border-b border-line px-3">
         <span class="min-w-0 flex-1 truncate text-xs text-ink-subtle" title={props.path}>
           Your files / {props.path}
         </span>
+        <Show when={props.onAskToRevise}>
+          <Button size="xs" variant="secondary" icon="pencil" onClick={() => props.onAskToRevise?.(props.path)}>
+            Ask to revise
+          </Button>
+        </Show>
+        <Show when={kind() === "markdown"}>
+          <Segmented
+            label="Markdown view"
+            density="xs"
+            items={[
+              { value: "rendered", label: "Rendered" },
+              { value: "source", label: "Source" },
+            ]}
+            value={view()}
+            onValueChange={(value) => setView(value === "source" ? "source" : "rendered")}
+          />
+        </Show>
+        <Show when={readable()}>
+          <Button size="xs" variant="ghost" icon={copied() ? "check" : copyFailed() ? "alert" : "copy"} onClick={copy}>
+            {copied() ? "Copied" : copyFailed() ? "Couldn't copy" : "Copy"}
+          </Button>
+        </Show>
+        <Show when={previewable()}>
+          <Button size="xs" variant="ghost" icon={fullscreen() ? "close" : "external"} onClick={() => setFullscreen((open) => !open)}>
+            {fullscreen() ? "Exit full screen" : "Full screen"}
+          </Button>
+        </Show>
         <Button size="xs" variant="ghost" icon="folder" onClick={() => props.onShowInFiles()}>
           Show in files
         </Button>
         <a
           href={files.downloadUrl(props.path)}
-          download={fileName(props.path)}
+          download={name()}
           class="ui-button-frame ui-btn-secondary inline-flex h-6 items-center gap-1 rounded-full px-2.5 text-xs select-none"
         >
           <Icon name="download" class="size-3.5" />
@@ -122,20 +256,51 @@ export function FilePreview(props: { path: string; onShowInFiles: () => void }) 
           </EmptyState>
         </Match>
         <Match when={kind() === "image"}>
-          <div class="grid min-h-0 flex-1 place-items-center overflow-auto bg-sunken p-4">
-            <img src={files.downloadUrl(props.path)} alt={fileName(props.path)} class="max-h-full max-w-full object-contain" />
-          </div>
+          <Show
+            when={frame() === "unavailable"}
+            fallback={
+              <div class="relative grid min-h-0 flex-1 place-items-center overflow-auto bg-sunken p-4">
+                <Show when={frame() === "loading"}>
+                  <Spinner class="absolute text-ink-subtle" label={`Opening ${name()}`} />
+                </Show>
+                <img
+                  src={files.downloadUrl(props.path)}
+                  alt={name()}
+                  {...loadHandlers}
+                  class={cls("max-h-full max-w-full object-contain", frame() !== "ready" && "invisible")}
+                />
+              </div>
+            }
+          >
+            <EmptyState icon="alert" title="Couldn't open this file">
+              Download it instead, or ask the agent to save it again.
+            </EmptyState>
+          </Show>
         </Match>
-        <Match when={kind() === "pdf"}>
-          <iframe title={`Preview of ${fileName(props.path)}`} src={files.downloadUrl(props.path)} class="min-h-0 flex-1 border-0 bg-sunken" />
-        </Match>
-        <Match when={kind() === "page"}>
-          <iframe
-            title={`Preview of ${fileName(props.path)}`}
-            sandbox="allow-scripts"
-            src={files.downloadUrl(props.path)}
-            class="min-h-0 flex-1 border-0 bg-surface"
-          />
+        <Match when={kind() === "pdf" || kind() === "page"}>
+          <Show
+            when={frame() === "unavailable"}
+            fallback={
+              <div class="relative flex min-h-0 flex-1 flex-col">
+                <Show when={frame() === "loading"}>
+                  <div class="absolute inset-0 grid place-items-center">
+                    <Spinner class="text-ink-subtle" label={`Opening ${name()}`} />
+                  </div>
+                </Show>
+                <iframe
+                  title={`Preview of ${name()}`}
+                  sandbox={kind() === "page" ? "allow-scripts" : undefined}
+                  src={files.downloadUrl(props.path)}
+                  {...loadHandlers}
+                  class={cls("min-h-0 flex-1 border-0", kind() === "page" ? "bg-surface" : "bg-sunken", frame() !== "ready" && "invisible")}
+                />
+              </div>
+            }
+          >
+            <EmptyState icon="alert" title="Couldn't open this file">
+              Download it instead, or ask the agent to save it again.
+            </EmptyState>
+          </Show>
         </Match>
         <Match when={text() === null}>
           <div class="grid flex-1 place-items-center">
@@ -143,22 +308,68 @@ export function FilePreview(props: { path: string; onShowInFiles: () => void }) 
           </div>
         </Match>
         <Match when={kind() === "table"}>
-          <Table source={text() ?? ""} separator={props.path.toLowerCase().endsWith(".tsv") ? "\t" : ","} />
+          <Table
+            source={text() ?? ""}
+            separator={props.path.toLowerCase().endsWith(".tsv") ? "\t" : ","}
+            setBody={setBody}
+            onSelect={readSelection}
+            onScroll={hideCite}
+          />
         </Match>
         <Match when={kind() === "markdown"}>
-          <div class="min-h-0 flex-1 overflow-y-auto px-6 py-8 text-sm/6 text-ink">
+          <div
+            ref={setBody}
+            role="presentation"
+            onMouseUp={() => readSelection()}
+            onScroll={() => hideCite()}
+            class="min-h-0 flex-1 overflow-y-auto px-6 py-8 text-sm/6 text-ink"
+          >
             <div class="mx-auto max-w-3xl">
-              <RichText source={text() ?? ""} />
+              <Show when={view() === "source"} fallback={<RichText source={text() ?? ""} />}>
+                <pre class="font-mono text-xs/5 whitespace-pre-wrap">{text()}</pre>
+              </Show>
             </div>
           </div>
         </Match>
         <Match when={kind() === "text"}>
-          <pre class="min-h-0 flex-1 overflow-auto px-4 py-3 font-mono text-xs/5 whitespace-pre-wrap text-ink">{text()}</pre>
+          <div
+            ref={setBody}
+            role="presentation"
+            onMouseUp={() => readSelection()}
+            onScroll={() => hideCite()}
+            class="min-h-0 flex-1 overflow-auto px-4 py-3"
+          >
+            <pre class="font-mono text-xs/5 whitespace-pre-wrap text-ink">{text()}</pre>
+          </div>
         </Match>
       </Switch>
-      <Show when={kind() === "page"}>
+      <Show when={kind() === "page" && frame() !== "unavailable"}>
         <p class="border-t border-line px-3 py-1.5 text-xs text-ink-subtle">Shown in a sandbox: the page can't reach your workspace or sign-ins.</p>
       </Show>
+      <Show when={citeAt()}>
+        {(at) => (
+          <div
+            role="presentation"
+            class="fixed z-50 -translate-x-1/2 -translate-y-full pb-1"
+            style={{ left: `${at().left}px`, top: `${at().top}px` }}
+            onMouseDown={(event: MouseEvent) => event.preventDefault()}
+          >
+            <Button size="sm" variant="secondary" icon="clipboard" aria-label="Cite in composer" onClick={cite}>
+              Cite in composer
+            </Button>
+          </div>
+        )}
+      </Show>
     </div>
+  )
+}
+
+export function FilePreview(props: PreviewProps) {
+  return (
+    <Show when={props.path} keyed>
+      {(path) => (
+        <PreviewPanel path={path} onShowInFiles={props.onShowInFiles} onAskToRevise={props.onAskToRevise} onCite={props.onCite} />
+      )}
+    </Show>
   )
 }

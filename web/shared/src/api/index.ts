@@ -2,6 +2,7 @@ export type {
   AcpChannel,
   AgentInfo,
   ClientMessage,
+  ConnectionPhase,
   Connector,
   ConnectorsApi,
   ConnectorState,

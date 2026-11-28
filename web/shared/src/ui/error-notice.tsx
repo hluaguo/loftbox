@@ -4,6 +4,32 @@ import { createSignal, Show } from "solid-js"
 import { cls } from "./cls.tsx"
 import { Icon } from "./icon.tsx"
 
+export type ClassifiedError = {
+  readonly summary: string
+  readonly details?: string
+  readonly retryable: boolean
+}
+
+const transportSignals = ["econnrefused", "econnreset", "etimedout", "failed to fetch", "websocket", "network error", "timed out"]
+
+const technicalSignals = ["\n    at ", "node:", "json-rpc", "http 50", "status 5"]
+
+const cleanLimit = 160
+
+function matched(raw: string, signals: readonly string[]): boolean {
+  const lower = raw.toLowerCase()
+  return signals.some((signal) => lower.includes(signal))
+}
+
+export function classifyError(raw: string): ClassifiedError {
+  if (matched(raw, transportSignals)) return { summary: "Couldn't reach your workspace right now.", details: raw, retryable: true }
+  const trimmed = raw.trim()
+  if (matched(raw, technicalSignals) || trimmed.length > cleanLimit) {
+    return { summary: "Something went wrong while working on this step.", details: raw, retryable: true }
+  }
+  return { summary: trimmed, retryable: false }
+}
+
 export function ErrorNotice(props: {
   message: JSX.Element
   description?: JSX.Element

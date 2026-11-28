@@ -1,9 +1,10 @@
 import type { AvailableCommand, PermissionOption, PlanEntry, SessionConfigOption, ToolCallContent } from "@agentclientprotocol/sdk"
 import { useStickToBottom, useTimeout } from "@loftbox/shared/effects"
-import { Button, type ButtonVariant, IconButton } from "@loftbox/shared/ui/button"
+import { Button, IconButton } from "@loftbox/shared/ui/button"
 import { cls } from "@loftbox/shared/ui/cls"
 import { ErrorNotice } from "@loftbox/shared/ui/error-notice"
-import { Icon } from "@loftbox/shared/ui/icon"
+import { Icon, Spinner } from "@loftbox/shared/ui/icon"
+import { ActionMenu, type MenuAction } from "@loftbox/shared/ui/menu"
 import { type Choice, ChoiceSelect } from "@loftbox/shared/ui/select"
 import { Button as BaseButton } from "@ui-sdk/solid/button"
 import { Collapsible, CollapsiblePanel, CollapsibleTrigger } from "@ui-sdk/solid/collapsible"
@@ -14,7 +15,7 @@ import { useLoftd } from "../loftd-context.ts"
 import type { Prompt, QueuedPrompt, SessionUsage, SessionView, TimelineItem } from "../state/workspace.ts"
 import { DiffPreview, savedFiles, type WorkItem, WorkBlock } from "./activity.tsx"
 import { fileFormat, fileName } from "./format.ts"
-import { BlockedNotice, blockedBy, cardOf, ConnectCard, connectorOf, HandoffCard, handoffOf } from "./cards.tsx"
+import { BlockedNotice, blockedBy, cardOf, ConnectCard, connectorOf, HandoffCard, handoffOf, QuestionCard, questionOf, ScopePopover } from "./cards.tsx"
 import { RichText } from "./rich-text.tsx"
 import { SKILL_PREFIX, skillIn, skillName, skillTitle, ToolsMenu, withoutSkill } from "./tools-menu.tsx"
 
@@ -27,9 +28,55 @@ type Segment =
   | { readonly kind: "user"; readonly key: string; readonly item: Extract<TimelineItem, { kind: "user" }> }
   | { readonly kind: "turn"; readonly key: string; readonly blocks: Block[] }
 
-export type Draft = { readonly text: string; readonly attachments: readonly string[] }
+export type QuoteRef = { readonly text: string; readonly source?: string }
 
-export const emptyDraft: Draft = { text: "", attachments: [] }
+export type Draft = { readonly text: string; readonly attachments: readonly string[]; readonly quotes?: readonly QuoteRef[] }
+
+export const emptyDraft: Draft = { text: "", attachments: [], quotes: [] }
+
+export function excerptOf(text: string, max: number): string {
+  const flat = text.replace(/\s+/g, " ").trim()
+  return flat.length > max ? `${flat.slice(0, max - 1).trimEnd()}…` : flat
+}
+
+function quoteLines(quote: QuoteRef): string {
+  const body = quote.text
+    .trim()
+    .split("\n")
+    .map((line) => `> ${line}`.trimEnd())
+    .join("\n")
+  return quote.source ? `${body}\n> — source: ${quote.source}` : body
+}
+
+export function encodePromptWithQuotes(text: string, quotes?: readonly QuoteRef[]): string {
+  const blocks = (quotes ?? []).map(quoteLines)
+  const body = text.trim()
+  return [...blocks, ...(body.length > 0 ? [body] : [])].join("\n\n")
+}
+
+export type ParsedUserText = { readonly quotes: readonly QuoteRef[]; readonly body: string }
+
+const SOURCE_PREFIX = "— source: "
+
+export function parseUserText(value: string): ParsedUserText {
+  const lines = value.split("\n")
+  const quotes: QuoteRef[] = []
+  let index = 0
+  while (index < lines.length && (lines[index] ?? "").startsWith(">")) {
+    const body: string[] = []
+    let source: string | undefined
+    while (index < lines.length && (lines[index] ?? "").startsWith(">")) {
+      const line = (lines[index] ?? "").replace(/^> ?/, "")
+      if (line.startsWith(SOURCE_PREFIX)) source = line.slice(SOURCE_PREFIX.length).trim()
+      else body.push(line)
+      index += 1
+    }
+    if (index < lines.length && (lines[index] ?? "").trim().length === 0) index += 1
+    const text = body.join("\n").trim()
+    if (text.length > 0) quotes.push({ text, source })
+  }
+  return { quotes, body: lines.slice(index).join("\n") }
+}
 
 export function toBlocks(items: readonly TimelineItem[]): Block[] {
   const blocks: Block[] = []
@@ -105,7 +152,29 @@ function FileChip(props: { path: string; onRemove?: () => void }) {
   )
 }
 
-function UserMessage(props: { item: Extract<TimelineItem, { kind: "user" }> }) {
+function QuoteChip(props: { quote: QuoteRef; onRemove: () => void }) {
+  return (
+    <li class="inline-flex h-7 max-w-full items-center gap-1.5 rounded-lg border border-line bg-sunken ps-2 pe-0.5 text-xs text-ink">
+      <Icon name="chat" class="size-3.5 text-ink-subtle" />
+      <span class="min-w-0 truncate">{excerptOf(props.quote.text, 60)}</span>
+      <Show when={props.quote.source}>{(source) => <span class="shrink-0 text-ink-subtle">· {source()}</span>}</Show>
+      <IconButton icon="close" label="Remove quote" size="xs" onClick={() => props.onRemove()} />
+    </li>
+  )
+}
+
+const LONG_LINES = 14
+const LONG_CHARS = 900
+
+export function UserMessage(props: { item: Extract<TimelineItem, { kind: "user" }> }) {
+  const [expanded, setExpanded] = createSignal(false)
+  const parsed = () => parseUserText(props.item.text)
+  const body = () => {
+    const text = parsed().body
+    return skillName(props.item.text) ? text.replace(SKILL_PREFIX, "") : text
+  }
+  const long = () => body().split("\n").length > LONG_LINES || body().length > LONG_CHARS
+  const clamped = () => long() && !expanded()
   return (
     <div class="ms-auto flex max-w-xl flex-col items-end gap-1.5">
       <Show when={props.item.attachments.length > 0}>
@@ -113,8 +182,25 @@ function UserMessage(props: { item: Extract<TimelineItem, { kind: "user" }> }) {
           <For each={props.item.attachments}>{(path) => <FileChip path={path} />}</For>
         </ul>
       </Show>
-      <Show when={props.item.text.trim()}>
-        <div class="rounded-xl border border-line bg-raised px-3.5 py-2 text-sm/6 whitespace-pre-wrap text-ink">
+      <Show when={parsed().quotes.length > 0}>
+        <ul aria-label="Quoted excerpts" class="flex w-full flex-col gap-1">
+          <For each={parsed().quotes}>
+            {(quote) => (
+              <li class="rounded-lg border-s-2 border-line bg-sunken px-2.5 py-1 text-xs/5 text-ink-muted">
+                <span class="block whitespace-pre-wrap">{excerptOf(quote.text, 240)}</span>
+                <Show when={quote.source}>{(source) => <span class="mt-0.5 block text-ink-subtle">— {source()}</span>}</Show>
+              </li>
+            )}
+          </For>
+        </ul>
+      </Show>
+      <Show when={body().trim()}>
+        <div
+          class={cls(
+            "rounded-xl border border-line bg-raised px-3.5 py-2 text-sm/6 whitespace-pre-wrap text-ink",
+            clamped() && "max-h-60 overflow-hidden",
+          )}
+        >
           <Show when={skillName(props.item.text)}>
             {(name) => (
               <span class="me-1.5 inline-flex items-center gap-1 rounded-full bg-accent-soft px-2 align-[1px] text-xs font-medium text-accent">
@@ -123,8 +209,13 @@ function UserMessage(props: { item: Extract<TimelineItem, { kind: "user" }> }) {
               </span>
             )}
           </Show>
-          {skillName(props.item.text) ? props.item.text.replace(SKILL_PREFIX, "") : props.item.text}
+          {body()}
         </div>
+        <Show when={long()}>
+          <Button size="xs" variant="ghost" onClick={() => setExpanded(!expanded())}>
+            {expanded() ? "Show less" : "Show more"}
+          </Button>
+        </Show>
       </Show>
     </div>
   )
@@ -178,26 +269,55 @@ function Deliverables(props: { paths: readonly string[]; onOpen: (path: string) 
   )
 }
 
-const optionVariant: Record<PermissionOption["kind"], ButtonVariant> = {
-  allow_once: "primary",
-  allow_always: "secondary",
-  reject_once: "ghost",
-  reject_always: "ghost",
+const INLINE_OPTIONS = 3
+
+function firstOption(options: readonly PermissionOption[], kinds: readonly PermissionOption["kind"][]): PermissionOption | undefined {
+  for (const kind of kinds) {
+    const found = options.find((option) => option.kind === kind)
+    if (found) return found
+  }
+  return undefined
 }
 
-function PermissionCard(props: {
+const optionPill: Record<PermissionOption["kind"], string> = {
+  allow_once: "ui-btn-primary",
+  allow_always: "ui-btn-secondary",
+  reject_once: "ui-btn-ghost",
+  reject_always: "ui-btn-ghost",
+}
+
+export function PermissionCard(props: {
   item: Extract<TimelineItem, { kind: "permission" }>
   agent: string
   onAnswer: (optionId: string) => void
 }) {
+  const [collapsed, setCollapsed] = createSignal(false)
   const answered = () => props.item.options.find((o) => o.optionId === props.item.answer)
   const settled = () => Boolean(answered()) || props.item.closed !== null
   const allowed = () => (answered() ? Boolean(answered()?.kind.startsWith("allow")) : props.item.closed === "allowed")
+  const declined = () => (answered() ? !allowed() : props.item.closed === "declined")
   const outcome = () => {
     if (answered()) return allowed() ? "You allowed" : "You declined"
     if (props.item.closed === "allowed") return "Allowed"
     if (props.item.closed === "declined") return "Not allowed"
     return "No answer needed anymore"
+  }
+  const settledText = () =>
+    declined()
+      ? `You declined: ${props.item.toolCall.title} — ${props.agent} will try another way or ask you.`
+      : `${outcome()}: ${props.item.toolCall.title}`
+  const scope = () => props.item.toolCall.locations?.[0]?.path
+  const overflowOptions = () => props.item.options.length > INLINE_OPTIONS
+  const inlineOptions = (): readonly PermissionOption[] => {
+    if (!overflowOptions()) return props.item.options
+    return [firstOption(props.item.options, ["allow_once", "allow_always"]), firstOption(props.item.options, ["reject_once", "reject_always"])].filter(
+      (option): option is PermissionOption => option !== undefined,
+    )
+  }
+  const menuItems = (): readonly MenuAction[] => {
+    if (!overflowOptions()) return []
+    const shown = new Set(inlineOptions().map((option) => option.optionId))
+    return props.item.options.filter((option) => !shown.has(option.optionId)).map((option) => ({ value: option.optionId, label: option.name }))
   }
   const diff = () =>
     props.item.toolCall.content?.find((c): c is Extract<ToolCallContent, { type: "diff" }> => c.type === "diff")
@@ -207,35 +327,84 @@ function PermissionCard(props: {
       fallback={
         <div class="flex items-center gap-2 px-0.5 text-[13px] text-ink-muted">
           <Icon name={allowed() ? "check" : "close"} class={cls("size-3.5", allowed() ? "text-success" : "text-ink-subtle")} />
-          <span class="min-w-0 truncate">
-            {outcome()}: {props.item.toolCall.title}
-          </span>
+          <span class="min-w-0 break-words">{settledText()}</span>
         </div>
       }
     >
-      <section aria-label="Approval needed" class="flex flex-col gap-3 rounded-xl border border-line-strong bg-raised p-4">
-        <div class="flex items-start gap-3">
-          <span class="grid size-8 shrink-0 place-items-center rounded-lg bg-accent-soft text-accent-ink">
-            <Icon name="hand" />
-          </span>
-          <div class="flex min-w-0 flex-col">
-            <span class="text-sm font-medium text-ink">
-              {props.agent} would like to {props.item.toolCall.title?.replace(/^./, (c) => c.toLowerCase())}
-            </span>
-            <span class="text-xs text-ink-muted">Nothing changes until you choose. You can also type below to say what to do instead.</span>
+      <Show
+        when={!collapsed()}
+        fallback={
+          <div class="flex h-11 items-center gap-2 rounded-xl border border-line-strong bg-raised px-4">
+            <Icon name="hand" class="size-3.5 text-accent" />
+            <span class="min-w-0 truncate text-[13px] text-ink">Approval needed</span>
+            <Button size="xs" variant="ghost" class="ms-auto" onClick={() => setCollapsed(false)}>
+              Show
+            </Button>
           </div>
-        </div>
-        <Show when={diff()}>{(d) => <DiffPreview path={d().path} newText={d().newText} oldText={d().oldText} />}</Show>
-        <div class="flex flex-wrap justify-end gap-2">
-          <For each={props.item.options}>
-            {(option) => (
-              <Button size="sm" variant={optionVariant[option.kind]} onClick={() => props.onAnswer(option.optionId)}>
-                {option.name}
-              </Button>
+        }
+      >
+        <section aria-label="Approval needed" class="flex flex-col gap-3 rounded-xl border border-line-strong bg-raised p-4">
+          <div class="flex items-start gap-3">
+            <span class="grid size-8 shrink-0 place-items-center rounded-lg bg-accent-soft text-accent-ink">
+              <Icon name="hand" />
+            </span>
+            <div class="flex min-w-0 flex-col">
+              <span class="text-sm font-medium text-ink">
+                {props.agent} would like to {props.item.toolCall.title?.replace(/^./, (c) => c.toLowerCase())}
+              </span>
+              <span class="text-xs text-ink-muted">Nothing changes until you choose. You can also type below to say what to do instead.</span>
+            </div>
+          </div>
+          <Show when={scope()}>
+            {(path) => (
+              <div class="inline-flex w-fit max-w-full items-center gap-1.5 rounded-lg border border-line bg-sunken px-2 py-1 text-xs text-ink-muted">
+                <Icon name="folder" class="size-3.5 text-ink-subtle" />
+                <span class="shrink-0">Your files</span>
+                <span aria-hidden="true" class="shrink-0 text-ink-subtle">
+                  /
+                </span>
+                <span class="min-w-0 truncate text-ink">{path()}</span>
+              </div>
             )}
-          </For>
-        </div>
-      </section>
+          </Show>
+          <Show when={diff()}>{(d) => <DiffPreview path={d().path} newText={d().newText} oldText={d().oldText} />}</Show>
+          <div class="flex flex-wrap justify-end gap-2">
+            <For each={inlineOptions()}>
+              {(option) => (
+                <BaseButton
+                  title={option.kind === "allow_always" ? "Allows this action for the rest of this task" : undefined}
+                  onClick={() => props.onAnswer(option.optionId)}
+                  onKeyDown={(event: KeyboardEvent) => {
+                    if (event.key !== "Escape") return
+                    event.preventDefault()
+                    setCollapsed(true)
+                  }}
+                  class={cls(
+                    "ui-button-frame inline-flex h-7 items-center justify-center gap-1.5 rounded-full px-3 text-[13px] font-medium select-none",
+                    optionPill[option.kind],
+                  )}
+                >
+                  {option.name}
+                </BaseButton>
+              )}
+            </For>
+            <Show when={overflowOptions()}>
+              <ActionMenu
+                label="More approval options"
+                items={menuItems()}
+                onAction={(value) => props.onAnswer(value)}
+                trigger={
+                  <span class="ui-button-frame ui-btn-ghost inline-flex h-7 items-center gap-1.5 rounded-full px-3 text-[13px] font-medium select-none">
+                    <Icon name="more" class="size-3.5" />
+                    More
+                  </span>
+                }
+                triggerClass="inline-flex"
+              />
+            </Show>
+          </div>
+        </section>
+      </Show>
     </Show>
   )
 }
@@ -266,17 +435,33 @@ function Turn(props: {
   live: boolean
   last: boolean
   onAnswer: (requestId: string, optionId: string) => void
+  onAnswerQuestion: (text: string) => void
   onOpenFile: (path: string) => void
   onRetry: () => void
+  onContinue?: () => void
   onWatch: () => void
   control: boolean
   onTakeControl: () => void
 }) {
   const text = () => replyText(props.blocks)
+  const hasPendingDecision = () =>
+    props.blocks.some((block) => {
+      if (block.kind !== "item") return false
+      if (block.item.kind === "permission") return block.item.answer === null && block.item.closed === null
+      if (block.item.kind === "tool") {
+        return questionOf(block.item.call) !== null && block.item.call.status !== "completed" && block.item.call.status !== "failed"
+      }
+      return false
+    })
+  const stoppedEarly = (at: number) =>
+    props.blocks
+      .slice(0, at)
+      .some((block) => block.kind === "item" && block.item.kind === "agent" && block.item.text.trim().length > 0)
+  const canContinue = () => props.onContinue !== undefined && props.blocks.some((block) => block.kind === "work")
   return (
     <div class="group/turn flex gap-3">
       <AgentMark agent={props.agent} />
-      <div class="flex min-w-0 flex-1 flex-col gap-3 pt-0.5">
+      <div class="flex min-w-0 flex-1 flex-col gap-3 pt-0.5" data-turn-prose="true">
         <For each={props.blocks}>
           {(block, index) => (
             <Switch>
@@ -287,6 +472,7 @@ function Turn(props: {
                     agent={props.agent}
                     startedAt={work().startedAt}
                     live={props.live && index() === props.blocks.length - 1}
+                    waiting={props.live && hasPendingDecision()}
                     onWatch={props.onWatch}
                   />
                 )}
@@ -313,6 +499,11 @@ function Turn(props: {
                     <Match when={only(item(), "tool")}>
                       {(tool) => (
                         <Switch>
+                          <Match when={questionOf(tool().call)}>
+                            {(data) => (
+                              <QuestionCard data={data()} agent={props.agent} status={tool().call.status} onSubmit={props.onAnswerQuestion} />
+                            )}
+                          </Match>
                           <Match when={connectorOf(tool().call)}>
                             {(connector) => <ConnectCard connector={connector()} agent={props.agent} status={tool().call.status} />}
                           </Match>
@@ -335,16 +526,30 @@ function Turn(props: {
                     </Match>
                     <Match when={only(item(), "error")}>
                       {(error) => (
-                        <ErrorNotice
-                          message={error().message}
-                          actions={
-                            <Show when={props.last && !props.live}>
-                              <Button size="sm" variant="secondary" icon="refresh" onClick={() => props.onRetry()}>
-                                Send again
-                              </Button>
-                            </Show>
-                          }
-                        />
+                        <div class="flex flex-col gap-2">
+                          <Show when={stoppedEarly(index())}>
+                            <p class="px-0.5 text-xs text-ink-subtle">This reply stopped early</p>
+                          </Show>
+                          <ErrorNotice
+                            message={error().message}
+                            actions={
+                              <Show when={props.last && !props.live}>
+                                <Show
+                                  when={canContinue()}
+                                  fallback={
+                                    <Button size="sm" variant="secondary" icon="refresh" onClick={() => props.onRetry()}>
+                                      Send again
+                                    </Button>
+                                  }
+                                >
+                                  <Button size="sm" variant="secondary" icon="chevronRight" onClick={() => props.onContinue?.()}>
+                                    Continue task
+                                  </Button>
+                                </Show>
+                              </Show>
+                            }
+                          />
+                        </div>
                       )}
                     </Match>
                   </Switch>
@@ -487,16 +692,56 @@ export function Composer(props: {
 }) {
   const { files } = useLoftd()
   const [textarea, setTextarea] = createSignal<HTMLTextAreaElement>()
-  const ready = () => Boolean(props.draft.text.trim() || props.draft.attachments.length)
-  const send = () => {
+  const [uploading, setUploading] = createSignal<readonly string[]>([])
+  const [uploadError, setUploadError] = createSignal<string | null>(null)
+  const [sendPending, setSendPending] = createSignal(false)
+  const quotes = () => props.draft.quotes ?? []
+  const ready = () => Boolean(props.draft.text.trim() || props.draft.attachments.length || quotes().length)
+  const keepQuotes = (draft: Draft): Draft => ({ ...draft, quotes: props.draft.quotes })
+  const uploaded: string[] = []
+  const dispatch = () => {
     if (!ready()) return
-    props.onSend({ text: props.draft.text.trim(), attachments: [...props.draft.attachments] })
+    props.onSend({ text: encodePromptWithQuotes(props.draft.text, props.draft.quotes), attachments: [...props.draft.attachments] })
+    uploaded.length = 0
+    setSendPending(false)
     props.onDraft(emptyDraft)
   }
+  const flushUploads = () => {
+    if (uploading().length > 0 || !sendPending()) return
+    dispatch()
+  }
+  const send = () => {
+    if (uploading().length > 0) {
+      setSendPending(true)
+      return
+    }
+    dispatch()
+  }
+  const removeQuote = (index: number) => {
+    props.onDraft({ text: props.draft.text, attachments: props.draft.attachments, quotes: quotes().filter((_, at) => at !== index) })
+  }
+  const removeAttachment = (path: string) => {
+    const at = uploaded.indexOf(path)
+    if (at >= 0) uploaded.splice(at, 1)
+    props.onDraft(keepQuotes({ text: props.draft.text, attachments: props.draft.attachments.filter((p) => p !== path) }))
+  }
+  const addAttachment = (name: string) => {
+    if (!uploaded.includes(name)) uploaded.push(name)
+    const current = props.draft.attachments
+    const merged = [...current, ...uploaded.filter((entry) => !current.includes(entry))]
+    props.onDraft({ text: props.draft.text, attachments: merged, quotes: props.draft.quotes })
+  }
   const attachOne = async (file: File) => {
-    await files.put(file.name, file)
-    if (!props.draft.attachments.includes(file.name)) {
-      props.onDraft({ text: props.draft.text, attachments: [...props.draft.attachments, file.name] })
+    setUploadError(null)
+    setUploading([...uploading(), file.name])
+    try {
+      await files.put(file.name, file)
+      if (!props.draft.attachments.includes(file.name)) addAttachment(file.name)
+    } catch {
+      setUploadError(`Couldn't upload ${file.name}`)
+    } finally {
+      setUploading(uploading().filter((entry) => entry !== file.name))
+      queueMicrotask(flushUploads)
     }
   }
   const attach = (picked: readonly File[]) => {
@@ -505,7 +750,7 @@ export function Composer(props: {
   const skill = () => skillIn(props.draft.text, props.commands)
   const useSkill = (command: AvailableCommand) => {
     const rest = skill() ? withoutSkill(props.draft.text) : props.draft.text
-    props.onDraft({ text: `/${command.name} ${rest}`, attachments: props.draft.attachments })
+    props.onDraft(keepQuotes({ text: `/${command.name} ${rest}`, attachments: props.draft.attachments }))
     textarea()?.focus()
   }
   const model = () => props.config.find((o) => o.category === "model" && o.type === "select")
@@ -526,21 +771,35 @@ export function Composer(props: {
                   icon="close"
                   size="xs"
                   label={`Don't use ${skillTitle(command().name)}`}
-                  onClick={() => props.onDraft({ text: withoutSkill(props.draft.text), attachments: props.draft.attachments })}
+                  onClick={() => props.onDraft(keepQuotes({ text: withoutSkill(props.draft.text), attachments: props.draft.attachments }))}
                 />
               </span>
               <Show when={command().input?.hint}>{(hint) => <span class="truncate text-xs text-ink-subtle">Add {hint()}</span>}</Show>
             </div>
           )}
         </Show>
+        <Show when={quotes().length > 0}>
+          <ul aria-label="Quoted excerpts" class="flex flex-wrap gap-1.5 px-3 pt-3">
+            <For each={quotes()}>{(quote, index) => <QuoteChip quote={quote} onRemove={() => removeQuote(index())} />}</For>
+          </ul>
+        </Show>
+        <Show when={uploading().length > 0}>
+          <ul aria-label="Uploading files" class="flex flex-wrap gap-1.5 px-3 pt-3">
+            <For each={uploading()}>
+              {(name) => (
+                <li class="inline-flex h-7 max-w-full items-center gap-1.5 rounded-lg border border-line bg-sunken px-2 text-xs text-ink-muted">
+                  <Spinner class="size-3.5" />
+                  Uploading {name}
+                </li>
+              )}
+            </For>
+          </ul>
+        </Show>
         <Show when={props.draft.attachments.length > 0}>
           <ul aria-label="Files to send" class="flex flex-wrap gap-1.5 px-3 pt-3">
             <For each={props.draft.attachments}>
               {(path) => (
-                <FileChip
-                  path={path}
-                  onRemove={() => props.onDraft({ text: props.draft.text, attachments: props.draft.attachments.filter((p) => p !== path) })}
-                />
+                <FileChip path={path} onRemove={() => removeAttachment(path)} />
               )}
             </For>
           </ul>
@@ -556,7 +815,7 @@ export function Composer(props: {
           autofocus={props.autofocus}
           rows={1}
           value={props.draft.text}
-          onValueChange={(value) => props.onDraft({ text: value, attachments: props.draft.attachments })}
+          onValueChange={(value) => props.onDraft(keepQuotes({ text: value, attachments: props.draft.attachments }))}
           onKeyDown={(event: KeyboardEvent) => {
             if (event.key === "Enter" && !event.shiftKey && !event.isComposing) {
               event.preventDefault()
@@ -583,8 +842,12 @@ export function Composer(props: {
               />
             )}
           </Show>
+          <ScopePopover />
           <div class="ms-auto flex items-center gap-1.5">
             <Show when={contextWarning(props.usage)}>{(warning) => <span class="text-xs text-warning">{warning()}</span>}</Show>
+            <Show when={uploading().length > 0}>
+              <span class="text-xs text-ink-subtle">Uploading files…</span>
+            </Show>
             <Show when={model()}>
               {(option) => (
                 <ChoiceSelect
@@ -610,6 +873,13 @@ export function Composer(props: {
             </Show>
           </div>
         </div>
+        <Show when={uploadError()}>
+          {(message) => (
+            <div class="px-2 pb-2">
+              <ErrorNotice message={message()} />
+            </div>
+          )}
+        </Show>
       </FileInputDropzone>
     </FileInput>
   )
@@ -652,14 +922,42 @@ export function Conversation(props: {
   takeover: boolean
   onHandBack: () => void
   onTakeControl: () => void
+  onAnswerQuestion?: (text: string) => void
+  onContinue?: () => void
+  composerRef?: (element: HTMLTextAreaElement) => void
 }) {
   const [scroller, setScroller] = createSignal<HTMLDivElement>()
+  const [cited, setCited] = createSignal<string | null>(null)
+  let composerArea: HTMLTextAreaElement | undefined
   const segments = createMemo(() => toSegments(toBlocks(props.view.items)))
   const stick = useStickToBottom(scroller, () => JSON.stringify(props.view.items.at(-1) ?? null) + props.view.items.length)
+  const answerQuestion = (text: string) => {
+    if (props.onAnswerQuestion) props.onAnswerQuestion(text)
+    else props.onSend({ text, attachments: [] })
+  }
+  const cite = (text: string) => {
+    const quote: QuoteRef = { text: text.slice(0, 400).trim() }
+    props.onDraft({ ...props.draft, quotes: [...(props.draft.quotes ?? []), quote] })
+    window.getSelection()?.removeAllRanges()
+    setCited(null)
+    composerArea?.focus()
+  }
+  const captureSelection = () => {
+    const selection = window.getSelection()
+    const text = selection?.toString().trim() ?? ""
+    const anchor = selection?.anchorNode
+    const element = anchor instanceof Element ? anchor : (anchor?.parentElement ?? null)
+    setCited(text.length > 0 && element?.closest("[data-turn-prose]") ? text : null)
+  }
   return (
     <div class="flex min-h-0 flex-1 flex-col">
       <div class="relative flex min-h-0 flex-1 flex-col">
-        <div ref={setScroller} class="min-h-0 flex-1 overflow-y-auto">
+        <div
+          ref={setScroller}
+          class="min-h-0 flex-1 overflow-y-auto"
+          onPointerUp={() => captureSelection()}
+          onScroll={() => setCited(null)}
+        >
           <div class="mx-auto flex max-w-3xl flex-col gap-6 px-6 py-8">
             <For each={segments()}>
               {(segment, index) => (
@@ -673,8 +971,10 @@ export function Conversation(props: {
                         live={props.running && index() === segments().length - 1}
                         last={index() === segments().length - 1}
                         onAnswer={props.onAnswer}
+                        onAnswerQuestion={answerQuestion}
                         onOpenFile={props.onOpenFile}
                         onRetry={props.onRetry}
+                        onContinue={props.onContinue}
                         onWatch={props.onWatch}
                         control={props.takeover}
                         onTakeControl={props.onTakeControl}
@@ -692,6 +992,20 @@ export function Conversation(props: {
               Jump to latest
             </Button>
           </div>
+        </Show>
+        <Show when={cited()}>
+          {(text) => (
+            <div class="pointer-events-none absolute inset-x-0 bottom-3 z-10 flex justify-center">
+              <BaseButton
+                onMouseDown={(event: MouseEvent) => event.preventDefault()}
+                onClick={() => cite(text())}
+                class="ui-button-frame ui-btn-secondary pointer-events-auto inline-flex h-7 items-center gap-1.5 rounded-full px-3 text-[13px] font-medium select-none"
+              >
+                <Icon name="chat" class="size-3.5" />
+                Cite in composer
+              </BaseButton>
+            </div>
+          )}
         </Show>
       </div>
       <div class="mx-auto flex w-full max-w-3xl flex-col gap-2 px-6 pb-5">
@@ -721,6 +1035,10 @@ export function Conversation(props: {
           onConfigure={props.onConfigure}
           placeholder={props.awaitingApproval ? `Or tell ${props.agent} what to do instead…` : undefined}
           autofocus
+          textareaRef={(element) => {
+            composerArea = element
+            props.composerRef?.(element)
+          }}
         />
       </div>
     </div>
@@ -782,7 +1100,7 @@ export function Welcome(props: {
                   <BaseButton
                     onClick={() => {
                       setPreview(null)
-                      props.onDraft({ text: suggestion.prompt, attachments: props.draft.attachments })
+                      props.onDraft({ text: suggestion.prompt, attachments: props.draft.attachments, quotes: props.draft.quotes })
                       textarea?.focus()
                     }}
                     onPointerEnter={() => setPreview(suggestion.prompt)}

@@ -30,7 +30,9 @@ Tenant content never loads on the portal origin.
 3. **Silent background wake:**
    - The workspace shell renders immediately; the user can browse history or start typing right away.
    - If the tenant VM wakes within ~1 s, connection is completely silent.
-   - If slot allocation or VM boot takes longer (`queued` or `starting`), a quiet, non-jumping status line appears in the composer/footer (*"Starting workspace…"* or *"Waiting for a free workspace slot…"*). Any prompt submitted while starting queues and dispatches automatically once `loftd` is ready.
+   - If slot allocation or VM boot takes longer (`queued` or `starting`), the footer keeps its fixed height and swaps its label to *"Starting workspace…"* (or *"Waiting for a free workspace slot…"*) after a short delay, so nothing flashes or shifts. Any prompt submitted while starting queues and dispatches automatically once `loftd` is ready.
+   - Drafts are kept per task (text, attachments and quotes) in `localStorage`, so a reload, a task switch or a closed tab returns exactly what was typed.
+   - If the connection drops, one calm status bar says *"Reconnecting to your workspace… Your draft is safe."*, or *"You're offline. Your draft is safe and work will resume once you're back."* with a secondary **Reconnect**. Reconnecting re-lists sessions and re-attaches the open task so missed updates replay.
    - If boot times out (`failed` after 120 s), an inline error names the boot timeout and automatically recovers on window focus or next send if a slot becomes healthy.
 4. **Idle sleep and tab return:** After `idleTimeout` (default `30m` with no user activity and `busy=false`), the VM stops. Returning to an existing tab stays inside `web/workspace`, silently wakes the VM on focus or input, and restores all sessions and `/var/lib/loft/workspace` files.
 
@@ -56,18 +58,20 @@ Tenant content never loads on the portal origin.
 **Surface:** `web/workspace`
 
 1. **Live work stream:** Sending creates/attaches a session (`session.new` → `session.attach` → `prompt`) and streams ACP `session/update` notifications:
-   - Collapsible **Work block** shows *"Working… 12s"* with the latest five steps in plain English while running, and folds to *"Worked for 42s"* (or plain counts such as *"Read 1 file, visited 2 pages"*) when finished.
+   - Collapsible **Work block** shows *"Working… 12s"* with the latest five steps in plain English while running, or *"Waiting for you…"* while an approval or card holds the turn, and folds to *"Worked for 42s"* (or plain counts such as *"Read 1 file, visited 2 pages"*) when finished. Failed steps read **Failed** and stay pinned in the live preview, and a live browser or desktop step offers **Watch** to open the Desktop tab.
    - Active **Plan** renders as a *"Step 2 of 4 · <step>"* pill above the composer while running and retires once the turn completes.
    - Rich responses render Markdown, tables, code, tool screenshots, and sandboxed HTML visuals / MCP Apps.
 2. **In-flight user control:**
    - **Stop** (`cancel`) ends the turn cleanly and records `"You stopped this reply."`.
    - **Queue / Steer while running:** Users can type and submit a follow-up while a turn runs without losing progress or hitting Stop first. Follow-ups wait in a *Queued messages* panel above the composer (removable) and send when the turn ends; after Stop they stay unsent with *Send now*.
-3. **Attention-first task rail:** When multiple tasks exist, the sidebar orders work by attention priority rather than raw timestamps:
-   1. **Needs you** (amber) — pending approval, clarifying question, agent sign-in, or error requiring action.
-   2. **Working** — actively running tasks with subtle one-line progress (VM stays awake while `busy=true`).
-   3. **Recent** — open tasks; background tasks that complete while viewed elsewhere show a green **unread-done** dot until opened.
-   4. **Settled** (collapsed section) — finished tasks tucked away; settling never stops running work, stays searchable, and automatically returns a task to *Recent* or *Needs you* on new activity.
-4. **Reload and non-resumable agents:** Reloading replays `/var/lib/loft/sessions/<id>.jsonl` for all agents. If an agent lacks `loadSession`, past history remains readable with an explicit read-only banner and a one-click **Continue in a new task** action.
+3. **Attention-first task rail:** When multiple tasks exist, the sidebar orders work by attention priority rather than raw timestamps. Each task holds one ranked status — `approval`, `waiting-user`, `failed`, `working`, `unread`, `idle`, `settled` — which picks the row's status mark and its one secondary line:
+   1. **Needs you** (amber dot, red dot for a failed turn) — pending approval, a pending question or desktop handoff, or an error requiring action. Rows name the reason in plain words: *Approval needed*, *Waiting for your answer*, *Your turn on the desktop*, *Connect app to continue*, *Couldn't finish*. Approvals sort first and are never folded; the section shows five rows, keeps the active task visible, and folds the rest behind **Show N more** / **Show fewer**.
+   2. **Working** — actively running tasks with a live *Working · 12s* line (VM stays awake while `busy=true`); running tasks cannot be settled.
+   3. **Recent** — open tasks; background tasks that complete while viewed elsewhere show a green **unread** dot until opened.
+   4. **Settled (N)** — a collapsed section of filed tasks; settling never stops running work, stays searchable, and any new activity, approval or error moves the task straight back out.
+   - A row's trailing ghost `more` menu settles the task or moves it back to *Recent*; it stays reachable by hover, focus and touch.
+4. **Partial replies:** If a turn ends with an error after some prose, the reply says *"This reply stopped early"* above the notice. The last turn offers **Continue task** (sends *"Continue from where you stopped without repeating completed steps."*) when there is work to resume, otherwise **Send again**.
+5. **Reload and non-resumable agents:** Reloading replays `/var/lib/loft/sessions/<id>.jsonl` for all agents. If an agent lacks `loadSession`, past history remains readable with an explicit read-only banner and a one-click **Continue in a new task** action.
 
 ---
 
@@ -76,10 +80,11 @@ Tenant content never loads on the portal origin.
 **Surface:** `web/workspace`
 
 1. **Approval card (`session/request_permission`):**
-   - Renders inside the thread on a distinct trust surface with plain-English intent (*"Loft would like to save `q3-sales-summary.md`"*), expandable diff/command preview, primary **Allow**, secondary **Always allow in this task**, and quiet ghost **Don't allow**.
-   - **Decline with guidance:** Typing in the composer while an approval is pending (placeholder *"Or tell <Agent> what to do instead…"*) declines it and sends the message next, redirecting the agent in one step.
+   - Renders inside the thread on a distinct trust surface with plain-English intent (*"Loft would like to save `q3-sales-summary.md`"*), the exact scope (*Your files / `q3-sales-summary.md`*), expandable diff/command preview, primary **Allow**, secondary **Always allow in this task**, and quiet ghost **Don't allow**.
+   - **De-escalation:** extra options fold into a **More** menu, and pressing `Escape` collapses the card to one *Approval needed · Show* row so the thread stays readable while the user decides.
+   - **Decline with guidance:** Typing in the composer while an approval is pending (placeholder *"Or tell <Agent> what to do instead…"*) declines it and sends the message next, redirecting the agent in one step. The settled row says what declining meant: *"You declined: <action> — <Agent> will try another way or ask you."*
    - **Multi-tab determinism:** Answering in any tab resolves the card across every tab attached to that session.
-2. **Clarifying questions:** Structured agent questions present clear choice pills (marking any recommended option) alongside a free-text reply box.
+2. **Clarifying questions (`QuestionCard`):** Structured agent questions are a short wizard: a header badge, a step counter for multi-question cards, numbered choice rows with a **Suggested** badge on the recommended option, a pinned *"Type something else…"* row for free text, number-key shortcuts, **Skip**, **Next** / **Send answer**, and **Minimize**, which folds the card to one row without losing answers. The answer is dispatched as a normal prompt so the agent continues in the same turn; the finished card keeps a `Q` / `✓` recap of every question and answer.
 3. **Session controls:** Model selector and approval mode (`Ask first` / `Automatic`) live quietly in the composer footer (`session/set_config_option`).
 
 ---
@@ -90,10 +95,11 @@ Tenant content never loads on the portal origin.
 
 1. **Files from this reply:** Files created or modified by completed edits appear together in one *"N files from this reply"* card at the end of the turn (separate from collapsed tool activity); each row opens the file in the right pane and offers Download.
 2. **In-pane Deliverable Preview (right pane):**
-   - Clicking a deliverable card or file opens an inline viewer beside the conversation: rendered Markdown, sortable/readable CSV table, image/screenshot, fit-to-width PDF, or sandboxed HTML report/chart.
-   - Header bar provides `Back to files`, filename (single-line truncated without crushing controls), `Copy`, `Download` (`GET /files/*`), and **`Ask to revise`** (attaches the file as context in the composer).
-3. **Targeted revision:** Selecting text inside an assistant message or preview surfaces **Cite in composer** so the user can request localized changes without restating the whole task.
-4. **Workspace files tab:** **Files** groups *This task's outputs* and *All workspace files*, supporting drag/drop & button **Upload** (`PUT /files/*`), **Download**, and per-row **Delete** (`DELETE /files/*`).
+   - Clicking a deliverable card or file opens an inline viewer beside the conversation: rendered Markdown, readable CSV table, image/screenshot, fit-to-width PDF, or sandboxed HTML report/chart.
+   - Header bar provides `Your files / <path>`, **`Ask to revise`** (attaches the file as context in the composer and returns to the task), `Rendered` / `Source` for Markdown, `Copy` (reporting *Copied* or *Couldn't copy*), **Full screen** / **Exit full screen** (`Esc` also leaves it), `Show in files`, and `Download` (`GET /files/*`).
+   - Previews admit their state: a spinner while an image, page or PDF loads, and *"Couldn't open this file · Download it instead, or ask the agent to save it again."* when it cannot be shown. HTML always renders from the file URL in a sandboxed frame.
+3. **Targeted revision:** Selecting text inside an assistant message or preview surfaces **Cite in composer**, which adds the excerpt to the draft as a removable quote chip (sent as a Markdown blockquote with its source) so the user can request localized changes without restating the whole task.
+4. **Workspace files tab:** **Files** groups *This task's outputs* and *Other workspace files*, supporting drag/drop & button **Upload** (`PUT /files/*`), **Download**, and per-row **Delete** (`DELETE /files/*`) with an inline confirmation (*"Delete <name>?"* · **Delete** / **Keep**) rather than a dialog.
 
 ---
 
@@ -102,7 +108,7 @@ Tenant content never loads on the portal origin.
 **Surface:** `web/workspace` + `web/desktop`
 
 1. **Contextual surfacing:** When an agent calls `computer_*` tools, a clickable inline pill (*"Loft is using the browser — Watch"*) opens or focuses the **Desktop** tab rather than forcing an idle desktop pane open on text-only chats.
-2. **Watch mode (default):** Displays the live read-only `/desktop/` noVNC stream.
+2. **Watch mode (default):** Displays the live read-only `/desktop/` noVNC stream, captioned with what it is: *"Separate from your own browser — sign-ins stay inside your workspace."*
 3. **Human takeover (`?control=1`):**
    - Clicking **Take control** activates an unmistakable warning-tinted takeover banner (`You're in control · Agent paused on mouse & keyboard`) while `loftd`'s Cua gate rejects agent `input` and `exec` commands with `human_has_control`.
    - Used for signing into third-party sites, 2FA, CAPTCHAs, or manual edits; credentials entered inside the browser stay out of model context and logs.
@@ -116,11 +122,11 @@ Tenant content never loads on the portal origin.
 **Surface:** `web/workspace`
 
 1. **Terminal (`/terminal/ws`):** Quiet secondary right-pane tab kept mounted across tab switches so running commands and CLI-only tools preserve state.
-2. **On-demand Workspace Context popover:** Clicking the sidebar footer opens VM status, storage consumption, workspace instructions (`AGENTS.md`), and session context/cost usage without crowding the main UI.
+2. **On-demand Workspace Context popover:** Clicking the sidebar footer opens VM status, storage consumption and disk use, plus the continuity line *"Your work runs in your workspace — you can close this tab and it keeps going."*, and offers **Reconnect** while the connection is offline.
 3. **Evidence-based error recovery:**
    - **Budget / hourly spend limit (`429 loftbox_budget` + `Retry-After`):** Inline notice states the exact limit hit and reset timestamp; conversation history stays intact and unlocks automatically once the window resets.
    - **Hosted-tool refusal (`400`) or egress denial:** Names the refused tool type or blocked host and the admin policy remediation.
-   - **Transient connection loss:** Reconnects automatically on visibility/focus and replays missed session events without requiring a manual reload button.
+   - **Transient connection loss:** Reconnects automatically on visibility/focus with capped backoff, and the calm banner names it instead of flashing (*Reconnecting… Your draft is safe.* / *You're offline. Your draft is safe and work will resume once you're back.* + **Reconnect**). A resync replays `sessions.list` and the active `session.attach`, so missed updates reappear without a reload.
 
 ---
 

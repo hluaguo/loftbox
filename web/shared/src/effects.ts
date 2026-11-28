@@ -1,4 +1,68 @@
-import { createEffect, createSignal, onCleanup } from "solid-js"
+import { createEffect, createSignal, onCleanup, untrack } from "solid-js"
+
+export function useWindowEvent<K extends keyof WindowEventMap>(
+  type: K,
+  handler: (event: WindowEventMap[K]) => void,
+  options?: AddEventListenerOptions,
+): void {
+  if (typeof window === "undefined") return
+  window.addEventListener(type, handler, options)
+  onCleanup(() => window.removeEventListener(type, handler, options))
+}
+
+export function useDocumentEvent<K extends keyof DocumentEventMap>(
+  type: K,
+  handler: (event: DocumentEventMap[K]) => void,
+  options?: AddEventListenerOptions,
+): void {
+  if (typeof document === "undefined") return
+  document.addEventListener(type, handler, options)
+  onCleanup(() => document.removeEventListener(type, handler, options))
+}
+
+export function useDelayedValue<T>(
+  source: () => T,
+  immediate: (value: T) => boolean,
+  showMs = 400,
+  minVisibleMs = 400,
+): () => T {
+  const initial = untrack(source)
+  const [shown, setShown] = createSignal<T>(() => initial)
+  const reveal = (value: T) => setShown(() => value)
+  let immediateShown = immediate(initial)
+  let visibleUntil = 0
+  let timer: ReturnType<typeof setTimeout> | undefined
+
+  const clearPending = () => {
+    if (timer === undefined) return
+    clearTimeout(timer)
+    timer = undefined
+  }
+
+  createEffect(source, (next) => {
+    clearPending()
+    if (immediate(next)) {
+      const hold = visibleUntil - Date.now()
+      const settle = () => {
+        timer = undefined
+        immediateShown = true
+        reveal(next)
+      }
+      if (!immediateShown && hold > 0) timer = setTimeout(settle, hold)
+      else settle()
+      return
+    }
+    timer = setTimeout(() => {
+      timer = undefined
+      immediateShown = false
+      visibleUntil = Date.now() + minVisibleMs
+      reveal(next)
+    }, showMs)
+  })
+
+  onCleanup(clearPending)
+  return shown
+}
 
 export function useSubscription(subscribe: () => () => void): void {
   onCleanup(subscribe())

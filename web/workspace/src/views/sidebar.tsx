@@ -1,27 +1,33 @@
-import type { AgentInfo, SessionSummary, WorkspaceStatus } from "@loftbox/shared/api"
+import type { AgentInfo, ConnectionPhase, SessionSummary, WorkspaceStatus } from "@loftbox/shared/api"
+import { useDelayedValue, useNow } from "@loftbox/shared/effects"
 import { StatusDot } from "@loftbox/shared/ui/badge"
 import { cls } from "@loftbox/shared/ui/cls"
 import { Icon, Spinner } from "@loftbox/shared/ui/icon"
-import { ActionMenu } from "@loftbox/shared/ui/menu"
+import { ActionMenu, type MenuAction } from "@loftbox/shared/ui/menu"
 import { Button as BaseButton } from "@ui-sdk/solid/button"
+import { Collapsible, CollapsiblePanel, CollapsibleTrigger } from "@ui-sdk/solid/collapsible"
 import { Input } from "@ui-sdk/solid/input"
 import { Popover, PopoverContent, PopoverTitle, PopoverTrigger } from "@ui-sdk/solid/popover"
-import { createSignal, For, Match, Show, Switch } from "solid-js"
-import type { Attention } from "../state/workspace.ts"
-import { formatBytes, relativeTime } from "./format.ts"
+import { createMemo, createSignal, For, Match, Show, Switch } from "solid-js"
+import { foldNeedsYou, type TaskStatus } from "../state/attention.ts"
+import { formatBytes, formatDuration, relativeTime } from "./format.ts"
 
-function StatusSlot(props: { attention: Attention }) {
+function StatusSlot(props: { status: TaskStatus }) {
   return (
     <span class="grid size-4 shrink-0 place-items-center">
       <Switch>
-        <Match when={props.attention === "working"}>
+        <Match when={props.status === "working"}>
           <Spinner class="size-3.5 text-accent" label="Working" />
         </Match>
-        <Match when={props.attention === "needs-you"}>
+        <Match when={props.status === "approval" || props.status === "waiting-user"}>
           <span aria-hidden="true" class="size-2 rounded-full bg-warning" />
           <span class="sr-only">Needs you</span>
         </Match>
-        <Match when={props.attention === "unread"}>
+        <Match when={props.status === "failed"}>
+          <span aria-hidden="true" class="size-2 rounded-full bg-danger" />
+          <span class="sr-only">Failed</span>
+        </Match>
+        <Match when={props.status === "unread"}>
           <span aria-hidden="true" class="size-2 rounded-full bg-success" />
           <span class="sr-only">New result</span>
         </Match>
@@ -30,80 +36,161 @@ function StatusSlot(props: { attention: Attention }) {
   )
 }
 
-function TaskRow(props: {
-  session: SessionSummary
-  active: boolean
-  attention: Attention
-  agentLabel: string | null
-  onOpen: () => void
-}) {
+function TaskRow(props: { row: RowProps }) {
+  const started = () => (Number.isNaN(Date.parse(props.row.session.updated)) ? props.row.now : Date.parse(props.row.session.updated))
+  const subtitle = () =>
+    props.row.reason ?? (props.row.status === "working" ? `Working · ${formatDuration(Math.max(0, props.row.now - started()))}` : props.row.agentLabel)
+  const menuItems = (): readonly MenuAction[] => {
+    if (props.row.settled) return [{ value: "unsettle", label: "Move back to Recent", icon: "refresh" }]
+    if (props.row.status === "working") return []
+    return [{ value: "settle", label: "Settle task", icon: "check" }]
+  }
   return (
-    <li>
+    <li class="group/task relative">
       <BaseButton
-        aria-current={props.active ? "page" : undefined}
-        onClick={() => props.onOpen()}
+        aria-current={props.row.active ? "page" : undefined}
+        onClick={() => props.row.onOpen(props.row.session.id)}
         class={cls(
-          "flex w-full items-center gap-2 rounded-lg py-1.5 ps-2 pe-2.5 text-start transition-colors motion-reduce:transition-none",
-          props.active ? "bg-hover text-ink" : "text-ink-muted hover:bg-hover hover:text-ink",
+          "flex w-full items-center gap-2 rounded-lg py-1.5 ps-2 pe-4 text-start transition-colors motion-reduce:transition-none",
+          props.row.active ? "bg-hover text-ink" : "text-ink-muted hover:bg-hover hover:text-ink",
         )}
       >
-        <StatusSlot attention={props.attention} />
+        <StatusSlot status={props.row.status} />
         <span class="flex min-w-0 flex-1 flex-col">
-          <span class={cls("truncate text-[13px]", (props.active || props.attention === "unread") && "font-medium text-ink")}>
-            {props.session.title}
+          <span class={cls("truncate text-[13px]", (props.row.active || props.row.status === "unread") && "font-medium text-ink")}>
+            {props.row.session.title}
           </span>
-          <Show when={props.agentLabel}>
-            <span class="truncate text-xs text-ink-subtle">{props.agentLabel}</span>
+          <Show when={subtitle()}>
+            {(line) => (
+              <span class={cls("truncate text-xs", props.row.reason ? "text-ink-muted" : "text-ink-subtle")} title={line()}>
+                {line()}
+              </span>
+            )}
           </Show>
         </span>
-        <span class="shrink-0 text-xs text-ink-subtle tabular-nums">{relativeTime(props.session.updated)}</span>
+        <span class="shrink-0 text-xs text-ink-subtle tabular-nums group-hover/task:opacity-0 group-focus-within/task:opacity-0">
+          {relativeTime(props.row.session.updated, props.row.now)}
+        </span>
       </BaseButton>
+      <Show when={menuItems().length > 0}>
+        <span class="pointer-events-none absolute end-1 top-1/2 -translate-y-1/2 opacity-0 transition-opacity motion-reduce:transition-none group-focus-within/task:opacity-100 group-hover/task:opacity-100 [@media(hover:none)]:opacity-100">
+          <ActionMenu
+            label={`Task actions for ${props.row.session.title}`}
+            trigger={<Icon name="more" class="size-3.5" />}
+            triggerClass="pointer-events-auto ui-button-frame ui-btn-ghost size-6 justify-center rounded-full"
+            items={menuItems()}
+            onAction={(value) => {
+              if (value === "settle") props.row.onSettle(props.row.session.id)
+              else props.row.onUnsettle(props.row.session.id)
+            }}
+          />
+        </span>
+      </Show>
     </li>
   )
 }
 
-function TaskSection(props: {
-  title: string
-  sessions: readonly SessionSummary[]
-  activeId: string | null
-  attentionOf: (session: SessionSummary) => Attention
-  agentLabel: (name: string) => string | null
-  onOpen: (id: string) => void
-}) {
+type RowProps = {
+  readonly session: SessionSummary
+  readonly active: boolean
+  readonly status: TaskStatus
+  readonly reason: string | null
+  readonly settled: boolean
+  readonly agentLabel: string | null
+  readonly now: number
+  readonly onOpen: (id: string) => void
+  readonly onSettle: (id: string) => void
+  readonly onUnsettle: (id: string) => void
+}
+
+function TaskList(props: { sessions: readonly SessionSummary[]; row: (session: SessionSummary) => RowProps }) {
+  return (
+    <ul class="flex flex-col gap-px">
+      <For each={props.sessions}>{(session) => <TaskRow row={props.row(session)} />}</For>
+    </ul>
+  )
+}
+
+function TaskSection(props: { title: string; sessions: readonly SessionSummary[]; row: (session: SessionSummary) => RowProps }) {
   return (
     <Show when={props.sessions.length > 0}>
       <section aria-label={props.title} class="flex flex-col">
         <h2 class="px-2.5 pt-3 pb-1 text-xs font-medium text-ink-subtle">{props.title}</h2>
-        <ul class="flex flex-col gap-px">
-          <For each={props.sessions}>
-            {(session) => (
-              <TaskRow
-                session={session}
-                active={session.id === props.activeId}
-                attention={props.attentionOf(session)}
-                agentLabel={props.agentLabel(session.agent)}
-                onOpen={() => props.onOpen(session.id)}
-              />
-            )}
-          </For>
-        </ul>
+        <TaskList sessions={props.sessions} row={props.row} />
       </section>
     </Show>
   )
 }
 
-function WorkspaceFooter(props: { status: WorkspaceStatus | null }) {
-  const starting = () => !props.status?.ready
+function NeedsYouSection(props: { sessions: readonly SessionSummary[]; activeId: string | null; row: (session: SessionSummary) => RowProps }) {
+  const [expanded, setExpanded] = createSignal(false)
+  const isApproval = (session: SessionSummary) => props.row(session).status === "approval"
+  const collapsed = createMemo(() => foldNeedsYou(props.sessions, isApproval, props.activeId, 5))
+  const visible = () =>
+    expanded() ? foldNeedsYou(props.sessions, isApproval, props.activeId, Math.max(props.sessions.length, 5)).visible : collapsed().visible
+  return (
+    <Show when={props.sessions.length > 0}>
+      <section aria-label="Needs you" class="flex flex-col">
+        <h2 class="px-2.5 pt-3 pb-1 text-xs font-medium text-ink-subtle">Needs you</h2>
+        <TaskList sessions={visible()} row={props.row} />
+        <Show when={collapsed().hiddenCount > 0}>
+          <BaseButton
+            onClick={() => setExpanded(!expanded())}
+            class="mx-1 mt-0.5 w-fit rounded-full px-1.5 py-0.5 text-xs font-medium text-ink-muted transition-colors hover:bg-hover hover:text-ink motion-reduce:transition-none"
+          >
+            {expanded() ? "Show fewer" : `Show ${collapsed().hiddenCount} more`}
+          </BaseButton>
+        </Show>
+      </section>
+    </Show>
+  )
+}
+
+function SettledSection(props: { sessions: readonly SessionSummary[]; row: (session: SessionSummary) => RowProps }) {
+  return (
+    <Show when={props.sessions.length > 0}>
+      <Collapsible class="group/settled flex flex-col">
+        <CollapsibleTrigger class="flex items-center gap-1 rounded-lg px-2.5 py-1.5 text-start text-xs font-medium text-ink-subtle transition-colors hover:bg-hover hover:text-ink motion-reduce:transition-none">
+          <Icon
+            name="chevronRight"
+            class="size-3 transition-transform group-data-open/settled:rotate-90 motion-reduce:transition-none"
+          />
+          Settled ({props.sessions.length})
+        </CollapsibleTrigger>
+        <CollapsiblePanel>
+          <TaskList sessions={props.sessions} row={props.row} />
+        </CollapsiblePanel>
+      </Collapsible>
+    </Show>
+  )
+}
+
+type FooterState = "ready" | "starting" | "reconnecting" | "offline"
+
+function WorkspaceFooter(props: { status: WorkspaceStatus | null; phase: ConnectionPhase; onReconnect?: () => void }) {
+  const source = (): FooterState =>
+    props.phase === "offline" ? "offline" : props.phase === "reconnecting" ? "reconnecting" : props.status?.ready ? "ready" : "starting"
+  const shown = useDelayedValue(source, (state) => state === "ready", 400, 400)
+  const label = () =>
+    shown() === "offline" ? "Offline" : shown() === "reconnecting" ? "Reconnecting…" : shown() === "starting" ? "Starting workspace…" : "Workspace"
   return (
     <Popover>
       <PopoverTrigger
         aria-label="Workspace details"
         class="flex h-10 w-full items-center gap-2 border-t border-line px-4 text-start text-xs text-ink-muted transition-colors hover:bg-hover hover:text-ink motion-reduce:transition-none"
       >
-        <Show when={starting()} fallback={<Icon name="monitor" class="size-3.5" />}>
-          <StatusDot tone="warning" pulse />
-        </Show>
-        <span class="truncate">{starting() ? "Starting workspace…" : "Workspace"}</span>
+        <Switch fallback={<Icon name="monitor" class="size-3.5" />}>
+          <Match when={shown() === "starting"}>
+            <StatusDot tone="warning" pulse />
+          </Match>
+          <Match when={shown() === "reconnecting"}>
+            <StatusDot tone="warning" pulse />
+          </Match>
+          <Match when={shown() === "offline"}>
+            <StatusDot tone="danger" />
+          </Match>
+        </Switch>
+        <span class="truncate">{label()}</span>
       </PopoverTrigger>
       <PopoverContent side="top" align="start" sideOffset={6} class="w-72 rounded-xl border border-line bg-raised p-4 text-ink shadow-pop">
         <PopoverTitle class="text-sm font-semibold">Your workspace</PopoverTitle>
@@ -115,8 +202,8 @@ function WorkspaceFooter(props: { status: WorkspaceStatus | null }) {
             <dl class="mt-3 grid grid-cols-[auto_1fr] gap-x-4 gap-y-2 text-xs">
               <dt class="text-ink-subtle">Status</dt>
               <dd class="flex items-center gap-1.5 text-ink">
-                <StatusDot tone={status().ready ? "success" : "warning"} />
-                {status().ready ? (status().busy ? "Working" : "Ready") : "Starting"}
+                <StatusDot tone={props.phase === "offline" ? "danger" : status().ready ? "success" : "warning"} />
+                {props.phase === "offline" ? "Offline" : status().ready ? (status().busy ? "Working" : "Ready") : "Starting"}
               </dd>
               <dt class="text-ink-subtle">Browser</dt>
               <dd class="text-ink">{status().desktop.ok ? "Available" : "Unavailable"}</dd>
@@ -127,7 +214,16 @@ function WorkspaceFooter(props: { status: WorkspaceStatus | null }) {
             </dl>
           )}
         </Show>
-        <p class="mt-3 text-xs text-ink-muted">Files and the browser stay here between visits.</p>
+        <p class="mt-3 text-xs text-ink-muted">Your work runs in your workspace — you can close this tab and it keeps going.</p>
+        <p class="mt-1 text-xs text-ink-subtle">Files and the browser stay here between visits.</p>
+        <Show when={props.phase === "offline" && props.onReconnect}>
+          <BaseButton
+            onClick={() => props.onReconnect?.()}
+            class="ui-button-frame ui-btn-secondary mt-3 inline-flex h-6 items-center rounded-full px-2.5 text-xs font-medium select-none"
+          >
+            Reconnect
+          </BaseButton>
+        </Show>
       </PopoverContent>
     </Popover>
   )
@@ -139,11 +235,18 @@ export function Sidebar(props: {
   activeId: string | null
   drafting: boolean
   status: WorkspaceStatus | null
-  attentionOf: (session: SessionSummary) => Attention
+  phase: ConnectionPhase
+  statusOf: (session: SessionSummary) => TaskStatus
+  needsYouReason: (session: SessionSummary) => string | null
+  settled: (session: SessionSummary) => boolean
   onOpen: (id: string) => void
   onNew: (agent: string | null) => void
+  onSettle: (id: string) => void
+  onUnsettle: (id: string) => void
+  onReconnect?: () => void
 }) {
   const [query, setQuery] = createSignal("")
+  const now = useNow(1000)
   const defaultAgent = () => props.agents.find((a) => a.default) ?? props.agents[0]
   const others = () => props.agents.filter((a) => a.name !== defaultAgent()?.name)
   const agentLabel = (name: string) => (name === defaultAgent()?.name ? null : (props.agents.find((a) => a.name === name)?.label ?? name))
@@ -151,7 +254,20 @@ export function Sidebar(props: {
     const q = query().trim().toLowerCase()
     return q ? props.sessions.filter((s) => s.title.toLowerCase().includes(q)) : props.sessions
   }
-  const inSection = (attention: readonly Attention[]) => matching().filter((s) => attention.includes(props.attentionOf(s)))
+  const withStatus = (statuses: readonly TaskStatus[]) => matching().filter((s) => statuses.includes(props.statusOf(s)))
+  const needsYou = () => withStatus(["approval", "waiting-user", "failed"])
+  const row = (session: SessionSummary): RowProps => ({
+    session,
+    active: session.id === props.activeId,
+    status: props.statusOf(session),
+    reason: props.needsYouReason(session),
+    settled: props.settled(session),
+    agentLabel: agentLabel(session.agent),
+    now: now(),
+    onOpen: props.onOpen,
+    onSettle: props.onSettle,
+    onUnsettle: props.onUnsettle,
+  })
   return (
     <nav aria-label="Tasks" class="flex h-full w-64 shrink-0 flex-col border-e border-line bg-sunken">
       <div class="flex h-12 items-center gap-2 px-4">
@@ -195,35 +311,15 @@ export function Sidebar(props: {
         </div>
       </div>
       <div class="min-h-0 flex-1 overflow-y-auto px-2 pb-3">
-        <TaskSection
-          title="Needs you"
-          sessions={inSection(["needs-you"])}
-          activeId={props.activeId}
-          attentionOf={props.attentionOf}
-          agentLabel={agentLabel}
-          onOpen={props.onOpen}
-        />
-        <TaskSection
-          title="Working"
-          sessions={inSection(["working"])}
-          activeId={props.activeId}
-          attentionOf={props.attentionOf}
-          agentLabel={agentLabel}
-          onOpen={props.onOpen}
-        />
-        <TaskSection
-          title="Recent"
-          sessions={inSection(["unread", null])}
-          activeId={props.activeId}
-          attentionOf={props.attentionOf}
-          agentLabel={agentLabel}
-          onOpen={props.onOpen}
-        />
+        <NeedsYouSection sessions={needsYou()} activeId={props.activeId} row={row} />
+        <TaskSection title="Working" sessions={withStatus(["working"])} row={row} />
+        <TaskSection title="Recent" sessions={withStatus(["unread", "idle"])} row={row} />
+        <SettledSection sessions={withStatus(["settled"])} row={row} />
         <Show when={query().trim() && matching().length === 0}>
           <p class="px-2.5 pt-4 text-xs text-ink-subtle">No tasks match "{query().trim()}".</p>
         </Show>
       </div>
-      <WorkspaceFooter status={props.status} />
+      <WorkspaceFooter status={props.status} phase={props.phase} onReconnect={props.onReconnect} />
     </nav>
   )
 }

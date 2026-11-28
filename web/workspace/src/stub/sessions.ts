@@ -50,6 +50,7 @@ type StubSession = {
   config: SessionConfigOption[]
   turn: AbortController | null
   permission: { requestId: string; resolve: (optionId: string) => void } | null
+  question: { resolve: (answer: string) => void } | null
   alwaysAllow: boolean
 }
 
@@ -106,6 +107,54 @@ function chartPage(title: string): string {
   return `<!doctype html>\n<html><head><meta charset="utf-8"><title>${title}</title><style>body{font:14px system-ui;margin:24px;color:CanvasText;background:Canvas}h1{font-size:18px}svg{color:LinkText}text{fill:CanvasText}</style></head>\n<body><h1>${title}</h1><p>Revenue by region, Q3</p><svg width="460" height="180" role="img" aria-label="Revenue by region">${bars}</svg></body></html>\n`
 }
 
+const PRICING: Record<string, readonly (readonly [string, string, string])[]> = {
+  Northwind: [
+    ["Starter", "$12 per seat / month", "5 projects, 1 GB storage"],
+    ["Team", "$24 per seat / month", "Unlimited projects, shared templates"],
+    ["Business", "$48 per seat / month", "SSO, audit log, priority support"],
+  ],
+  Contoso: [
+    ["Essentials", "$15 per seat / month", "3 projects, community support"],
+    ["Business", "$32 per seat / month", "Unlimited projects, reporting"],
+    ["Enterprise", "Custom", "Annual contract, dedicated manager"],
+  ],
+  Fabrikam: [
+    ["Standard", "$19 per seat / month", "Unlimited projects, 5 GB storage"],
+    ["Premium", "$38 per seat / month", "Advanced permissions, SSO"],
+  ],
+}
+
+const COMPANIES = ["Northwind", "Contoso", "Fabrikam"] as const
+
+function companyIn(answer: string): string {
+  return COMPANIES.find((name) => answer.toLowerCase().includes(name.toLowerCase())) ?? "Northwind"
+}
+
+function pricingSummary(company: string): string {
+  const rows = PRICING[company] ?? PRICING.Northwind ?? []
+  return rows.map((row) => `- **${row[0]}** — ${row[1]} · ${row[2]}`).join("\n")
+}
+
+const QUESTION_CARD = {
+  kind: "question",
+  data: {
+    id: "q-company",
+    header: "Company",
+    questions: [
+      {
+        id: "company",
+        prompt: "Which company's pricing should I check?",
+        options: [
+          { label: "Northwind", description: "Starter and team plans", recommended: true },
+          { label: "Contoso", description: "Business and enterprise tiers" },
+          { label: "Fabrikam", description: "Public plan overview" },
+        ],
+        allowFreeText: true,
+      },
+    ],
+  },
+} as const
+
 function titleFrom(prompt: string): string {
   const clean = prompt.replace(/\s+/g, " ").trim()
   return clean.length > 48 ? `${clean.slice(0, 45).trimEnd()}…` : clean || "New task"
@@ -137,7 +186,7 @@ export function createStubSessions(fs: StubWorkspaceFs, options?: StubSessionsOp
   let seq = 0
 
   const seed = (summary: SessionSummary) => {
-    sessions.set(summary.id, { summary, log: historyFor(summary.id), config: configFor(), turn: null, permission: null, alwaysAllow: false })
+    sessions.set(summary.id, { summary, log: historyFor(summary.id), config: configFor(), turn: null, permission: null, question: null, alwaysAllow: false })
   }
   seed({ id: "s-sales", agent: "loft", title: "Q3 sales summary", created: hoursAgo(25), updated: hoursAgo(25), busy: false })
   seed({ id: "s-pricing", agent: "loft", title: "Competitor pricing", created: hoursAgo(49), updated: hoursAgo(48), busy: false })
@@ -253,6 +302,40 @@ export function createStubSessions(fs: StubWorkspaceFs, options?: StubSessionsOp
         await stream(
           "agent_message_chunk",
           "You have **12 open deals** worth **$486k**. Three need attention this week:\n\n- **Contoso renewal**: $120k, closes Dec 5, no reply in 9 days\n- **Fabrikam pilot**: $64k, waiting on their security review\n- **Northwind expansion**: $38k, proposal not sent yet\n\nWant me to draft follow-up emails for these three?",
+        )
+        return true
+      }
+      if (/\bask me which\b|\bask me first\b/i.test(prompt)) {
+        await stream("agent_thought_chunk", "I need to know which company before I open anything. ")
+        const cardId = `t${++seq}`
+        send({
+          sessionUpdate: "tool_call",
+          toolCallId: cardId,
+          title: "Choosing a company",
+          kind: "other",
+          status: "pending",
+          _meta: { "loftbox/card": QUESTION_CARD },
+        })
+        const answer = await new Promise<string>((resolve, reject) => {
+          session.question = { resolve }
+          signal.signal.addEventListener("abort", () => reject(new Cancelled()))
+        })
+        session.question = null
+        const company = companyIn(answer)
+        send({ sessionUpdate: "tool_call_update", toolCallId: cardId, status: "completed", title: `Checking ${company}` })
+        const visitId = `t${++seq}`
+        send({
+          sessionUpdate: "tool_call",
+          toolCallId: visitId,
+          title: `Visiting ${company.toLowerCase()}.example/pricing`,
+          kind: "fetch",
+          status: "in_progress",
+        })
+        await wait(700)
+        send({ sessionUpdate: "tool_call_update", toolCallId: visitId, status: "completed", title: `Read ${company.toLowerCase()}.example/pricing` })
+        await stream(
+          "agent_message_chunk",
+          `Here's how ${company} prices their plans:\n\n${pricingSummary(company)}\n\nEvery plan is billed per seat, and the annual option takes about two months off the list price.`,
         )
         return true
       }
@@ -387,6 +470,7 @@ export function createStubSessions(fs: StubWorkspaceFs, options?: StubSessionsOp
           config: configFor(),
           turn: null,
           permission: null,
+          question: null,
           alwaysAllow: false,
         })
         publishSessions()
@@ -406,7 +490,15 @@ export function createStubSessions(fs: StubWorkspaceFs, options?: StubSessionsOp
       }
       case "prompt": {
         const session = sessions.get(message.id)
-        if (session && !session.turn) void runTurn(session, message.content)
+        if (!session) return
+        if (session.question) {
+          const answer = message.content.map((block) => (block.type === "text" ? block.text : "")).join("")
+          const pending = session.question
+          session.question = null
+          pending.resolve(answer)
+          return
+        }
+        if (!session.turn) void runTurn(session, message.content)
         return
       }
       case "cancel":
@@ -434,6 +526,13 @@ export function createStubSessions(fs: StubWorkspaceFs, options?: StubSessionsOp
     subscribe(listener) {
       listeners.add(listener)
       return () => listeners.delete(listener)
+    },
+    onPhase(listener) {
+      listener("live")
+      return () => undefined
+    },
+    reconnect() {
+      return undefined
     },
     close() {
       for (const session of sessions.values()) session.turn?.abort()

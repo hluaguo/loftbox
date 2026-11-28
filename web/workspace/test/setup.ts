@@ -1,5 +1,6 @@
 import { cleanup } from "@solidjs/testing-library"
-import { afterEach } from "vitest"
+import { afterEach, beforeEach } from "vitest"
+import { initialWidth, setViewportWidth } from "./viewport.ts"
 
 Reflect.set(globalThis, "__UI_SDK_STRICT__", true)
 
@@ -17,4 +18,13 @@ document.head.append(
   }),
 )
 
-afterEach(cleanup)
+beforeEach(() => {
+  localStorage.clear()
+  setViewportWidth(initialWidth)
+})
+
+afterEach(() => {
+  cleanup()
+  localStorage.clear()
+  setViewportWidth(initialWidth)
+})

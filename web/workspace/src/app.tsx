@@ -1,40 +1,117 @@
 import type { WorkspaceStatus } from "@loftbox/shared/api"
-import { useInterval, useTimeout } from "@loftbox/shared/effects"
+import { useDelayedValue, useDocumentEvent, useInterval, useTimeout } from "@loftbox/shared/effects"
 import { stubsOf } from "@loftbox/shared/stub"
 import { Badge } from "@loftbox/shared/ui/badge"
-import { IconButton } from "@loftbox/shared/ui/button"
+import { Button, IconButton } from "@loftbox/shared/ui/button"
+import { cls } from "@loftbox/shared/ui/cls"
 import { Spinner } from "@loftbox/shared/ui/icon"
+import { useWorkspaceLayout } from "@loftbox/shared/ui/layout"
 import { SplitView } from "@loftbox/shared/ui/split"
 import { StubNotice } from "@loftbox/shared/ui/stub-notice"
 import { createMemo, createSignal, createStore, Show } from "solid-js"
 import { useLoftd } from "./loftd-context.ts"
-import { attentionOf, createWorkspace, pendingPermission, type Prompt } from "./state/workspace.ts"
+import { needsYouReason, statusOf } from "./state/workspace.ts"
+import { createWorkspace, pendingPermission, type Prompt, type TimelineItem } from "./state/workspace.ts"
+import { savedFiles, type WorkItem } from "./views/activity.tsx"
 import { Conversation, type Draft, emptyDraft, Welcome } from "./views/conversation.tsx"
+import type { CiteSelection } from "./views/file-preview.tsx"
 import { type SideTab, SidePane } from "./views/side-pane.tsx"
 import { MainTabs, TASK_TAB } from "./views/main-tabs.tsx"
 import { Sidebar } from "./views/sidebar.tsx"
 
 const NEW_TASK = "new"
+const DRAFTS_KEY = "loftbox:drafts:v1"
+
+function parseDraft(value: unknown): Draft | null {
+  if (typeof value !== "object" || value === null) return null
+  const text = Reflect.get(value, "text")
+  const attachments = Reflect.get(value, "attachments")
+  if (typeof text !== "string" || !Array.isArray(attachments)) return null
+  const paths = attachments.filter((entry): entry is string => typeof entry === "string")
+  const quotes: { readonly text: string; readonly source?: string }[] = []
+  const rawQuotes = Reflect.get(value, "quotes")
+  if (Array.isArray(rawQuotes)) {
+    for (const quote of rawQuotes) {
+      if (typeof quote !== "object" || quote === null) continue
+      const body = Reflect.get(quote, "text")
+      const source = Reflect.get(quote, "source")
+      if (typeof body === "string") quotes.push({ text: body, source: typeof source === "string" ? source : undefined })
+    }
+  }
+  return { text, attachments: paths, quotes }
+}
+
+function readDrafts(): Record<string, Draft> {
+  if (typeof localStorage === "undefined") return {}
+  try {
+    const raw = localStorage.getItem(DRAFTS_KEY)
+    if (raw === null) return {}
+    const parsed: unknown = JSON.parse(raw)
+    if (typeof parsed !== "object" || parsed === null) return {}
+    const drafts: Record<string, Draft> = {}
+    for (const [key, value] of Object.entries(parsed)) {
+      const draft = parseDraft(value)
+      if (draft) drafts[key] = draft
+    }
+    return drafts
+  } catch (error) {
+    void error
+    return {}
+  }
+}
+
+function writeDrafts(drafts: Record<string, Draft>): void {
+  if (typeof localStorage === "undefined") return
+  try {
+    localStorage.setItem(DRAFTS_KEY, JSON.stringify(drafts))
+  } catch (error) {
+    void error
+  }
+}
+
+function workItems(items: readonly TimelineItem[]): WorkItem[] {
+  return items.filter((item): item is WorkItem => item.kind === "tool" || item.kind === "thought")
+}
 
 export function App() {
   const loftd = useLoftd()
   const workspace = createWorkspace(loftd.sessions)
   const { state } = workspace
+  const layout = useWorkspaceLayout()
   const [sideOpen, setSideOpen] = createSignal(false)
   const [sideAnimating, setSideAnimating] = createSignal(false)
+  const [drawerOpen, setDrawerOpen] = createSignal(false)
   const [tabs, setTabs] = createStore<Record<string, { files: string[]; active: string }>>({})
   const [desktopControl, setDesktopControl] = createSignal(false)
-  const settle = useTimeout()
+  const afterMotion = useTimeout()
   const [sideTab, setSideTab] = createSignal<SideTab>("desktop")
   const [highlightFile, setHighlightFile] = createSignal<string | null>(null)
   const [status, setStatus] = createSignal<WorkspaceStatus | null>(null)
   const [draftAgent, setDraftAgent] = createSignal<string | null>(null)
-  const [drafts, setDrafts] = createStore<Record<string, Draft>>({})
-  const pollStatus = () => {
-    void loftd.status.get().then(setStatus)
+  const [drafts, setDrafts] = createSignal<Record<string, Draft>>(readDrafts())
+  let tasksButton: HTMLButtonElement | undefined
+  let composerElement: HTMLTextAreaElement | undefined
+  const pollStatus = async () => {
+    const next = await loftd.status.get()
+    if (typeof next.desktop.control === "boolean") setDesktopControl(next.desktop.control)
+    setStatus(next)
   }
-  pollStatus()
+  void pollStatus()
   useInterval(pollStatus, 15_000)
+
+  const delayedPhase = useDelayedValue(() => state.phase, (phase) => phase === "live" || phase === "connecting", 3000, 400)
+
+  const closeDrawer = () => {
+    setDrawerOpen(false)
+    tasksButton?.focus()
+  }
+  const closeSide = () => toggleSide(false)
+
+  useDocumentEvent("keydown", (event) => {
+    if (event.key !== "Escape") return
+    if (drawerOpen()) closeDrawer()
+    else if (sideOpen() && layout().sideMode === "sheet") closeSide()
+  })
 
   const defaultAgent = () => state.agents.find((a) => a.default) ?? state.agents[0]
   const active = createMemo(() => state.sessions.find((s) => s.id === state.activeId) ?? null)
@@ -47,19 +124,27 @@ export function App() {
   const running = () => Boolean(activeView()?.running || active()?.busy)
   const anyBusy = () => state.sessions.some((s) => s.busy)
   const draftKey = () => state.activeId ?? NEW_TASK
-  const draft = () => drafts[draftKey()] ?? emptyDraft
+  const draft = () => drafts()[draftKey()] ?? emptyDraft
   const setDraft = (value: Draft) => {
     const key = draftKey()
-    setDrafts((all) => {
-      all[key] = { text: value.text, attachments: [...value.attachments] }
-    })
+    const next: Record<string, Draft> = {
+      ...drafts(),
+      [key]: { text: value.text, attachments: [...value.attachments], quotes: [...(value.quotes ?? [])] },
+    }
+    setDrafts(next)
+    writeDrafts(next)
   }
+  const taskFiles = () => {
+    const view = activeView()
+    return view ? savedFiles(workItems(view.items)) : []
+  }
+  const focusComposer = () => composerElement?.focus()
 
   const toggleSide = (open: boolean) => {
     if (open === sideOpen()) return
     setSideAnimating(true)
     setSideOpen(open)
-    settle(() => setSideAnimating(false), 240)
+    afterMotion(() => setSideAnimating(false), 240)
   }
   const openSide = (tab: SideTab) => {
     setSideTab(tab)
@@ -88,6 +173,28 @@ export function App() {
   const showInFiles = (path: string) => {
     setHighlightFile(path)
     openSide("files")
+  }
+  const showTaskTab = () =>
+    updateTabs((current) => {
+      current.active = TASK_TAB
+    })
+  const askToRevise = (path: string) => {
+    showTaskTab()
+    const current = draft()
+    if (!current.attachments.includes(path)) {
+      setDraft({ text: current.text, attachments: [...current.attachments, path], quotes: current.quotes })
+    }
+    focusComposer()
+  }
+  const citeInComposer = (cite: CiteSelection) => {
+    showTaskTab()
+    const current = draft()
+    setDraft({
+      text: current.text,
+      attachments: current.attachments,
+      quotes: [...(current.quotes ?? []), { text: cite.excerpt, source: cite.path }],
+    })
+    focusComposer()
   }
   const commands = () => {
     const view = activeView()
@@ -156,18 +263,52 @@ export function App() {
               setDesktopControl(true)
               openSide("desktop")
             }}
+            onAnswerQuestion={(text) => withActive((id) => workspace.prompt(id, { text, attachments: [] }))()}
+            onContinue={withActive((id) => workspace.continueTask(id))}
+            composerRef={(element) => {
+              composerElement = element
+            }}
           />
         )}
       </Show>
     </>
   )
 
+  const banner = (
+    <Show when={delayedPhase() === "reconnecting" || delayedPhase() === "offline"}>
+      <output class="flex shrink-0 items-center gap-3 border-b border-line bg-sunken px-4 py-1.5 text-xs text-ink-muted">
+        <Show
+          when={delayedPhase() === "offline"}
+          fallback={<span class="min-w-0 flex-1 truncate">Reconnecting to your workspace… Your draft is safe.</span>}
+        >
+          <span class="min-w-0 flex-1 truncate">You're offline. Your draft is safe and work will resume once you're back.</span>
+          <Button size="xs" variant="secondary" onClick={() => workspace.reconnect()}>
+            Reconnect
+          </Button>
+        </Show>
+      </output>
+    </Show>
+  )
+
+  const drawerLeading = (
+    <span
+      class="contents"
+      ref={(element: HTMLSpanElement) => {
+        tasksButton = element.querySelector("button") ?? undefined
+      }}
+    >
+      <IconButton icon="menu" label="Show tasks" size="sm" onClick={() => setDrawerOpen(true)} />
+    </span>
+  )
+
   const main = (
-    <div class="flex min-h-0 flex-1 flex-col bg-surface">
+    <div class="flex min-h-0 min-w-0 flex-1 flex-col bg-surface">
+      {banner}
       <MainTabs
         title={active()?.title ?? "New task"}
         files={taskTabs().files}
         active={taskTabs().active}
+        leading={layout().railMode === "drawer" ? drawerLeading : undefined}
         onActive={(tab) =>
           updateTabs((current) => {
             current.active = tab
@@ -175,6 +316,8 @@ export function App() {
         }
         onClose={closeFile}
         onShowInFiles={showInFiles}
+        onAskToRevise={askToRevise}
+        onCite={citeInComposer}
         task={taskContent}
         actions={
           <>
@@ -191,41 +334,95 @@ export function App() {
     </div>
   )
 
+  const sidebar = (onOpen: (id: string) => void) => (
+    <Sidebar
+      agents={state.agents}
+      sessions={state.sessions}
+      activeId={state.activeId}
+      drafting={state.activeId === null}
+      status={status()}
+      phase={state.phase}
+      statusOf={(session) => statusOf(state, session)}
+      needsYouReason={(session) => needsYouReason(state, session)}
+      settled={(session) => Boolean(state.settled[session.id])}
+      onOpen={onOpen}
+      onSettle={(id) => workspace.settle(id)}
+      onUnsettle={(id) => workspace.unsettle(id)}
+      onReconnect={() => workspace.reconnect()}
+      onNew={(agent) => {
+        setDraftAgent(agent)
+        workspace.clear()
+      }}
+    />
+  )
+
+  const sidePane = () => (
+    <SidePane
+      tab={sideTab()}
+      onTab={setSideTab}
+      onClose={() => toggleSide(false)}
+      agent={agentLabel()}
+      agentBusy={anyBusy()}
+      highlightFile={highlightFile()}
+      onOpenFile={openFile}
+      control={desktopControl()}
+      onControl={setDesktopControl}
+      taskFiles={taskFiles()}
+    />
+  )
+
+  const sheet = (
+    <>
+      <Show when={sideOpen()}>
+        <button
+          type="button"
+          aria-label="Close workspace panel"
+          class="fixed inset-0 z-30 bg-scrim"
+          onClick={() => closeSide()}
+        />
+      </Show>
+      <div
+        class={cls(
+          "fixed inset-y-0 end-0 z-40 flex w-[min(92vw,28rem)] flex-col border-s border-line bg-surface",
+          !sideOpen() && "hidden",
+        )}
+        inert={!sideOpen()}
+      >
+        {sidePane()}
+      </div>
+    </>
+  )
+
   return (
     <div class="flex h-full bg-canvas">
-      <Sidebar
-        agents={state.agents}
-        sessions={state.sessions}
-        activeId={state.activeId}
-        drafting={state.activeId === null}
-        status={status()}
-        attentionOf={(session) => attentionOf(state, session)}
-        onOpen={(id) => workspace.open(id)}
-        onNew={(agent) => {
-          setDraftAgent(agent)
-          workspace.clear()
-        }}
-      />
-      <SplitView
-        sideOpen={sideOpen()}
-        animating={sideAnimating()}
-        onSideOpenChange={setSideOpen}
-        sideLabel="workspace panel"
-        main={main}
-        side={
-          <SidePane
-            tab={sideTab()}
-            onTab={setSideTab}
-            onClose={() => toggleSide(false)}
-            agent={agentLabel()}
-            agentBusy={anyBusy()}
-            highlightFile={highlightFile()}
-            onOpenFile={openFile}
-            control={desktopControl()}
-            onControl={setDesktopControl}
-          />
+      <Show when={layout().railMode === "inline"}>{sidebar((id) => workspace.open(id))}</Show>
+      <Show when={layout().railMode === "drawer" && drawerOpen()}>
+        <button type="button" aria-label="Close tasks" class="fixed inset-0 z-30 bg-scrim" onClick={() => closeDrawer()} />
+        <div class="fixed inset-y-0 start-0 z-40 flex w-64 flex-col border-e border-line bg-sunken">
+          {sidebar((id) => {
+            workspace.open(id)
+            closeDrawer()
+          })}
+        </div>
+      </Show>
+      <Show
+        when={layout().sideMode === "inline"}
+        fallback={
+          <>
+            <div class="flex min-h-0 min-w-0 flex-1 flex-col">{main}</div>
+            {sheet}
+          </>
         }
-      />
+      >
+        <SplitView
+          sideOpen={sideOpen()}
+          animating={sideAnimating()}
+          onSideOpenChange={setSideOpen}
+          sideLabel="workspace panel"
+          main={main}
+          side={sidePane()}
+        />
+      </Show>
     </div>
   )
 }
