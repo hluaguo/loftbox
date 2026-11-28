@@ -15,8 +15,8 @@
   --color-pressed: oklch(0.896 0.008 255);
   --color-segmented-track: oklch(0.21 0.012 255 / 0.06);
   --color-line: oklch(0.9 0.006 255);
-  --color-line-strong: oklch(0.822 0.009 255);
-  --color-line-focus: oklch(0.64 0.012 255);
+  --color-line-strong: oklch(0.585 0.009 255);
+  --color-line-focus: oklch(0.52 0.012 255);
   --color-ink: oklch(0.21 0.012 255);
   --color-ink-muted: oklch(0.44 0.012 255);
   --color-ink-subtle: oklch(0.53 0.01 255);
@@ -55,8 +55,8 @@
       --color-pressed: oklch(0.312 0.009 260);
       --color-segmented-track: oklch(0 0 0 / 0.28);
       --color-line: oklch(0.285 0.008 260);
-      --color-line-strong: oklch(0.375 0.01 260);
-      --color-line-focus: oklch(0.52 0.012 260);
+      --color-line-strong: oklch(0.582 0.009 260);
+      --color-line-focus: oklch(0.655 0.012 260);
       --color-ink: oklch(0.94 0.005 260);
       --color-ink-muted: oklch(0.765 0.008 260);
       --color-ink-subtle: oklch(0.665 0.01 260);

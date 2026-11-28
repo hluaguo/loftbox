@@ -25,11 +25,11 @@ Canonical numeric definitions live in [web/shared/src/theme/theme.css](../../web
 | **Base / Chrome** | `canvas`, `sunken` | App background (`canvas`), sidebar, recessed code/terminal/diff fills, attachment chips (`sunken`) |
 | **Reading Surface** | `surface` | Main workspace reading column and side-pane reading surface |
 | **Elevated / Interactive** | `raised`, `chip`, `hover`, `pressed`, `segmented-track` | Composer, user message bubbles, flat cards, approval panel, `ErrorNotice`, secondary buttons, active segmented pill, popups (`raised`); default pills/badges (`chip`); swap-color interaction states (`hover`, `pressed`); borderless segmented track (`segmented-track`) |
-| **Hairline Border** | `line`, `line-strong`, `line-focus` | 1 px structural dividers (`line`), interactive control/card outlines (`line-strong`), and neutral composer focus outline (`line-focus`) |
+| **Hairline Border** | `line`, `line-strong`, `line-focus` | 1 px structural dividers (`line`, kept to one hairline and exempt from the 3:1 target), interactive control/card outlines (`line-strong`, ≥ 3:1 against every layer in both modes), and neutral composer focus outline (`line-focus`, one visible step stronger than `line-strong`) |
 
 - **Flat structure, hairline cards:** Structural regions (sidebar, conversation, right pane) and in-page cards (`Composer`, `Deliverables`, `PlanPill`, `QueuePanel`, `PermissionCard`, `ErrorNotice`, `DiffPreview`) use tonal contrast and 1 px hairlines with zero card drop shadows. Elevation shadows are strictly scoped to `--shadow-pop` (floating top-layer menus/selects/popovers/tooltips) and `--shadow-segmented` (active segmented-control pill).
 - **Light / Dark parity:** Both modes are defined together in [theme.css](../../web/shared/src/theme/theme.css) (`@theme` for light, `@media (prefers-color-scheme: dark)` for dark). Every UI change must be visually checked in **both** modes.
-- **Contrast targets:** Body and UI text MUST meet >= 4.5:1 against its rendered background; control borders, focus rings, icons, and state fills MUST meet >= 3:1.
+- **Contrast targets:** Body and UI text MUST meet >= 4.5:1 against its rendered background; control borders, focus rings, icons, and state fills MUST meet >= 3:1. Both are measured from the token values in [theme.css](../../web/shared/src/theme/theme.css), in both modes, by [web/workspace/test/theme.test.ts](../../web/workspace/test/theme.test.ts), which pins the control-edge pairs (`line-strong`, `line-focus` × `canvas`, `surface`, `sunken`, `raised`, `chip`, `hover`, `pressed`).
 
 ---
 
