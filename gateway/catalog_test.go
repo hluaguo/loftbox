@@ -1,6 +1,8 @@
 package gateway_test
 
 import (
+	"math"
+	"net/http"
 	"strings"
 	"testing"
 	"testing/fstest"
@@ -73,5 +75,72 @@ func TestLoadPricesRejectsBadModels(t *testing.T) {
 		if _, err := gateway.LoadPrices([]byte(body)); err == nil {
 			t.Errorf("accepted %s", body)
 		}
+	}
+}
+
+func TestLoadPricesRejectsBadTiers(t *testing.T) {
+	for _, body := range []string{
+		`{"generatedFrom":"x","models":[{"id":"a","provider":"p","api":"openai-completions","baseUrl":"https://x","cost":{"input":1,"output":1,"cacheRead":0,"cacheWrite":0,"tiers":[{"inputTokensAbove":10,"input":-1,"output":1,"cacheRead":0,"cacheWrite":0}]}}]}`,
+		`{"generatedFrom":"x","models":[{"id":"a","provider":"p","api":"openai-completions","baseUrl":"https://x","cost":{"input":1,"output":1,"cacheRead":0,"cacheWrite":0,"tiers":[{"inputTokensAbove":10,"input":1,"output":-1,"cacheRead":0,"cacheWrite":0}]}}]}`,
+		`{"generatedFrom":"x","models":[{"id":"a","provider":"p","api":"openai-completions","baseUrl":"https://x","cost":{"input":1,"output":1,"cacheRead":0,"cacheWrite":0,"tiers":[{"inputTokensAbove":272000,"input":2,"output":2,"cacheRead":0,"cacheWrite":0},{"inputTokensAbove":10,"input":1,"output":1,"cacheRead":0,"cacheWrite":0}]}}]}`,
+		`{"generatedFrom":"x","models":[{"id":"a","provider":"p","api":"openai-completions","baseUrl":"https://x","cost":{"input":1,"output":1,"cacheRead":0,"cacheWrite":0,"tiers":[{"inputTokensAbove":10,"input":1,"output":1,"cacheRead":0,"cacheWrite":0},{"inputTokensAbove":10,"input":2,"output":2,"cacheRead":0,"cacheWrite":0}]}}]}`,
+		`{"generatedFrom":"x","models":[{"id":"a","provider":"p","api":"openai-completions","baseUrl":"https://x","cost":{"input":1,"output":1,"cacheRead":0,"cacheWrite":0,"tiers":[{"inputTokensAbove":-1,"input":1,"output":1,"cacheRead":0,"cacheWrite":0}]}}]}`,
+	} {
+		if _, err := gateway.LoadPrices([]byte(body)); err == nil {
+			t.Errorf("accepted %s", body)
+		}
+	}
+}
+
+func TestPriceEditAppliesToTheNextRequest(t *testing.T) {
+	h := newHarness(t)
+	key := h.key(alice)
+	f := formats[0]
+	priceOf := func(baseURL string, tiers []any) map[string]any {
+		cost := map[string]any{"input": 1, "output": 2, "cacheRead": 0.1, "cacheWrite": 1.25}
+		if tiers != nil {
+			cost["tiers"] = tiers
+		}
+		return map[string]any{"provider": "stub", "api": "openai-completions", "baseUrl": baseURL, "cost": cost, "contextWindow": 1000, "maxTokens": 100}
+	}
+	for _, bad := range [][]any{
+		{map[string]any{"inputTokensAbove": 0, "input": -1000, "output": -1000, "cacheRead": -1000, "cacheWrite": -1000}},
+		{map[string]any{"inputTokensAbove": 272000, "input": 2, "output": 2, "cacheRead": 0, "cacheWrite": 0}, map[string]any{"inputTokensAbove": 10, "input": 1, "output": 1, "cacheRead": 0, "cacheWrite": 0}},
+	} {
+		resp, body := h.do(h.control, "PUT", "/control/prices/stub-completions", h.admin, priceOf(h.upstream+"/v1", bad))
+		if resp.StatusCode != http.StatusBadRequest {
+			t.Fatalf("accepted tiers %v: %d %s", bad, resp.StatusCode, body)
+		}
+	}
+	if resp, body := h.do(h.inference, "POST", f.path, key, f.first(f.model, false)); resp.StatusCode != http.StatusOK {
+		t.Fatalf("request under the configured price: %d %s", resp.StatusCode, body)
+	}
+	before := h.requests(alice)
+	if len(before) != 1 {
+		t.Fatalf("recorded %d requests before the edit", len(before))
+	}
+	good := []any{map[string]any{"inputTokensAbove": 0, "input": 2, "output": 4, "cacheRead": 0.2, "cacheWrite": 2.5}}
+	if resp, body := h.do(h.control, "PUT", "/control/prices/stub-completions", h.admin, priceOf(h.upstream+"/v1", good)); resp.StatusCode != http.StatusOK {
+		t.Fatalf("price edit: %d %s", resp.StatusCode, body)
+	}
+	if resp, body := h.do(h.inference, "POST", f.path, key, f.first(f.model, false)); resp.StatusCode != http.StatusOK {
+		t.Fatalf("request after the edit: %d %s", resp.StatusCode, body)
+	}
+	rows := h.requests(alice)
+	if len(rows) != 2 {
+		t.Fatalf("recorded %d requests", len(rows))
+	}
+	got := before[0]
+	for _, row := range rows {
+		if row.ID != before[0].ID {
+			got = row
+		}
+	}
+	want := (float64(got.TokensIn)*2 + float64(got.TokensOut)*4 + float64(got.CacheRead)*0.2 + float64(got.CacheWrite)*2.5) / 1e6
+	if math.Abs(got.CostUSD-want) > 1e-12 {
+		t.Fatalf("the edited price did not apply to the next request: cost %v want %v (%+v)", got.CostUSD, want, got)
+	}
+	if got.CostUSD <= before[0].CostUSD {
+		t.Fatalf("the edited price did not raise the cost: %v then %v", before[0].CostUSD, got.CostUSD)
 	}
 }

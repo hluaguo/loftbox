@@ -60,8 +60,22 @@ func (m Model) validate() error {
 		return fmt.Errorf("model %s: api %q is not served", m.ID, m.API)
 	case !strings.HasPrefix(m.BaseURL, "https://") && !strings.HasPrefix(m.BaseURL, "http://"):
 		return fmt.Errorf("model %s: baseUrl %q must be an http(s) URL", m.ID, m.BaseURL)
-	case m.Cost != nil && (m.Cost.Input < 0 || m.Cost.Output < 0 || m.Cost.CacheRead < 0 || m.Cost.CacheWrite < 0):
+	}
+	if m.Cost == nil {
+		return nil
+	}
+	if m.Cost.Input < 0 || m.Cost.Output < 0 || m.Cost.CacheRead < 0 || m.Cost.CacheWrite < 0 {
 		return fmt.Errorf("model %s: negative price", m.ID)
+	}
+	above := int64(-1)
+	for _, t := range m.Cost.Tiers {
+		if t.InputTokensAbove <= above {
+			return fmt.Errorf("model %s: tier %d is not above %d", m.ID, t.InputTokensAbove, above)
+		}
+		if t.Input < 0 || t.Output < 0 || t.CacheRead < 0 || t.CacheWrite < 0 {
+			return fmt.Errorf("model %s: tier %d has a negative price", m.ID, t.InputTokensAbove)
+		}
+		above = t.InputTokensAbove
 	}
 	return nil
 }
