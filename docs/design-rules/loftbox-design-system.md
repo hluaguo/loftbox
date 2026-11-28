@@ -39,7 +39,7 @@ Navigation index, surface inventory, shared UI component map, and settled design
 | `EmptyState` | [empty-state.tsx](../../web/shared/src/ui/empty-state.tsx) | — | Centered empty state with an icon, an `h2` title, and one muted line |
 | `ErrorNotice` | [error-notice.tsx](../../web/shared/src/ui/error-notice.tsx) | `Collapsible` | Neutral `12px` error card with small `text-danger` icon and collapsible monospace details (never red-filled banners) |
 | `Icon`, `Spinner` | [icon.tsx](../../web/shared/src/ui/icon.tsx) | — | `1.5` stroke inline SVG icon set; compositor-only `Spinner` rotating an HTML wrapper around a static SVG |
-| `useStickToBottom`, `useNow`, `useTimeout` | [effects.ts](../../web/shared/src/effects.ts) | — | Self-cleaning reactive helpers: scroll pinning with a `pinned()` signal for the jump chip, a ticking clock for live elapsed time, and a cancel-on-unmount timer |
+| `useStickToBottom`, `useNow`, `useTimeout`, `useExpiries` | [effects.ts](../../web/shared/src/effects.ts) | — | Self-cleaning reactive helpers: scroll pinning with a `pinned()` signal for the jump chip, a ticking clock for live elapsed time, a cancel-on-unmount timer, and per-key timers behind the rail's five-second Undo |
 | `ActionMenu` | [menu.tsx](../../web/shared/src/ui/menu.tsx) | `Menu` | Top-layer `12px` menu panel (`shadow-pop`) with `8px` highlighted rows |
 | `Segmented` | [segmented.tsx](../../web/shared/src/ui/segmented.tsx) | `SegmentedControl` | Borderless pill track (`bg-segmented-track`), sliding `bg-raised shadow-segmented` pill indicator, `xs`–`lg` density presets |
 | `ChoiceSelect` | [select.tsx](../../web/shared/src/ui/select.tsx) | `Select` | Pill trigger opening a `12px` listbox panel (`shadow-pop`) with `8px` rows |
@@ -56,12 +56,12 @@ Navigation index, surface inventory, shared UI component map, and settled design
 | --- | --- | --- | --- |
 | `Turn`, `UserMessage`, `ReplyActions` | conversation.tsx | `IconButton` | Agent mark column + blocks; Copy → Copied |
 | `WorkBlock`, `ToolRow`, `ThoughtRow` | activity.tsx | `Button`, `Collapsible` | Live ticker, latest-5 preview, guide rail, expandable rows, `Watch` pill |
-| `Deliverables` | conversation.tsx | `Button` | Grouped files card with type tags and Show N more |
+| `Deliverables` | conversation.tsx | `Button` | Grouped files card with type tags and Show N more; says when a reply's writes could not all be attributed |
 | `PermissionCard` | conversation.tsx | `Button` | Approval trust surface; settles to one row |
 | `PlanPill`, `QueuePanel` | conversation.tsx | `Collapsible`, `IconButton` | Composer-stack status rows |
 | `Composer` | conversation.tsx | `FileInput` + `FileInputDropzone`, `Textarea`, `ChoiceSelect` | Drop/paste/pick attachments, mode, model, Stop, Send/Queue |
 | `Welcome` | conversation.tsx | `Button` | Suggestion rows fill the composer; hover preview; shuffle |
-| `Sidebar`, `TaskRow`, `WorkspaceFooter` | sidebar.tsx | `Button`, `Input`, `Menu`, `Popover` | Needs you / Working / Recent; search; silent footer popover |
+| `Sidebar`, `TaskRow`, `WorkspaceFooter` | sidebar.tsx | `Button`, `Input`, `Menu`, `Popover` | Needs you / Working / Recent; search; silent footer popover; a five-second "Moved to Settled · Undo" in the row after a settle |
 
 ## Decision Log
 
