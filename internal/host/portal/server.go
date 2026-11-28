@@ -303,6 +303,10 @@ func (s *Server) listProviders(w http.ResponseWriter, _ *http.Request) {
 	httpx.WriteJSON(w, http.StatusOK, out)
 }
 
+func signInError(w http.ResponseWriter, r *http.Request, code string) {
+	http.Redirect(w, r, "/?error="+url.QueryEscape(code), http.StatusFound)
+}
+
 func (s *Server) login(w http.ResponseWriter, r *http.Request) {
 	name := r.URL.Query().Get("provider")
 	if name == "" && len(s.providers) == 1 {
@@ -312,7 +316,11 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request) {
 	}
 	p, ok := s.providers[name]
 	if !ok {
-		http.Redirect(w, r, "/", http.StatusFound)
+		if name == "" {
+			http.Redirect(w, r, "/", http.StatusFound)
+			return
+		}
+		signInError(w, r, "provider")
 		return
 	}
 	state := randomToken()
@@ -320,7 +328,7 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request) {
 	target, err := p.authURL(r.Context(), state, login)
 	if err != nil {
 		s.log.Error("oidc discovery", "provider", name, "err", err)
-		http.Error(w, "sign-in provider unavailable", http.StatusBadGateway)
+		signInError(w, r, "provider")
 		return
 	}
 	now := s.clock.Now()
@@ -332,7 +340,7 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request) {
 	}
 	if len(s.pending) >= maxPendingSize {
 		s.pendingMu.Unlock()
-		http.Error(w, "too many sign-ins in progress", http.StatusServiceUnavailable)
+		signInError(w, r, "busy")
 		return
 	}
 	s.pending[state] = pendingEntry{login: login, expires: now.Add(pendingTTL)}
@@ -357,51 +365,51 @@ func (s *Server) callback(w http.ResponseWriter, r *http.Request) {
 	c, err := r.Cookie(oidcCookie)
 	http.SetCookie(w, s.cookie(oidcCookie, "", time.Time{}, "/callback"))
 	if err != nil || state == "" || c.Value != state {
-		http.Error(w, "sign-in state mismatch; start again", http.StatusBadRequest)
+		signInError(w, r, "exchange")
 		return
 	}
 	login, ok := s.takePending(state)
 	if !ok {
-		http.Error(w, "sign-in expired; start again", http.StatusBadRequest)
+		signInError(w, r, "exchange")
 		return
 	}
 	if e := r.URL.Query().Get("error"); e != "" {
-		http.Error(w, "sign-in was cancelled or refused by the identity provider", http.StatusForbidden)
+		signInError(w, r, "denied")
 		return
 	}
 	p := s.providers[login.provider]
 	raw, err := p.exchange(r.Context(), r.URL.Query().Get("code"), login)
 	if err != nil {
 		s.log.Warn("oidc exchange", "provider", login.provider, "err", err)
-		http.Error(w, "sign-in failed", http.StatusForbidden)
+		signInError(w, r, "exchange")
 		return
 	}
 	id, err := parseIdentity(raw, p.cfg.GroupsClaim)
 	if err != nil {
-		http.Error(w, "sign-in failed", http.StatusForbidden)
+		signInError(w, r, "exchange")
 		return
 	}
 	role, err := p.cfg.admit(id)
 	if err != nil {
 		s.log.Info("admission refused", "provider", login.provider, "err", err)
-		http.Error(w, "your account is not allowed to use this workspace", http.StatusForbidden)
+		signInError(w, r, "refused")
 		return
 	}
 	t, err := s.provision(r.Context(), p, id, role)
 	if err != nil {
 		s.log.Error("provision", "err", err)
-		http.Error(w, "could not set up your workspace", http.StatusInternalServerError)
+		signInError(w, r, "setup")
 		return
 	}
 	if t.Suspended {
-		http.Error(w, "your workspace is suspended", http.StatusForbidden)
+		signInError(w, r, "suspended")
 		return
 	}
 	now := s.clock.Now()
 	tok := randomToken()
 	expires := now.Add(s.cfg.SessionTTL.Duration)
 	if err := s.store.putSession(r.Context(), hashToken(tok), Session{Kind: kindPortal, Tenant: t.ID, Role: t.Role, Expires: expires}); err != nil {
-		http.Error(w, "could not start a session", http.StatusInternalServerError)
+		signInError(w, r, "setup")
 		return
 	}
 	http.SetCookie(w, s.cookie(portalCookie, tok, expires, "/"))

@@ -491,28 +491,62 @@ func TestSignInProvisionsAndForwardAuthRoutes(t *testing.T) {
 	}
 }
 
+func expectSignInError(t *testing.T, resp *http.Response, code string) {
+	t.Helper()
+	want := "/?error=" + code
+	if resp.StatusCode != http.StatusFound || resp.Header.Get("Location") != want {
+		t.Fatalf("sign-in failure: %d %q, want %q", resp.StatusCode, resp.Header.Get("Location"), want)
+	}
+}
+
+func TestSignInFailuresRedirectToThePage(t *testing.T) {
+	e := newEnv(t, 1)
+	b := e.browser()
+	resp, _ := b.get("http://loft.test/login?provider=missing")
+	expectSignInError(t, resp, "provider")
+
+	anon := e.browser()
+	resp, _ = anon.get("http://loft.test/callback?state=missing")
+	expectSignInError(t, resp, "exchange")
+
+	resp, _ = b.get("http://loft.test/login")
+	callback := e.idp.authorize(resp.Header.Get("Location"), "alice")
+	denied, err := url.Parse(callback)
+	if err != nil {
+		t.Fatal(err)
+	}
+	query := denied.Query()
+	query.Set("error", "access_denied")
+	denied.RawQuery = query.Encode()
+	resp, _ = b.get(denied.String())
+	expectSignInError(t, resp, "denied")
+}
+
+func TestSignInDiscoveryFailureRedirects(t *testing.T) {
+	e := newEnv(t, 1, func(pc *portal.ProviderConfig) { pc.Issuer = "http://127.0.0.1:1" })
+	resp, _ := e.browser().get("http://loft.test/login?provider=corp")
+	expectSignInError(t, resp, "provider")
+}
+
 func TestAdmissionAndOIDCChecks(t *testing.T) {
 	e := newEnv(t, 1)
 	b := e.browser()
-	if resp, _ := b.signIn("mallory"); resp.StatusCode != http.StatusForbidden {
-		t.Fatalf("outsider admitted: %d", resp.StatusCode)
-	}
-	resp, _ := b.get("http://loft.test/login")
+	resp, _ := b.signIn("mallory")
+	expectSignInError(t, resp, "refused")
+	resp, _ = b.get("http://loft.test/login")
 	callback := e.idp.authorize(resp.Header.Get("Location"), "alice")
 	other := e.browser()
-	if resp, _ := other.get(callback); resp.StatusCode != http.StatusBadRequest {
-		t.Fatalf("callback without the state cookie: %d", resp.StatusCode)
-	}
-	if resp, _ := b.get(callback); resp.StatusCode != http.StatusFound {
+	resp, _ = other.get(callback)
+	expectSignInError(t, resp, "exchange")
+	resp, _ = b.get(callback)
+	if resp.StatusCode != http.StatusFound {
 		t.Fatalf("callback: %d", resp.StatusCode)
 	}
-	if resp, _ := b.get(callback); resp.StatusCode != http.StatusBadRequest {
-		t.Fatalf("replayed callback: %d", resp.StatusCode)
-	}
+	resp, _ = b.get(callback)
+	expectSignInError(t, resp, "exchange")
 	e.idp.nonce = "forged"
-	if resp, _ := e.browser().signIn("alice"); resp.StatusCode != http.StatusForbidden {
-		t.Fatalf("nonce mismatch accepted: %d", resp.StatusCode)
-	}
+	resp, _ = e.browser().signIn("alice")
+	expectSignInError(t, resp, "exchange")
 }
 
 func TestEnterCodeIsSingleUseAndShortLived(t *testing.T) {
@@ -622,9 +656,8 @@ func TestSuspendAndAdminAPI(t *testing.T) {
 	if resp := user.auth("GET"); resp.StatusCode != 401 {
 		t.Fatalf("suspended tenant still has a workspace session: %d", resp.StatusCode)
 	}
-	if resp, _ := e.browser().signIn("bob"); resp.StatusCode != http.StatusForbidden {
-		t.Fatalf("suspended tenant signed in: %d", resp.StatusCode)
-	}
+	resp, _ = e.browser().signIn("bob")
+	expectSignInError(t, resp, "suspended")
 	_, body = admin.get("http://loft.test/api/admin/gateway/keys/" + string(bob))
 	if !strings.Contains(body, `"disabled":true`) {
 		t.Fatalf("gateway key not disabled: %s", body)
