@@ -2,6 +2,7 @@ import { useSubscription, useTimeout } from "@loftbox/shared/effects"
 import { Button } from "@loftbox/shared/ui/button"
 import { cls } from "@loftbox/shared/ui/cls"
 import { EmptyState } from "@loftbox/shared/ui/empty-state"
+import { LiveStatus } from "@loftbox/shared/ui/status"
 import { ErrorNotice } from "@loftbox/shared/ui/error-notice"
 import { Icon, Spinner } from "@loftbox/shared/ui/icon"
 import { Segmented } from "@loftbox/shared/ui/segmented"
@@ -115,6 +116,7 @@ function PreviewPanel(props: PreviewProps) {
   const [fullscreen, setFullscreen] = createSignal(false)
   const [copied, setCopied] = createSignal(false)
   const [copyFailed, setCopyFailed] = createSignal(false)
+  const [copyNote, setCopyNote] = createSignal("")
   const [body, setBody] = createSignal<HTMLElement>()
   const [citeAt, setCiteAt] = createSignal<PendingCite | null>(null)
   const later = useTimeout()
@@ -148,18 +150,21 @@ function PreviewPanel(props: PreviewProps) {
     const clipboard = navigator.clipboard
     if (!clipboard) {
       setCopyFailed(true)
+      setCopyNote("Couldn't copy.")
       return
     }
     clipboard.writeText(text() ?? "").then(
       () => {
         setCopyFailed(false)
         setCopied(true)
+        setCopyNote("Copied.")
         later(() => setCopied(false), 1500)
         return undefined
       },
       () => {
         setCopied(false)
         setCopyFailed(true)
+        setCopyNote("Couldn't copy.")
         return undefined
       },
     )
@@ -228,6 +233,7 @@ function PreviewPanel(props: PreviewProps) {
             {copied() ? "Copied" : copyFailed() ? "Couldn't copy" : "Copy"}
           </Button>
         </Show>
+        <LiveStatus message={copyNote()} />
         <Show when={previewable()}>
           <Button size="xs" variant="ghost" icon={fullscreen() ? "close" : "external"} onClick={() => setFullscreen((open) => !open)}>
             {fullscreen() ? "Exit full screen" : "Full screen"}

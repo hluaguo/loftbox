@@ -6,6 +6,7 @@ import { ErrorNotice } from "@loftbox/shared/ui/error-notice"
 import { Icon, Spinner } from "@loftbox/shared/ui/icon"
 import { ActionMenu, type MenuAction } from "@loftbox/shared/ui/menu"
 import { type Choice, ChoiceSelect } from "@loftbox/shared/ui/select"
+import { LiveStatus } from "@loftbox/shared/ui/status"
 import { Button as BaseButton } from "@ui-sdk/solid/button"
 import { Collapsible, CollapsiblePanel, CollapsibleTrigger } from "@ui-sdk/solid/collapsible"
 import { FileInput, FileInputDropzone, FileInputTrigger } from "@ui-sdk/solid/file-input"
@@ -425,11 +426,21 @@ export function PermissionCard(props: {
 
 function ReplyActions(props: { text: string }) {
   const [copied, setCopied] = createSignal(false)
+  const [note, setNote] = createSignal("")
   const later = useTimeout()
   const copy = async () => {
-    await navigator.clipboard?.writeText(props.text)
-    setCopied(true)
-    later(() => setCopied(false), 1500)
+    try {
+      await navigator.clipboard?.writeText(props.text)
+      setCopied(true)
+      setNote("Copied.")
+      later(() => {
+        setCopied(false)
+        setNote("")
+      }, 1500)
+    } catch (error) {
+      void error
+      setNote("Couldn't copy.")
+    }
   }
   return (
     <div class="flex items-center gap-0.5">
@@ -439,6 +450,7 @@ function ReplyActions(props: { text: string }) {
         size="xs"
         onClick={() => void copy()}
       />
+      <LiveStatus message={note()} />
     </div>
   )
 }
@@ -717,6 +729,7 @@ export function Composer(props: {
   const [textarea, setTextarea] = createSignal<HTMLTextAreaElement>()
   const [uploading, setUploading] = createSignal<readonly string[]>([])
   const [uploadError, setUploadError] = createSignal<string | null>(null)
+  const [uploadNote, setUploadNote] = createSignal("")
   const [sendPending, setSendPending] = createSignal(false)
   const quotes = () => props.draft.quotes ?? []
   const ready = () => Boolean(props.draft.text.trim() || props.draft.attachments.length || quotes().length)
@@ -757,9 +770,11 @@ export function Composer(props: {
   const attachOne = async (file: File) => {
     setUploadError(null)
     setUploading([...uploading(), file.name])
+    setUploadNote(`Uploading ${file.name}.`)
     try {
       await files.put(file.name, file)
       if (!props.draft.attachments.includes(file.name)) addAttachment(file.name)
+      setUploadNote(`Uploaded ${file.name}.`)
     } catch {
       setUploadError(`Couldn't upload ${file.name}`)
     } finally {
@@ -903,6 +918,7 @@ export function Composer(props: {
             </div>
           )}
         </Show>
+        <LiveStatus message={uploadNote()} />
       </FileInputDropzone>
     </FileInput>
   )

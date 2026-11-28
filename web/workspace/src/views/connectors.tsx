@@ -1,8 +1,9 @@
-import type { Connector } from "@loftbox/shared/api"
+import type { Connector, ConnectorState } from "@loftbox/shared/api"
 import { useSubscription } from "@loftbox/shared/effects"
 import { Button } from "@loftbox/shared/ui/button"
 import { EmptyState } from "@loftbox/shared/ui/empty-state"
 import { Icon, Spinner } from "@loftbox/shared/ui/icon"
+import { LiveStatus } from "@loftbox/shared/ui/status"
 import { createSignal, For, Match, onSettled, Show, Switch } from "solid-js"
 import { useLoftd } from "../loftd-context.ts"
 
@@ -42,6 +43,21 @@ function ConnectorAction(props: { connector: Connector }) {
   )
 }
 
+function connectorLine(connector: Connector): string {
+  switch (connector.state) {
+    case "connected":
+      return `${connector.name} is connected.`
+    case "connecting":
+      return `Signing in to ${connector.name}.`
+    case "needs-admin":
+      return `${connector.name} isn't turned on for your workspace.`
+    case "requested":
+      return `Your admin has been asked for ${connector.name}.`
+    default:
+      return `${connector.name} is ready to connect.`
+  }
+}
+
 function connectorHint(connector: Connector): string {
   switch (connector.state) {
     case "connecting":
@@ -58,8 +74,16 @@ function connectorHint(connector: Connector): string {
 export function Connectors() {
   const { connectors } = useLoftd()
   const [list, setList] = createSignal<readonly Connector[]>([])
+  const [note, setNote] = createSignal("")
+  let seen: Map<string, ConnectorState> | null = null
   const refresh = () => {
-    void connectors.list().then(setList)
+    void connectors.list().then((next) => {
+      const previous = seen
+      seen = new Map(next.map((connector) => [connector.id, connector.state]))
+      setList(next)
+      const changed = previous === null ? undefined : next.find((connector) => previous.get(connector.id) !== connector.state)
+      if (changed) setNote(connectorLine(changed))
+    })
   }
   refresh()
   useSubscription(() => connectors.subscribe(refresh))
@@ -69,6 +93,7 @@ export function Connectors() {
   })
   return (
     <div class="flex min-h-0 flex-1 flex-col overflow-y-auto">
+      <LiveStatus message={note()} />
       <div class="mx-auto w-full max-w-2xl px-6 py-8">
         <h1 ref={heading} tabindex="-1" class="text-base font-semibold text-ink">
           Connectors

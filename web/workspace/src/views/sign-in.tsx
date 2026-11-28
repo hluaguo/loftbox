@@ -4,6 +4,7 @@ import { useDocumentEvent, useStickToBottom, useSubscription, useTimeout } from 
 import { Button } from "@loftbox/shared/ui/button"
 import { ErrorNotice } from "@loftbox/shared/ui/error-notice"
 import { Icon, Spinner } from "@loftbox/shared/ui/icon"
+import { LiveStatus } from "@loftbox/shared/ui/status"
 import { Input } from "@ui-sdk/solid/input"
 import { createMemo, createSignal, For, Show } from "solid-js"
 import { useLoftd } from "../loftd-context.ts"
@@ -228,6 +229,11 @@ export function SignInCardBody(props: SignInCardProps) {
   const lost = () => props.vault?.lost === true
   const preparing = () => props.vault?.busy === true
   const busy = () => props.state?.busy === true || terminal() !== null || preparing()
+  const signInLine = (label: string, status: string): string => {
+    if (status.startsWith("Signing")) return `${label} is signing in.`
+    if (status.startsWith("Signed")) return `${label} is signed in.`
+    return `${label} isn't signed in.`
+  }
   const cancelReset = () => setConfirming(false)
   const resetVault = () => {
     setConfirming(false)
@@ -263,6 +269,7 @@ export function SignInCardBody(props: SignInCardProps) {
           <div class="flex items-baseline gap-2">
             <h3 class="min-w-0 flex-1 truncate text-[13px] font-medium text-ink">{props.agent.label}</h3>
             <span class="shrink-0 text-xs text-ink-subtle">{props.status}</span>
+            <LiveStatus message={signInLine(props.agent.label, props.status)} />
           </div>
           <p class="text-xs/5 text-ink-muted">{accountBlurb(props.agent.label)}</p>
         </div>
