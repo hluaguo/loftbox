@@ -1,6 +1,6 @@
 import type { AuthMethod } from "@agentclientprotocol/sdk"
 import type { AgentInfo, ElicitationAction, TerminalSession } from "@loftbox/shared/api"
-import { useStickToBottom, useSubscription } from "@loftbox/shared/effects"
+import { useDocumentEvent, useStickToBottom, useSubscription } from "@loftbox/shared/effects"
 import { Button } from "@loftbox/shared/ui/button"
 import { ErrorNotice } from "@loftbox/shared/ui/error-notice"
 import { Icon, Spinner } from "@loftbox/shared/ui/icon"
@@ -151,10 +151,21 @@ export function SignInCard(props: {
 }) {
   const { signIn } = useLoftd()
   const [terminal, setTerminal] = createSignal<TerminalView | null>(null)
+  const [confirming, setConfirming] = createSignal(false)
   const methods = () => signInMethods(props.agent)
   const lost = () => props.vault?.lost === true
   const preparing = () => props.vault?.busy === true
   const busy = () => props.state?.busy === true || terminal() !== null || preparing()
+  const cancelReset = () => setConfirming(false)
+  const resetVault = () => {
+    setConfirming(false)
+    props.onSignInAgain?.()
+  }
+  useDocumentEvent("keydown", (event) => {
+    if (event.key !== "Escape" || !confirming()) return
+    event.preventDefault()
+    cancelReset()
+  })
   const start = (method: AuthMethod) => {
     if (!isTerminal(method)) {
       props.onMethod(method.id)
@@ -190,12 +201,36 @@ export function SignInCard(props: {
       <For each={props.prompts}>{(prompt) => <LinkPrompt prompt={prompt} onAnswer={(action) => props.onAnswer(prompt.requestId, action)} />}</For>
       <Show when={terminal()}>{(view) => <SignInTerminal view={view()} />}</Show>
       <Show when={lost() && !busy()}>
-        <p class="text-xs/5 text-ink-muted">This browser doesn't have your {props.agent.label} sign-in. It may have been made in another browser, or this one's site data was cleared.</p>
-        <div class="flex flex-wrap items-center gap-2">
-          <Button size="sm" variant="primary" onClick={() => props.onSignInAgain?.()}>
-            Sign in again
-          </Button>
-        </div>
+        <Show
+          when={confirming()}
+          fallback={
+            <>
+              <p class="text-xs/5 text-ink-muted">This browser doesn't have your {props.agent.label} sign-in. It may have been made in another browser, or this one's site data was cleared.</p>
+              <div class="flex flex-wrap items-center gap-2">
+                <Button size="sm" variant="primary" onClick={() => setConfirming(true)}>
+                  Sign in again
+                </Button>
+              </div>
+            </>
+          }
+        >
+          <p class="text-xs/5 text-ink-muted">
+            This browser gets a new key, {props.agent.label} signs in again from scratch, its local conversation history is deleted, and other browsers are signed out.
+          </p>
+          <div
+            ref={(element) => {
+              queueMicrotask(() => element.querySelector<HTMLButtonElement>("button")?.focus())
+            }}
+            class="flex flex-wrap items-center gap-2"
+          >
+            <Button size="sm" variant="danger" onClick={resetVault}>
+              Reset and sign in
+            </Button>
+            <Button size="sm" variant="ghost" onClick={cancelReset}>
+              Cancel
+            </Button>
+          </div>
+        </Show>
       </Show>
       <Show when={!lost() && !busy()}>
         <Show

@@ -84,6 +84,7 @@ test("a browser without the key offers to sign in again, which resets the vault"
   expect(screen.queryByRole("button", { name: "Claude Subscription" })).toBeNull()
 
   fireEvent.click(screen.getByRole("button", { name: "Sign in again" }))
+  fireEvent.click(await screen.findByRole("button", { name: "Reset and sign in" }))
   await waitFor(() => expect(vaultMessages(sent).map((m) => m.type)).toEqual(["vault.reset"]))
   await screen.findByText("Signing in…")
 
