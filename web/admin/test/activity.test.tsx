@@ -14,20 +14,21 @@ function sinceOf(url: string): number | null {
   return raw === null ? null : Number(raw)
 }
 
+function insideRange<T extends { ts: string }>(rows: readonly T[], url: string): T[] {
+  const since = sinceOf(url)
+  return since === null ? [...rows] : rows.filter((row) => Date.parse(row.ts) >= since * 1000)
+}
+
 function activityServer() {
   const old = new Date(Date.now() - 2 * 3_600_000).toISOString()
   const requestRows = [gatewayRequest({ ts: old })]
   const auditRows = [egressLine({ ts: old })]
   const eventRows = [vmEvent({ ts: old })]
-  const within = <T extends { ts: string }>(rows: readonly T[], url: string): T[] => {
-    const since = sinceOf(url)
-    return since === null ? [...rows] : rows.filter((row) => Date.parse(row.ts) >= since * 1000)
-  }
   return createServer((request) => {
     if (request.url === "/api/me") return { body: { tenant: "acme", email: "admin@corp.test", name: "acme", role: "admin" } }
-    if (request.url.startsWith("/api/admin/gateway/requests")) return { body: within(requestRows, request.url) }
-    if (request.url.startsWith("/api/admin/egress-audit")) return { body: within(auditRows, request.url) }
-    if (request.url.startsWith("/api/admin/events")) return { body: within(eventRows, request.url) }
+    if (request.url.startsWith("/api/admin/gateway/requests")) return { body: insideRange(requestRows, request.url) }
+    if (request.url.startsWith("/api/admin/egress-audit")) return { body: insideRange(auditRows, request.url) }
+    if (request.url.startsWith("/api/admin/events")) return { body: insideRange(eventRows, request.url) }
     return { status: 404, body: { error: "not found" } }
   })
 }

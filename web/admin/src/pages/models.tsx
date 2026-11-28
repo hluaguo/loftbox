@@ -25,6 +25,10 @@ function priceOf(model: GatewayModel, field: keyof ModelPrice): number | null {
   return model.cost ? model.cost[field] : null
 }
 
+function allows(key: GatewayKey, model: GatewayModel): boolean {
+  return key.allowedModels.includes(model.id)
+}
+
 export function ModelsPage(props: { api: AdminApi }) {
   const api = untrack(() => props.api)
   const [models, setModels] = createSignal<readonly GatewayModel[] | null>(null)
@@ -113,8 +117,6 @@ export function ModelsPage(props: { api: AdminApi }) {
   const replaceKey = (saved: GatewayKey) => {
     setKeys((current) => current.map((key) => (key.tenant === saved.tenant ? saved : key)))
   }
-
-  const allows = (key: GatewayKey, model: GatewayModel) => key.allowedModels.includes(model.id)
 
   const toggleEntitlement = async (key: GatewayKey, model: GatewayModel, allowed: boolean) => {
     setSheetError(null)

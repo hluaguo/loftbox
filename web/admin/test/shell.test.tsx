@@ -7,6 +7,10 @@ beforeEach(() => {
   window.history.replaceState({}, "", "/admin/tenants")
 })
 
+function nav(): HTMLElement {
+  return screen.getByRole("navigation", { name: "Admin" })
+}
+
 function shellServer() {
   return createServer((request) => {
     if (request.url === "/api/me") {
@@ -42,28 +46,27 @@ test("a first load shows a quiet skeleton before the empty tenant list", async (
 test("the rail has five rows and every row has a route", async () => {
   const server = shellServer()
   render(() => <App api={server.api} />)
-  const nav = screen.getByRole("navigation", { name: "Admin" })
-  expect([...nav.querySelectorAll("a, button")].map((row) => row.textContent)).toEqual([
+  const rail = nav()
+  expect([...rail.querySelectorAll("a, button")].map((row) => row.textContent)).toEqual([
     "Tenants",
     "Agents",
     "Models & budgets",
     "Egress",
     "Activity",
   ])
-  const tenants = within(nav).getByRole("link", { name: "Tenants" })
+  const tenants = within(rail).getByRole("link", { name: "Tenants" })
   expect(tenants.getAttribute("href")).toBe("/admin/tenants")
   expect(tenants.getAttribute("aria-current")).toBe("page")
-  expect(within(nav).getByRole("link", { name: "Agents" }).getAttribute("href")).toBe("/admin/agents")
-  expect(within(nav).getByRole("link", { name: "Models & budgets" }).getAttribute("href")).toBe("/admin/models")
-  expect(within(nav).getByRole("link", { name: "Egress" }).getAttribute("href")).toBe("/admin/egress")
-  expect(within(nav).getByRole("link", { name: "Activity" }).getAttribute("href")).toBe("/admin/activity")
-  expect(nav.querySelectorAll("button").length).toBe(0)
+  expect(within(rail).getByRole("link", { name: "Agents" }).getAttribute("href")).toBe("/admin/agents")
+  expect(within(rail).getByRole("link", { name: "Models & budgets" }).getAttribute("href")).toBe("/admin/models")
+  expect(within(rail).getByRole("link", { name: "Egress" }).getAttribute("href")).toBe("/admin/egress")
+  expect(within(rail).getByRole("link", { name: "Activity" }).getAttribute("href")).toBe("/admin/activity")
+  expect(rail.querySelectorAll("button").length).toBe(0)
 })
 
 test("each of the three new rail rows routes", async () => {
   const server = shellServer()
   render(() => <App api={server.api} />)
-  const nav = () => screen.getByRole("navigation", { name: "Admin" })
   const pages = [
     { label: "Models & budgets", path: "/admin/models" },
     { label: "Egress", path: "/admin/egress" },

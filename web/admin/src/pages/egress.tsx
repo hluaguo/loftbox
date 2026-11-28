@@ -213,19 +213,18 @@ export function EgressPage(props: { api: AdminApi }) {
         <ChoiceSelect label="New rule agent" items={agentItems()} value={agent()} onValueChange={setAgent} />
       </td>
       <td class="px-3 py-2 text-right">
-        <span class="inline-flex items-center justify-end gap-2">
-          <Button size="xs" variant="ghost" onClick={cancelDraft}>
-            Cancel
-          </Button>
-          <Button
-            size="xs"
-            variant="secondary"
-            disabled={pendingRule() || host().trim() === ""}
-            onClick={() => void addRule()}
-          >
-            Add
-          </Button>
-        </span>
+        <Button size="xs" variant="ghost" onClick={cancelDraft}>
+          Cancel
+        </Button>
+        <Button
+          class="ms-2"
+          size="xs"
+          variant="secondary"
+          disabled={pendingRule() || host().trim() === ""}
+          onClick={() => void addRule()}
+        >
+          Add
+        </Button>
       </td>
     </tr>
   )

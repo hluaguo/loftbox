@@ -30,6 +30,11 @@ const ranges: readonly Choice[] = [
 
 const rangeMs: Record<string, number> = { "1h": 3_600_000, "24h": 86_400_000, "7d": 604_800_000 }
 
+function sinceFor(value: string): number | undefined {
+  const span = rangeMs[value]
+  return span === undefined ? undefined : Math.floor((Date.now() - span) / 1000)
+}
+
 const rangeWords: Record<string, string> = {
   "1h": "the last hour",
   "24h": "the last 24 hours",
@@ -57,11 +62,6 @@ export function ActivityPage(props: { api: AdminApi }) {
   const [range, setRange] = createSignal("24h")
   const [selected, setSelected] = createSignal<Entry | null>(null)
 
-  const sinceFor = (value: string): number | undefined => {
-    const span = rangeMs[value]
-    return span === undefined ? undefined : Math.floor((Date.now() - span) / 1000)
-  }
-
   let generation = 0
 
   const load = async (value: string) => {
@@ -84,7 +84,7 @@ export function ActivityPage(props: { api: AdminApi }) {
       setLoadError(true)
     }
   }
-  void load(range())
+  void load(untrack(range))
 
   const chooseRange = (value: string) => {
     setRange(value)

@@ -8,7 +8,8 @@ beforeEach(() => {
   window.history.replaceState({}, "", "/admin/egress")
 })
 
-function egressServer(state: EgressPolicy) {
+function egressServer(initial: EgressPolicy) {
+  let state = initial
   return createServer((request) => {
     if (request.url === "/api/me") return { body: { tenant: "acme", email: "admin@corp.test", name: "acme", role: "admin" } }
     if (request.url === "/api/admin/agents") return { body: agentsView([agent()]) }
