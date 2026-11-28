@@ -1,23 +1,6 @@
 # Loftbox Design System
 
-Authoritative visual, layout, component, microcopy, and interaction specification for Loftbox web apps (`web/*`). Read the **Reading Route** below before editing UI, tokens, styles, or copy.
-
----
-
-## Reading Route
-
-| Task | Read First | Then |
-| --- | --- | --- |
-| Product scope, principles, or new feature | [PRINCIPLES.md](../product-rules/PRINCIPLES.md) | [userflows.md](../product-rules/userflows.md) |
-| Page structure, sidebar, or split panes | [§5 Layout Principles](#5-layout-principles) | [§1 Visual Theme & Atmosphere](#1-visual-theme--atmosphere) |
-| Adding or styling components | [§4 Component Standards](#4-component-standards) | [loftbox-design-system.md](loftbox-design-system.md) |
-| Colors, dark/light mode, or contrast | [§2 Color Roles & Layer System](#2-color-roles--layer-system) | [token-decision-table.md](token-decision-table.md) & [theme.css](../../web/shared/src/theme/theme.css) |
-| Font sizes, weights, or alignment | [§3 Typography & Scale](#3-typography--scale) | — |
-| Keyboard, focus, motion, or agent-readiness | [§6 Interaction, Focus, Keyboard & Motion](#6-interaction-focus-keyboard--motion) | [.agents/skills/ui-sdk/SKILL.md](../../.agents/skills/ui-sdk/SKILL.md) |
-| Labels, empty states, or error text | [§7 Voice & Microcopy](#7-voice--microcopy) | [userflows.md](../product-rules/userflows.md) |
-| Prototype stubs, lint gates, or verification | [§8 Governance & Delivery Gate](#8-governance--delivery-gate) | [AGENTS.md](../../AGENTS.md) |
-| Why a conversation pattern looks the way it does | [cindy-study.md](cindy-study.md) | [§4 Conversation Surfaces](#conversation-surfaces-conversationtsx-activitytsx) |
-| Right pane, file preview, artifacts, connectors, skills, "Ask admin" | [workspace-pane-and-extensions.md](workspace-pane-and-extensions.md) | [§5 Layout Principles](#5-layout-principles) |
+The visual, layout, component, microcopy, and interaction specification for Loftbox web apps (`web/*`), as it currently stands. The task-by-task route into these documents lives in [README.md](README.md).
 
 ---
 
