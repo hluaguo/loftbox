@@ -3,6 +3,7 @@ import {
   SelectContent,
   SelectItem,
   SelectItemIndicator,
+  SelectLabel,
   SelectTrigger,
   SelectValue,
 } from "@ui-sdk/solid/select"
@@ -25,8 +26,8 @@ export function ChoiceSelect(props: {
         if (typeof value === "string") props.onValueChange(value)
       }}
     >
+      <SelectLabel class="sr-only">{props.label}</SelectLabel>
       <SelectTrigger
-        aria-label={props.label}
         class="inline-flex h-7 items-center gap-1.5 rounded-full px-2.5 text-[13px] font-medium text-ink-muted transition-colors hover:bg-hover hover:text-ink data-open:bg-hover data-open:text-ink"
       >
         <SelectValue />
@@ -40,12 +41,12 @@ export function ChoiceSelect(props: {
           {(item) => (
             <SelectItem
               value={item.value}
-              class="group/item flex cursor-default items-start gap-2 rounded-lg px-2.5 py-1.5 text-[13px]/5 outline-none data-highlighted:bg-hover"
+              class="group/item flex cursor-default items-start gap-2 rounded-lg px-2.5 py-1.5 text-[13px]/5 data-highlighted:bg-hover"
             >
               <span class="flex min-w-0 flex-1 flex-col">
                 <span class="font-normal group-data-selected/item:font-medium">{item.label}</span>
                 <Show when={item.description}>
-                  <span class="text-xs text-ink-subtle">{item.description}</span>
+                  <span class="text-xs text-ink-muted">{item.description}</span>
                 </Show>
               </span>
               <SelectItemIndicator class="pt-0.5 text-accent">
