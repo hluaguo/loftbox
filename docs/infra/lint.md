@@ -4,7 +4,7 @@ Lint is the first gate, and a fix that recurs becomes a rule. Both linters fail 
 
 ## Order
 
-`loftdev lint` runs `loftbox-vet ./...` → `loft-oxlint web/ agent/` → typecheck of `agent/`. `loftdev check` adds the lint rule self-tests, then the Go, agent, gateway and Nix checks ([verification.md](verification.md)).
+`loftdev lint` runs `loftbox-vet ./...` → `loft-oxlint web/ agent/` → typecheck of `agent/` and `web/workspace`. `loftdev check` adds the lint rule self-tests, then the Go, agent, workspace, gateway and Nix checks ([verification.md](verification.md)).
 
 In Nix, every Go derivation runs `loftbox-vet -sandbox -C .` before `go test`, so a finding fails the build that produced it. `lint/` is its own module and source filter: editing a rule does not rebuild the guest.
 

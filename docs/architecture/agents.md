@@ -1,6 +1,6 @@
 # Agents
 
-Every agent speaks ACP v1 over stdio, and `loftd` is the only ACP client: the browser never talks to an agent, and an agent has no listener. The behaviour is recorded in `PRODUCT.md` §7.4, the protocol mapping in §7.5.
+Every agent speaks ACP v1 over stdio, and `loftd` is the only ACP client: the browser never talks to an agent, and an agent has no listener. The behaviour is recorded in `PRODUCT.md` §7.4, the protocol mapping in §7.5. The browser-facing envelope, the capability choices and every known deviation from the spec are in [acp.md](acp.md).
 
 ## Process model
 
@@ -20,7 +20,7 @@ The environment comes from `/run/loft/agents/<name>.env`, rendered by `loft-setu
 
 `initialize` declares `protocolVersion: 1` with the `fs` and `terminal` client capabilities off: agents read files and run commands themselves, in their own unit's sandbox. `session/new` sets `cwd` to the workspace and passes the computer MCP server as a stdio MCP server. `session/request_permission` is broadcast to every tab attached to the session and the first answer wins; with no tab attached it waits and the turn stays busy.
 
-Each session log starts with `{agent, title, created}` and then records prompts and `session/update` notifications, so history and reattach work for agents that cannot load sessions. `session/attach` replays the log and then streams live.
+Each session log is JSONL: a header line carrying `{agent, agentSessionId, title, created}` and the `configOptions`/`modes`/`models` the agent returned, then one line per prompt, `session/update`, title change, config change and turn result. `session/attach` replays it and then streams live, without asking the agent, so reattaching works for any agent. A turn on a reconnected connection is different: `loftd` calls `session/load` first, and an agent that does not advertise `loadSession` cannot continue a session it no longer holds.
 
 ## `loft-agent`
 

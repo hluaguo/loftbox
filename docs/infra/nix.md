@@ -6,7 +6,7 @@ One flake builds the host binary, the guest binary, the agent, the linters, the 
 
 | Output | Contents |
 |---|---|
-| `packages.<system>` | `loftbox`, `loftdev`, `loftd`, `loftbox-vet`, `loft-agent`, `loft-oxlint`, `cua-computer-server`; `default` is `loftbox` |
+| `packages.<system>` | `loftbox`, `loftdev`, `loftd`, `loftbox-vet`, `web-workspace`, `loft-agent`, `loft-oxlint`, `cua-computer-server`; `default` is `loftbox` |
 | `devShells.<system>.default` | Go 1.27, Node 24, pnpm 12 |
 | `nixosModules` | `host`, `guest`, `targets.ssh`; `default` is `host` |
 | `nixosConfigurations` | `dev` (the qemu-vm host), `example-google`, `example-entra` |
@@ -22,7 +22,7 @@ One flake builds the host binary, the guest binary, the agent, the linters, the 
 | `loftdev` | `internal`, `gateway`, `cmd/loftdev` |
 | `loftd` | `internal/guest`, `internal/shared`, `cmd/loftd` |
 
-`webDist` is accepted but unused until the web apps exist; the source filter excludes `nix/` and `lint/` on purpose, so editing a module or a lint rule does not rebuild the guest.
+`loftd` passes `webDist = { "internal/guest/loftd/workspace" = web-workspace; }`, so `preBuild` deletes the placeholder directory and copies the built `web/workspace` app in before `go:embed` runs. `web-workspace.nix` builds it with `stdenvNoCC`, `pnpm_12` and `fetchPnpmDeps` (`fetcherVersion = 5`, the same as `loft-agent.nix`) over the `web/` pnpm workspace, and installs `web/workspace/dist`. The Go source filter excludes `nix/` and `lint/` on purpose, so editing a module or a lint rule does not rebuild the guest, and a `web/` edit does not rebuild the host binaries.
 
 The other derivations:
 

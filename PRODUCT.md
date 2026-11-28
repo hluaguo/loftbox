@@ -10,7 +10,7 @@ This document records the product as it stands at the commit you are reading. It
 
 ## Status
 
-The host, the guest, the gateway, the egress proxy and the ACP layer are built and tested. The workspace UI (`web/workspace`) is a prototype: it renders the interaction model in `docs/design-rules/`, and every backend it reads is a stub in `web/workspace/src/stub/`, so nothing yet drives `/acp/ws`, `/files`, `/desktop/` or `/terminal/ws` from the browser. `web/portal`, `web/admin` and `web/desktop` don't exist, so `loftbox` and `loftd` serve placeholder pages from `internal/host/portal/webdist/` and `internal/guest/loftd/{workspace,viewer}/` on the routes those apps will own. No web app is built by the flake, and `loftdev lint` and `loftdev check` don't typecheck or test `web/` (§13.1, §14). The rest of this document is the whole product: where it names a UI, that is what the app does once it exists.
+The host, the guest, the gateway, the egress proxy and the ACP layer are built and tested, and the workspace UI reads them. `web/workspace` renders the interaction model in `docs/design-rules/` over the guest that is running: `createLiveLoftd` binds `/acp/ws`, `/status`, `/files/*`, `/terminal/ws` and `/desktop/`, so sessions, files, desktop and the terminal come from `loftd` rather than from fixtures. Connectors are the only backend still stubbed (`web/workspace/src/stub/connectors.ts`), because no connector policy is designed yet. The flake builds the app as `web-workspace` and `loftd` embeds it with `go:embed`, so the guest serves the built UI. `web/portal`, `web/admin` and `web/desktop` don't exist, so `loftbox` and `loftd` serve placeholder pages from `internal/host/portal/webdist/` and `internal/guest/loftd/viewer/` on the routes those apps will own. The scripted channel and the other test fixtures live in `web/workspace/test/fixtures/`, and nothing under `src/` imports them. `loftdev lint` and `loftdev check` typecheck `web/workspace` and run its Vitest suite (§13.1, §14). The rest of this document is the whole product: where it names a UI, that is what the app does once it exists.
 
 ## 1. Properties
 
@@ -74,15 +74,15 @@ The gateway is headless: its inference listener serves the provider API paths on
 | Guest services | Go, a separate static binary `loftd`, so the guest image carries no host or gateway code |
 | Agents | Any agent speaking [ACP](https://agentclientprotocol.com) v1 over stdio. The default, `loft-agent`, is TypeScript on Node 24, built on [`@earendil-works/pi-ai`](https://www.npmjs.com/package/@earendil-works/pi-ai) for every provider wire format and `@agentclientprotocol/sdk` for ACP. |
 | Gateway | Go, first-party pass-through proxy (`gateway/`) linked into `loftbox` |
-| Web UIs | SolidJS 2, [UI SDK](https://ui-sdk.dev/docs) (`@ui-sdk/solid`) for behaviour and accessibility, Tailwind CSS styled only through the Loftbox design system in `web/shared`, TypeScript. Each app is a Vite single-page app that will be built in its own Nix derivation and embedded with `go:embed` in `loftbox` or `loftd`; only `web/shared` and `web/workspace` exist so far (see Status). |
-| Web tests | Vitest with happy-dom: what `web/workspace` has today. Browser mode (headless Chromium) for popups, focus and layout comes with the apps that need it, and no gate runs web tests yet (§13.1, §14). |
-| Build | Nix flake: `buildGoModule`, pnpm 12 with fixed-output deps for `agent/` and `lint/oxlint`, NixOS modules for host and guest |
+| Web UIs | SolidJS 2, [UI SDK](https://ui-sdk.dev/docs) (`@ui-sdk/solid`) for behaviour and accessibility, Tailwind CSS styled only through the Loftbox design system in `web/shared`, TypeScript. Each app is a Vite single-page app built in its own Nix derivation and embedded with `go:embed` in `loftbox` or `loftd`; `web/workspace` is built as `web-workspace` and embedded in `loftd`, and `web/shared`, `web/workspace` are what exist (see Status). |
+| Web tests | Vitest with happy-dom for `web/workspace`, run by `loftdev check` (§13.1, §14). Browser mode (headless Chromium) for popups, focus and layout comes with the apps that need it. |
+| Build | Nix flake: `buildGoModule`, pnpm 12 with fixed-output deps for `agent/`, `web/` and `lint/oxlint`, NixOS modules for host and guest |
 | Storage | SQLite (`modernc.org/sqlite` in Go, `node:sqlite` in the agent) |
 | Lint | `loftbox-vet` (Go) and `loft-oxlint` (web and agent), run before every test and build (§13) |
 
 | App | Served by | Served at | Status |
 |---|---|---|---|
-| `web/workspace` | `loftd` | `/` on the workspace origin (sessions with any configured agent, over `/acp/ws`) | prototype, bound to the stubs in `web/workspace/src/stub/` |
+| `web/workspace` | `loftd` | `/` on the workspace origin (sessions with any configured agent, over `/acp/ws`) | built, wired to `loftd`; connectors still stubbed |
 | `web/shared` | (library) | the Loftbox design system (Tailwind theme tokens and components built on UI SDK), API clients, noVNC wrapper | built |
 | `web/portal` | `loftbox portal` | sign-in, wake and signed-out pages on the portal origin | planned |
 | `web/admin` | `loftbox portal` | `/admin/*` on the portal origin | planned |
@@ -297,7 +297,7 @@ Each agent runs as its own user, `agent-<name>`, so no agent can read another's 
 | `/acp/ws` | the workspace UI's session channel (§7.5) |
 | `/terminal/ws` | a shell as `loft` in the workspace, through `loft-terminal.socket` (`Accept=yes`); `loftd pty` frames data and resize messages over the socket. Its environment (`/run/loft/terminal.env`) has the gateway variables and proxy credentials for identity `terminal`, so CLI agents without ACP also work there. |
 | `/desktop/` | noVNC viewer; `/desktop/ws` ↔ `/run/loft/vnc.sock`. `?control=1` takes control of the desktop. |
-| `/files/*` | `GET` (always `Content-Disposition: attachment`), `PUT`, `DELETE`, confined to the workspace with `openat2` + `RESOLVE_BENEATH` |
+| `/files/*` | `GET` (always `Content-Disposition: attachment`), `PUT`, `DELETE`, confined to the workspace with `openat2` + `RESOLVE_BENEATH`. A `PUT` writes a temporary file and renames it into place, creating any missing parent directories inside the workspace first |
 | `/status` | `{"ready","busy","agents","desktop","cua","disk"}` |
 
 ### 7.3 Computer use
@@ -358,7 +358,7 @@ Names match `[a-z][a-z0-9-]{0,15}` and `defaultAgent` must be one of them (asser
 | `session/set_config_option` | the model and mode choices the agent offers |
 | `session/request_permission` | sent to every tab attached to the session; the first answer wins. With no tab open it waits, and the turn stays busy. |
 
-`loftd` appends each session's prompts and `session/update` notifications to `/var/lib/loft/sessions/<id>.jsonl`, which begins with `{agent, title, created}`. History and reconnection therefore work the same for every agent, whether or not it can load sessions.
+`loftd` appends each session's prompts and `session/update` notifications to `/var/lib/loft/sessions/<id>.jsonl`, which begins with the agent, the agent's own session id, the title and the creation time, plus the config options, modes and models the agent returned. History and reconnection therefore work the same for every agent, whether or not it can load sessions; continuing a turn on a reconnected agent connection still needs it to advertise `loadSession`.
 
 **Agent policy.** The operator decides in Nix which agents the guest image contains; Loftbox ships no unfree package, so an unfree agent is the operator's opt-in through `nixpkgs.config.allowUnfreePredicate`. The admin decides at runtime, on the Agents page (§6), which tenants can use each agent and how it signs in. Nix sets the initial values with `agents.<name>.policy = { tenants = "all"; signIn = "gateway"; }` and `agents.<name>.signInHosts`.
 
@@ -385,14 +385,16 @@ The default agent: TypeScript on Node 24, built from `agent/` with pnpm and pinn
 
 ### 7.5 Workspace UI
 
-`web/workspace` is one interface for every agent. Its prototype renders from `web/workspace/src/stub/`; `web/shared/src/api/acp-socket.ts` is the client that will open `/acp/ws` and exchange these JSON messages with `loftd`:
+`web/workspace` is one interface for every agent. `createLiveLoftd` in `web/workspace/src/live.ts` binds the real clients, and `web/shared/src/api/acp-socket.ts` opens `/acp/ws` and exchanges these JSON messages with `loftd`:
 
 | Direction | Messages |
 |---|---|
-| UI → `loftd` | `sessions.list`, `session.new {agent}`, `session.attach {id}`, `prompt {id, content}`, `cancel {id}`, `permission {id, requestId, optionId}`, `config {id, configId, value}` |
-| `loftd` → UI | `agents` (name, label, default), `sessions`, `update {id, update}`, `permission {id, requestId, toolCall, options}`, `turn {id, stopReason}`, `error {id, message}` |
+| UI → `loftd` | `sessions.list`, `session.new {agent, title}`, `session.attach {id}`, `prompt {id, content}`, `cancel {id}`, `permission {id, requestId, optionId}`, `config {id, configId, value}`, `authenticate {agent, methodId}` |
+| `loftd` → UI | `agents {defaultAgent, agents[]}`, `sessions`, `session {id, session, configOptions, modes, models, busy}`, `update {id, update}`, `permission {id, requestId, toolCall, options}`, `turn {id, status, stopReason, error}`, `authenticated {agent, methodId, ok}`, `error {id, message}` |
 
-`session.attach` replays the session's log, then streams live. `update` carries the ACP `session/update` payload unchanged, and the UI renders ACP's own content types (message and thought chunks, tool calls with diffs and terminal output, plans, config options, usage), so every agent's work looks the same. Its types come from `@agentclientprotocol/sdk`. A new session picks its agent, defaulting to `defaultAgent`. Beside the chat, the UI shows the desktop (`/desktop/`), the files (`/files/`) and a terminal (`/terminal/ws`), which also covers agents without ACP.
+`agents` is the first frame after the socket opens. `session` answers `session.new` and `session.attach`; on an attach it is followed by the replayed log and then any still-pending permissions, and the UI clears the view before the replay so a reattach shows each event once. `turn.status` is `started`, `finished`, `cancelled` or `error`, and `busy` on `session` and `turn` is the only in-band sign that a prompt is running. `update` carries the ACP `session/update` payload unchanged, and the UI renders ACP's own content types (message and thought chunks, tool calls with diffs and terminal output, plans, config options, usage), so every agent's work looks the same. Its types come from `@agentclientprotocol/sdk`. A new session picks its agent, defaulting to `defaultAgent`.
+
+The UI reads the rest of the guest directly: `/status` for readiness, agents, desktop control and disk; `/files/*` for the flat, recursively listed workspace, with uploads landing in the folder being viewed and missing parent directories created by `loftd`; `/desktop/` with `?control=1` for the noVNC viewer; and `/terminal/ws` for a shell, which also covers agents without ACP. File changes are picked up by polling, since `loftd` has no watch endpoint.
 
 ## 8. Monitoring
 
@@ -515,7 +517,7 @@ Lint is the first gate. A fix that recurs becomes a rule. Both linters fail clos
 
 ### 13.1 Order
 
-`loftdev lint` runs `loftbox-vet ./...` (which includes the exemption check) → `loft-oxlint web/ agent/` → typecheck of `agent/`. `loftdev check` runs lint → rule self-tests → `go test` → agent tests → the pi-ai and prices pin → the gateway end-to-end test → Nix checks. `web/` is oxlinted but neither typechecked nor tested by either command (`jsPackages` in `cmd/loftdev/lint.go` lists `agent/` only). In Nix, every Go derivation runs `loftbox-vet` at the start of `checkPhase`. `lint/` is its own module and source filter, so editing a rule doesn't rebuild the guest.
+`loftdev lint` runs `loftbox-vet ./...` (which includes the exemption check) → `loft-oxlint web/ agent/` → typecheck of `agent/` and `web/workspace`. `loftdev check` runs lint → rule self-tests → `go test` → agent tests → workspace tests → the pi-ai and prices pin → the gateway end-to-end test → Nix checks. `jsPackages` in `cmd/loftdev/lint.go` is the list both commands walk. In Nix, every Go derivation runs `loftbox-vet` at the start of `checkPhase`, and `web-workspace` typechecks and tests the app before `loftd` embeds it. `lint/` is its own module and source filter, so editing a rule doesn't rebuild the guest.
 
 ### 13.2 `loftbox-vet`
 
@@ -550,7 +552,7 @@ Oxlint with the `correctness` and `suspicious` categories as errors, run on `web
 
 ## 14. Verification
 
-`loftdev check` runs the steps in §13.1. It runs no web tests. `loftdev check host` runs against a live host:
+`loftdev check` runs the steps in §13.1, including typechecking `web/workspace` and running its Vitest suite. `loftdev check host` runs against a live host:
 
 | Check | Assertion |
 |---|---|

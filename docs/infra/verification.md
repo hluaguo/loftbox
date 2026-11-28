@@ -4,9 +4,9 @@ Two commands: `loftdev check` runs everything that needs no host, and `loftdev c
 
 ## `loftdev check`
 
-In order: lint ([lint.md](lint.md)), the lint rule self-tests (the `lint/` module's Go tests plus the `loft-oxlint` fixtures), `go test ./...`, the agent's `pnpm test`, the pi-ai and `prices.json` pin, the gateway end-to-end test (pi-ai against the gateway on all three served formats, using the stub provider), then the Nix checks: build every `checks.<system>` and evaluate every host configuration.
+In order: lint ([lint.md](lint.md)), the lint rule self-tests (the `lint/` module's Go tests plus the `loft-oxlint` fixtures), `go test ./...`, the agent's `pnpm test`, the workspace's `pnpm test`, the pi-ai and `prices.json` pin, the gateway end-to-end test (pi-ai against the gateway on all three served formats, using the stub provider), then the Nix checks: build every `checks.<system>` and evaluate every host configuration.
 
-Run it before finishing any change. It does not run `web/` tests, and it does not touch KVM.
+Run it before finishing any change. It does not touch KVM.
 
 ## `loftdev check host`
 
@@ -21,4 +21,4 @@ It lives in `cmd/loftdev/check_host.go` and nothing automates it, so it is the p
 | Anything | `loftdev check` |
 | Guest-visible: `loftd`, guest module, setup, gate, agent | `loftdev up`, then `/status` on the guest, then `loftdev check host` |
 | Portal, gateway, egress, deployment | `loftdev up`, then `loftdev check host` |
-| `web/` | the prototype commands in [tooling.md](tooling.md) |
+| `web/` | `loftdev lint` and `loftdev check` for typecheck and tests; `pnpm --filter @loftbox/workspace dev` from `web/` to iterate in a browser ([tooling.md](tooling.md)) |

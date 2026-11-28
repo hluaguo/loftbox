@@ -38,8 +38,8 @@ This file is the entry point: the project in one screen, the rules that bite, an
 
 ```bash
 go build -o .lab/bin/loftdev ./cmd/loftdev
-.lab/bin/loftdev lint                 # loftbox-vet, loft-oxlint, typecheck (agent/; web/ is not covered yet)
-.lab/bin/loftdev check                # lint, rule self-tests, go test, agent tests, pi-ai pin, gateway e2e, nix checks
+.lab/bin/loftdev lint                 # loftbox-vet, loft-oxlint, typecheck agent/ and web/workspace
+.lab/bin/loftdev check                # lint, rule self-tests, go test, agent and workspace tests, pi-ai pin, gateway e2e, nix checks
 .lab/bin/loftdev up | status | ssh <cmd> | down   # dev host VM (nixos qemu-vm, examples/dev.nix)
 .lab/bin/loftdev gen prices -from <pi-ai dir> [-check]
 .lab/bin/loftdev init -ssh root@host -domain … -email … -google-client-id … -ssh-allow <cidr> && .lab/bin/loftdev deploy

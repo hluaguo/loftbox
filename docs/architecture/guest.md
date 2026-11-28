@@ -19,7 +19,7 @@ Shared state goes through group `loftws` (gid 910, setgid `2770`) on `/var/lib/l
 
 Every request needs `X-Loftbox-Tenant` and a constant-time match on `X-Loftbox-Key`; Caddy adds both from `/auth`, so another host process that reaches the hostfwd port gets nothing. Routes are in `internal/guest/loftd/server.go`; `/status`, `/acp/ws`, `/terminal/ws`, `/desktop/` and `/desktop/ws`, `/files/{path}` (GET, PUT, DELETE) and `/`.
 
-File access runs through `internal/shared/confined`, which opens with `openat2` and `RESOLVE_BENEATH`, so symlinks cannot leave the workspace. Uploads land in a temporary name and are renamed into place; downloads are always `Content-Disposition: attachment`.
+File access runs through `internal/shared/confined`, which opens with `openat2` and `RESOLVE_BENEATH`, so symlinks cannot leave the workspace. Uploads land in a temporary name and are renamed into place, and `PUT` creates any missing parent directories inside the workspace one segment at a time; downloads are always `Content-Disposition: attachment`.
 
 ## Setup
 

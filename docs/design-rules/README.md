@@ -31,4 +31,4 @@ The specification for the Loftbox web apps, as it currently stands: visual langu
 
 ## Status
 
-Only `web/workspace` exists, as a prototype bound to the stubs in `web/workspace/src/stub/`. `web/portal`, `web/admin` and `web/desktop` are planned, and the host and guest serve placeholder pages on their routes meanwhile. [loftbox-design-system.md](loftbox-design-system.md) marks each surface built, prototype or planned.
+Only `web/workspace` exists. It is built and reads the running guest through `/acp/ws`, `/status`, `/files/*`, `/terminal/ws` and `/desktop/`; connectors are the one backend still stubbed. `web/portal`, `web/admin` and `web/desktop` are planned, and the host and guest serve placeholder pages on their routes meanwhile. [loftbox-design-system.md](loftbox-design-system.md) marks each surface built, prototype or planned. The comparison that shaped this interface, across Cindy, T3 Code and Orca, is [../architecture/ades.md](../architecture/ades.md).

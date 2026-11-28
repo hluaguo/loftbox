@@ -132,4 +132,4 @@ Loftbox uses the protocol it already has. **ACP `available_commands_update` is t
 | `workspace/src/views/side-pane.tsx` | Preview tab, file names open the preview, desktop control lifted |
 | `workspace/src/app.tsx` | `toggleSide`, preview and control state, commands per agent |
 | `workspace/src/state/workspace.ts` | `available_commands_update` → `commands` |
-| `workspace/src/stub/*` | Skills as ACP commands, an HTML chart for "chart/page/dashboard" requests, `read`, typed blob URLs, connectors stub |
+| `workspace/src/stub/connectors.ts` | Connectors stub; the scripted channel and fake clients that render the rest in tests moved to `workspace/test/fixtures/` |

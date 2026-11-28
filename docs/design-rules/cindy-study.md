@@ -2,7 +2,7 @@
 
 What Loftbox takes from [Cindy](https://github.com/makecindy/cindy) (studied at `39078fc3`, 2026-11-28), what it changes, and what it leaves out. Cindy is a desktop agent shell built around coding harnesses (Claude Code, Codex, Pi). Loftbox is a general-work desk for people who are not developers. We keep the interaction model and drop the developer parts.
 
-Rules that follow from this study live in [DESIGN.md](DESIGN.md) §4–§7. This page records the reasons. The second round, covering the right pane, computer, files, connectors, admin permission, skills and artifacts, is in [workspace-pane-and-extensions.md](workspace-pane-and-extensions.md).
+Rules that follow from this study live in [DESIGN.md](DESIGN.md) §4–§7. This page records the reasons. The second round, covering the right pane, computer, files, connectors, admin permission, skills and artifacts, is in [workspace-pane-and-extensions.md](workspace-pane-and-extensions.md). Cindy read next to Orca and T3 Code, and what Loftbox adopts or rejects across all three, is in [../architecture/ades.md](../architecture/ades.md).
 
 ---
 

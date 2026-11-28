@@ -6,7 +6,7 @@
 
 | Command | Does |
 |---|---|
-| `lint` | `loftbox-vet`, `loft-oxlint`, typecheck of `agent/` ([lint.md](lint.md)) |
+| `lint` | `loftbox-vet`, `loft-oxlint`, typecheck of `agent/` and `web/workspace` ([lint.md](lint.md)) |
 | `check [host [-real]]` | Everything in [verification.md](verification.md) |
 | `gen prices -from <pi-ai dir> [-check]` | regenerate `gateway/prices.json`, or verify it matches the pinned pi-ai |
 | `slots [-n N]` | print the slot table (TAP name, host and guest IP, MAC, hostfwd) for N slots |
