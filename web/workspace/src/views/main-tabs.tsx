@@ -35,7 +35,6 @@ export function MainTabs(props: {
     >
       <header class="flex h-12 shrink-0 items-center gap-2 border-b border-line ps-1 pe-4">
         {props.leading}
-        <h1 class="sr-only">{props.title}</h1>
         <TabsList aria-label="Open in this task" class="flex h-full min-w-0 flex-1 items-center gap-1 overflow-x-auto">
           <TabsTab value={TASK_TAB} class={cls(underlineTabClass, "max-w-56 ps-3 pe-3")}>
             <Icon name="chat" class="size-3.5 shrink-0" />

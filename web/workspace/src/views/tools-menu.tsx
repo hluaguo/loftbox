@@ -68,7 +68,7 @@ export function ToolsMenu(props: { commands: readonly AvailableCommand[]; onSkil
                             <span class="text-xs font-normal text-ink-subtle">· From your admin</span>
                           </Show>
                         </span>
-                        <span class="text-xs text-ink-subtle">{command.description}</span>
+                        <span class="text-xs text-ink-muted">{command.description}</span>
                       </span>
                     </BaseButton>
                   </li>

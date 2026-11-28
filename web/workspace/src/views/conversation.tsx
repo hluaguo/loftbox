@@ -227,7 +227,7 @@ function Deliverables(props: { paths: readonly string[]; onOpen: (path: string) 
   const heading = () => (props.paths.length === 1 ? "File from this reply" : `${props.paths.length} files from this reply`)
   return (
     <section aria-label={heading()} class="flex flex-col rounded-xl border border-line bg-raised p-1">
-      <h3 class="px-2.5 pt-1.5 pb-1 text-xs font-medium text-ink-subtle">{heading()}</h3>
+      <h2 class="px-2.5 pt-1.5 pb-1 text-xs font-medium text-ink-subtle">{heading()}</h2>
       <ul class="flex flex-col">
         <For each={shown()}>
           {(path) => (
@@ -242,7 +242,7 @@ function Deliverables(props: { paths: readonly string[]; onOpen: (path: string) 
                 </span>
                 <span class="flex min-w-0 flex-col">
                   <span class="truncate text-sm font-medium text-ink">{fileName(path)}</span>
-                  <span class="truncate text-xs text-ink-subtle">
+                  <span class="truncate text-xs text-ink-muted">
                     {fileFormat(path).kind} · {path.includes("/") ? path.slice(0, path.lastIndexOf("/")) : "Saved to your files"}
                   </span>
                 </span>

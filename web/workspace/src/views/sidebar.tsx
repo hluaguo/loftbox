@@ -69,7 +69,7 @@ function TaskRow(props: { row: RowProps }) {
           </span>
           <Show when={subtitle()}>
             {(line) => (
-              <span class={cls("truncate text-xs", props.row.reason ? "text-ink-muted" : "text-ink-subtle")} title={line()}>
+              <span class="truncate text-xs text-ink-muted" title={line()}>
                 {line()}
               </span>
             )}

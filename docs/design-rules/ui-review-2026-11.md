@@ -19,11 +19,11 @@ Severity: **high** blocks a documented requirement today, **medium** is a real d
 | 1 | Contrast | high | `web/shared/src/theme/theme.css:18`, `:58` | `line-strong`, the token for "interactive control outlines", was 1.73:1 (Light) and 1.79:1 (Dark) against `raised`, so every `secondary` button, the composer box and the approval card missed the ≥ 3:1 control-edge target in DESIGN.md §2. | **Fixed**: `line-strong` and `line-focus` raised in both modes, pinned by `web/workspace/test/theme.test.ts` and token-decision-table.md |
 | 2 | Keyboard | high | `web/workspace/src/app.tsx:454`, `:479` | The right-pane sheet and the tasks drawer were hand-rolled overlays: `inert` while closed, `Escape` at `app.tsx:138`, but nothing trapped focus while open and nothing returned it on close, so Tab walked into the conversation behind the sheet. | **Fixed**: both are `@ui-sdk/solid` `Dialog` parts, pinned by `web/workspace/test/overlays.test.tsx` |
 | 3 | Three apps | high | `web/portal/src/app.tsx:1-10`, `web/admin/src/app.tsx:1-10` | Portal and admin were shells that rendered one centred `h1` and used none of `web/shared/src/ui`, so the primitives below were exercised by `web/workspace` alone. | **Fixed**: both shells are now `h1` plus a shared `EmptyState` whose title is the `h2`, pinned by each app's `shell.test.tsx` |
-| 4 | Contrast | medium | `web/workspace/src/views/sidebar.tsx:68`, `views/tools-menu.tsx:71`, `views/conversation.tsx:246` | `ink-subtle` as secondary copy inside a row that highlights to `hover`: 4.27:1 in Light, under the 4.5:1 body target, and the token table gives that role to `ink-muted`. The same bug in `web/shared` was fixed (fix 1). | Fixed in shared; app rows left |
+| 4 | Contrast | medium | `web/workspace/src/views/sidebar.tsx:68`, `views/tools-menu.tsx:71`, `views/conversation.tsx:246` | `ink-subtle` as secondary copy inside a row that highlights to `hover`: 4.27:1 in Light, under the 4.5:1 body target, and the token table gives that role to `ink-muted`. The same bug in `web/shared` was fixed (fix 1). | **Fixed**: the three rows read `text-ink-muted`, pinned by the three contrast tests in `web/workspace/test/a11y-contrast.test.tsx` |
 | 5 | ARIA | medium | `web/workspace/src/views/cards.tsx:344` | Question choices are a single-choice list marked with `aria-pressed` on plain buttons, so nothing announces the group or which option is chosen. `@ui-sdk/solid/radio` already ships the group. | Left: `cards.tsx` |
 | 6 | Announcement | medium | `views/connectors.tsx:11-38`, `views/settings.tsx:63`, `views/conversation.tsx:424`, `views/conversation.tsx:849`, `views/file-preview.tsx:227` | Async state changes are silent: connector state words, the sign-in state line, `Copied`/`Couldn't copy`, the upload count. Only the connection banner (`app.tsx:330`, an `<output>`) and `ErrorNotice` (`role="alert"`) announce. | Left: those views |
-| 7 | Headings | medium | `views/main-tabs.tsx:40` with `views/conversation.tsx:1077`, `views/settings.tsx:41`, `views/connectors.tsx:72` | Two `h1` on screen at once: the header's screen-reader-only task title plus the welcome heading, or the Settings/Connectors heading inside a panel. | Left: `main-tabs.tsx` and the two views |
-| 8 | Headings | medium | `views/conversation.tsx:231`, `views/rich-text.tsx:60` | `h3` with no `h2` above it: the deliverables card title, and every Markdown heading (`#`, `##` and `###` all become `h3`). | Left: `conversation.tsx`, `rich-text.tsx` |
+| 7 | Headings | medium | `views/main-tabs.tsx:40` with `views/conversation.tsx:1077`, `views/settings.tsx:41`, `views/connectors.tsx:72` | Two `h1` on screen at once: the header's screen-reader-only task title plus the welcome heading, or the Settings/Connectors heading inside a panel. | **Fixed**: the header task title is a tab label only, so each view owns one `h1`, pinned by `web/workspace/test/a11y-headings.test.tsx` |
+| 8 | Headings | medium | `views/conversation.tsx:231`, `views/rich-text.tsx:60` | `h3` with no `h2` above it: the deliverables card title, and every Markdown heading (`#`, `##` and `###` all become `h3`). | **Fixed**: the deliverables title is an `h2` and Markdown maps `#`/`##`/`###` to `h2`/`h3`/`h4`, pinned by `web/workspace/test/a11y-headings.test.tsx` |
 | 9 | Keyboard | medium | `views/main-tabs.tsx:62-66` | The file-tab close button is `tabindex={-1}`, 20 px, and `opacity-0` until hover: keyboard users cannot reach the one control that closes a tab (they need `Delete` on the tab). | Left: `main-tabs.tsx` |
 | 10 | Focus | medium | `views/conversation.tsx:377-381`, `views/cards.tsx:326-332` | Folding an approval on `Escape` or minimising a question removes the element that had focus and nothing takes it: the collapsed row's `Show` (`conversation.tsx:340`) and `Expand question` (`cards.tsx:311`) are not focused. | Left: `conversation.tsx`, `cards.tsx` |
 | 11 | Targets | medium | `views/conversation.tsx:862`, `:866`, `:149`, `:161`; `views/main-tabs.tsx:66`; `views/connectors.tsx:19`; `web/shared/src/ui/stub-notice.tsx:11` | Touch targets of 20–28 px with no coarse-pointer enlargement: Send, Stop, the chip remove buttons, the tab close, `Connect`, the stub notice. DESIGN.md asks for 44 px only for the collapsed approval row, so this is a rule gap as much as a code gap. | Left: shared sizes plus those views |
@@ -45,7 +45,7 @@ Severity: **high** blocks a documented requirement today, **medium** is a real d
 | 27 | Copy | low | `views/conversation.tsx:895`, `views/cards.tsx:184`, `views/side-pane.tsx:36` | "You're using the desktop" appears in the banner and the card title, while the pane says "You're in control." DESIGN.md §7 gives the second wording as the term; the first is the §4 banner copy, so the two are both documented and should be reconciled. | Left: docs decision |
 | 28 | Copy | low | `views/conversation.tsx:138` | The agent mark carries a screen-reader-only copy of the agent name on every turn, so a long task announces it once per turn. | **Fixed**: the mark is decorative and the turn no longer repeats the name, while the composer still names the agent; pinned by *the agent mark is decorative and does not repeat the agent name* in `web/workspace/test/conversation-ux.test.tsx` |
 
-Counts: 3 high, 16 medium, 9 low. Fifteen are fixed: findings 1, 2, 3, 20 and 21 in the first two passes, and 14, 17, 18, 19, 22, 23, 24, 25, 26 and 28 in the third. Twelve medium and one low finding remain queued below.
+Counts: 3 high, 16 medium, 9 low. Eighteen are fixed: findings 1, 2, 3, 20 and 21 in the first two passes, 14, 17, 18, 19, 22, 23, 24, 25, 26 and 28 in the third, and 4, 7 and 8 in the fourth. Nine medium and one low finding remain queued below.
 
 ## Fixed this round, with the reproduction
 
@@ -66,7 +66,7 @@ Each finding was reproduced on the tree before the code changed, and each reprod
    - After: `2 passed` in each.
    - Each shell is one `h1` and a shared `EmptyState` (icon, `h2` title "Not built yet", one muted line), which is also why the `EmptyState` title became an `h2` (finding 21). DESIGN.md §4 records the empty state and §5 the shells' place.
 
-Not proved this way, and said plainly: findings 4–13, 15, 16 and 27 are still findings from reading and token arithmetic only — no reproduction was written, because they need app views another worker is editing this round or a docs decision. The contrast numbers for findings 4 and 15 come from the same token maths as fix 1, but no test pins them.
+Not proved this way, and said plainly: findings 5, 6, 9–13, 15, 16 and 27 are still findings from reading and token arithmetic only — no reproduction was written, because they need app views another worker is editing this round or a docs decision. The contrast numbers for finding 15 come from the same token maths as fix 1, but no test pins it.
 
 ## Fixed in the third pass, with the reproduction
 
@@ -92,6 +92,20 @@ The four medium findings of this pass (14, 17, 18, 19) and the six low ones (22�
 | 28 | `pnpm vitest run test/conversation-ux.test.tsx -t "agent mark is decorative"` | `expected 'Loft' to be ''` | `1 passed` |
 
 The tests assert rendered class contracts: which radius tier resolved, which `ui-btn-*` variant an action carries, that the empty state is the shared `EmptyState` and the failure is a `role="alert"` `ErrorNotice`, that a focused heading does not suppress the shared ring, that the segmented indicator names only the properties it moves, that the stub-notice border uses the governed token, that no touched surface renders a 6/10/14 px padding or gap, and that the task and pane tabs share the same underline classes. The harness cannot compute styles, so the focus-ring test pins the absence of `outline-none` rather than measuring the ring, and the motion test pins the transition class contract rather than a frame.
+
+## Fixed in the fourth pass, with the reproduction
+
+The accessibility batch, findings 4 to 10. Each one started as a test that read the rendered DOM or the token values, failed on the tree before the fix, and is kept.
+
+Run from `web/workspace`; `pnpm typecheck` stays clean.
+
+| Finding | Check | Before | After |
+|---|---|---|---|
+| 4 | `pnpm vitest run test/a11y-contrast.test.tsx -t "highlight"` | `3 failed`; `the rail's secondary line uses ink-subtle on hover, light: expected 4.268078220569162 to be greater than or equal to 4.5` (and the same for the skill description and the delivered file's kind) | `3 passed` |
+| 7 | `pnpm vitest run test/a11y-headings.test.tsx -t "page heading"` | `3 failed`; `h1 headings [{"level":1,"text":"Q3 sales summary"},{"level":1,"text":"What should we work on?"}]` | `3 passed` |
+| 8 | `pnpm vitest run test/a11y-headings.test.tsx -t "heading"` | `2 failed`; `expected [ { level: 3, text: 'Report' }, … ] to deeply equal [ { level: 2, text: 'Report' }, … ]`, `expected 3 to be less than or equal to 2` | `2 passed` |
+
+The contrast tests reuse the OKLCH conversion in [theme.test.ts](../../web/workspace/test/theme.test.ts), now shared through [test/tokens.ts](../../web/workspace/test/tokens.ts), and resolve the `text-*` class the rendered element actually carries to a token before measuring it on the `hover` fill: the rail's secondary line, a skill's description and a delivered file's kind. The heading tests read `role="heading"` and assert one `h1` for Welcome, Settings and Connectors, none for an open task, and no skipped level in a turn's headings.
 
 ## Fixed in `web/shared`, first pass
 
@@ -133,11 +147,8 @@ Medium, in the order they cost the most:
 
 | # | Where it would change | Finding |
 |---|---|---|
-| 4 | `views/sidebar.tsx`, `views/tools-menu.tsx`, `views/conversation.tsx` | `ink-subtle` as secondary copy inside rows that highlight to `hover` (4.27:1 Light). The shared rows are fixed; these three are not. |
 | 5 | `views/cards.tsx` | Question choices use `aria-pressed` instead of a `@ui-sdk/solid/radio` group. |
 | 6 | `views/connectors.tsx`, `views/settings.tsx`, `views/conversation.tsx`, `views/file-preview.tsx` | No live region for connector state, sign-in state, `Copied`/`Couldn't copy`, upload count. |
-| 7 | `views/main-tabs.tsx`, `views/conversation.tsx`, `views/settings.tsx`, `views/connectors.tsx` | Two `h1` on screen at once. |
-| 8 | `views/conversation.tsx`, `views/rich-text.tsx` | `h3` with no `h2`; every Markdown heading flattened to `h3`. |
 | 9 | `views/main-tabs.tsx` | File-tab close button is `tabindex="-1"`, 20 px, invisible until hover. |
 | 10 | `views/conversation.tsx`, `views/cards.tsx` | Focus is lost when an approval folds or a question minimises. |
 | 11 | shared sizes, `views/conversation.tsx`, `views/main-tabs.tsx`, `views/connectors.tsx` | 20–28 px touch targets; the 44 px rule only covers the collapsed approval row. |

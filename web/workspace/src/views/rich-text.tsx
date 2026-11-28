@@ -1,10 +1,12 @@
+import { Dynamic } from "@solidjs/web"
 import { For, Match, Show, Switch } from "solid-js"
 
 type Inline = { readonly kind: "text" | "strong" | "code"; readonly value: string }
+type HeadingLevel = 2 | 3 | 4
 type Block =
   | { readonly kind: "p"; readonly lines: readonly string[] }
   | { readonly kind: "ul"; readonly items: readonly string[] }
-  | { readonly kind: "h"; readonly text: string }
+  | { readonly kind: "h"; readonly level: HeadingLevel; readonly text: string }
 
 export function parseInline(source: string): Inline[] {
   const out: Inline[] = []
@@ -26,8 +28,9 @@ export function parseBlocks(source: string): Block[] {
   for (const chunk of source.split(/\n{2,}/)) {
     const lines = chunk.split("\n").filter((line) => line.trim() !== "")
     if (lines.length === 0) continue
+    const heading = lines.length === 1 ? /^(#{1,3}) /.exec(lines[0] ?? "") : null
     if (lines.every((line) => /^\s*[-*] /.test(line))) blocks.push({ kind: "ul", items: lines.map((line) => line.replace(/^\s*[-*] /, "")) })
-    else if (lines.length === 1 && /^#{1,3} /.test(lines[0] ?? "")) blocks.push({ kind: "h", text: (lines[0] ?? "").replace(/^#{1,3} /, "") })
+    else if (heading) blocks.push({ kind: "h", level: ((heading[1]?.length ?? 1) + 1) as HeadingLevel, text: (lines[0] ?? "").replace(/^#{1,3} /, "") })
     else blocks.push({ kind: "p", lines })
   }
   return blocks
@@ -57,7 +60,11 @@ export function RichText(props: { source: string }) {
         {(block) => (
           <Switch>
             <Match when={block.kind === "h" && block}>
-              {(b) => <h3 class="text-base font-semibold">{b().text}</h3>}
+              {(b) => (
+                <Dynamic component={`h${b().level}`} class="text-base font-semibold">
+                  {b().text}
+                </Dynamic>
+              )}
             </Match>
             <Match when={block.kind === "ul" && block}>
               {(b) => (
