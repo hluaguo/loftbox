@@ -1187,8 +1187,19 @@ func (h *hostCheck) checkSuspend(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	if wakeCode != http.StatusForbidden {
-		return fmt.Errorf("suspended tenant /api/wake status = %d, want 403", wakeCode)
+	if wakeCode != http.StatusUnauthorized {
+		return fmt.Errorf("suspended tenant stale-session /api/wake status = %d, want 401", wakeCode)
+	}
+	suspendedLogin, err := newDevSession()
+	if err != nil {
+		return err
+	}
+	loginCode, err := suspendedLogin.login(ctx, "bob@loftbox.test", devPassword)
+	if err != nil {
+		return err
+	}
+	if loginCode != http.StatusForbidden {
+		return fmt.Errorf("suspended tenant login status = %d, want 403", loginCode)
 	}
 	if _, code, err := h.admin.doText(ctx, h.admin.client, http.MethodPost, devPortalURL+"/api/admin/tenants/"+string(h.bob.id)+"/resume", nil, nil); err != nil || code >= 300 {
 		return fmt.Errorf("resume bob: code=%d err=%w", code, err)
@@ -1198,6 +1209,9 @@ func (h *hostCheck) checkSuspend(ctx context.Context) error {
 	}
 	if k.Disabled {
 		return errors.New("resumed tenant gateway key stayed disabled")
+	}
+	if h.bob, err = h.signedInSession(ctx, "bob@loftbox.test", portal.RoleUser); err != nil {
+		return fmt.Errorf("re-sign in resumed bob: %w", err)
 	}
 	return nil
 }
