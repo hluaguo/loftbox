@@ -69,3 +69,31 @@ func TestRequestLogSinceBeyondMilliseconds(t *testing.T) {
 		t.Fatalf("a since after every row returned %d rows: %s", len(kept), body)
 	}
 }
+
+func TestDefaultsRefuseAnUnpricedHostedTool(t *testing.T) {
+	h := newHarness(t)
+	_, before := h.do(h.control, "GET", "/control/defaults", h.admin, nil)
+	defaults := func(tools []string) map[string]any {
+		return map[string]any{"models": []string{"stub-completions"}, "allowedHostedTools": tools, "budgetUsd": 10.0, "hourlyLimitUsd": 0.0, "budgetReset": "monthly", "rpm": 600}
+	}
+	resp, body := h.do(h.control, "PUT", "/control/defaults", h.admin, defaults([]string{"web_search"}))
+	if resp.StatusCode != http.StatusBadRequest || !strings.Contains(string(body), "requires a price") {
+		t.Fatalf("an unpriced default hosted tool: %d %s", resp.StatusCode, body)
+	}
+	if _, after := h.do(h.control, "GET", "/control/defaults", h.admin, nil); string(after) != string(before) {
+		t.Fatalf("a refused default changed the stored defaults:\nwas %s\nnow %s", before, after)
+	}
+	if resp, body := h.do(h.control, "PUT", "/control/hosted-tools/web_search", h.admin, map[string]any{"priceUsd": 0.02}); resp.StatusCode != http.StatusOK {
+		t.Fatalf("price the tool: %d %s", resp.StatusCode, body)
+	}
+	if resp, body := h.do(h.control, "PUT", "/control/defaults", h.admin, defaults([]string{"web_search"})); resp.StatusCode != http.StatusOK {
+		t.Fatalf("a priced default hosted tool: %d %s", resp.StatusCode, body)
+	}
+	resp, body = h.do(h.control, "GET", "/control/defaults", h.admin, nil)
+	if resp.StatusCode != http.StatusOK || !strings.Contains(string(body), `"allowedHostedTools":["web_search"]`) {
+		t.Fatalf("priced default hosted tool not stored: %d %s", resp.StatusCode, body)
+	}
+	if resp, body := h.do(h.control, "PUT", "/control/defaults", h.admin, defaults([]string{"code_execution"})); resp.StatusCode != http.StatusBadRequest {
+		t.Fatalf("an unpriced default after a priced one: %d %s", resp.StatusCode, body)
+	}
+}

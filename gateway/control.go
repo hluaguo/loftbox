@@ -532,6 +532,17 @@ func (g *Gateway) putDefaults(w http.ResponseWriter, r *http.Request) {
 		httpx.Error(w, http.StatusBadRequest, err.Error())
 		return
 	}
+	prices, err := g.toolPrices(r.Context())
+	if err != nil {
+		httpx.Error(w, http.StatusInternalServerError, "hosted tool prices unavailable")
+		return
+	}
+	for _, tool := range d.AllowedHostedTools {
+		if _, ok := prices[tool]; !ok {
+			httpx.Error(w, http.StatusBadRequest, "hosted tool "+string(tool)+" requires a price before it can be allowed")
+			return
+		}
+	}
 	if err := g.store.PutSetting(r.Context(), settingDefaults, d, false); err != nil {
 		httpx.Error(w, http.StatusInternalServerError, "save failed")
 		return
