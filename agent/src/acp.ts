@@ -83,6 +83,7 @@ export function createAcpApp(opts: AcpServerOptions): { app: AgentApp; mcp: McpR
       }
       await mcp.attach(session.id, params.mcpServers ?? [], params.cwd || opts.workspaceDir);
       const history = opts.store.messages(session.id);
+      const recordedCalls = new Map(opts.store.toolCalls(session.id).map((c) => [c.callId, c.status]));
       for (const item of history) {
         const msg = item.message;
         if (msg.role === "user") {
@@ -122,7 +123,7 @@ export function createAcpApp(opts: AcpServerOptions): { app: AgentApp; mcp: McpR
                   sessionUpdate: "tool_call",
                   toolCallId: tc.id,
                   title: tc.name,
-                  status: "in_progress",
+                  status: replayStatus(recordedCalls.get(tc.id)),
                   rawInput: tc.arguments,
                 },
               });
@@ -349,6 +350,10 @@ export async function serveAcp(opts: AcpServerOptions): Promise<void> {
   const conn = app.connect(stream);
   await conn.closed;
   mcp.closeAll();
+}
+
+function replayStatus(status: string | undefined): "completed" | "failed" {
+  return status === "done" ? "completed" : "failed";
 }
 
 function turnFailure(err: unknown): RequestError {

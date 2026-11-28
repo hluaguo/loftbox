@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 
 import { client, PROTOCOL_VERSION, type SessionNotification } from "@agentclientprotocol/sdk";
-import { fauxAssistantMessage, fauxToolCall } from "@earendil-works/pi-ai";
+import { fauxAssistantMessage, fauxText, fauxToolCall } from "@earendil-works/pi-ai";
 
 import { acpHarness } from "./helpers.ts";
 
@@ -200,6 +200,61 @@ test("session/load replays a turn in history order", { timeout: 30_000 }, async 
     assert.deepEqual(
       replayed.flatMap((r) => (r.update.sessionUpdate === "tool_call_update" ? [r.update.status] : [])),
       ["completed"],
+    );
+  } finally {
+    h.close();
+  }
+});
+
+test("a cancel during argument streaming leaves nothing stuck in_progress on load", { timeout: 60_000 }, async () => {
+  const h = await acpHarness({ tokensPerSecond: 400 });
+  let sessionId = "";
+  let firstChunk: () => void = () => undefined;
+  const streaming = new Promise<void>((resolve) => {
+    firstChunk = resolve;
+  });
+  const writer = client({ name: "cancel-in-arguments" }).onNotification("session/update", ({ params }: { params: SessionNotification }) => {
+    if (params.update.sessionUpdate === "agent_message_chunk") firstChunk();
+  });
+  try {
+    const args = { action: "write", path: "big.txt", content: "x".repeat(7800) };
+    h.faux.setResponses([fauxAssistantMessage([fauxText("ok"), fauxToolCall("fs", args)], { stopReason: "toolUse" }), fauxAssistantMessage("done")]);
+    await writer.connectWith(h.app, async (ctx) => {
+      await ctx.request("initialize", initializeParams);
+      const created = await ctx.request("session/new", { cwd: h.workspaceDir, mcpServers: [] });
+      sessionId = created.sessionId;
+      await ctx.request("session/set_config_option", { sessionId, configId: "mode", value: "auto" });
+      const prompt = ctx.request("session/prompt", { sessionId, prompt: [{ type: "text", text: "write a big file" }] });
+      await streaming;
+      await new Promise((resolve) => setTimeout(resolve, 300));
+      await ctx.notify("session/cancel", { sessionId });
+      assert.equal((await prompt).stopReason, "cancelled");
+    });
+
+    const stored = h.store.messages(sessionId).map((m) => m.message);
+    const aborted = stored.filter((m) => m.role === "assistant").at(-1);
+    assert.equal(aborted?.role === "assistant" ? aborted.stopReason : "", "aborted");
+    assert.equal(
+      aborted?.role === "assistant" ? aborted.content.filter((b) => b.type === "toolCall").length : 0,
+      1,
+      "the aborted reply must carry a partial tool call",
+    );
+    assert.equal(stored.filter((m) => m.role === "toolResult").length, 0);
+
+    const replayed: SessionNotification[] = [];
+    const reader = client({ name: "reload-after-cancel" }).onNotification("session/update", ({ params }: { params: SessionNotification }) => {
+      replayed.push(params);
+    });
+    await reader.connectWith(h.app, async (ctx) => {
+      await ctx.request("initialize", initializeParams);
+      await ctx.request("session/load", { sessionId, cwd: h.workspaceDir, mcpServers: [] });
+    });
+    const calls = replayed.flatMap((r) => (r.update.sessionUpdate === "tool_call" ? [r.update] : []));
+    assert.equal(calls.length, 1);
+    assert.equal(calls[0]?.status, "failed");
+    assert.deepEqual(
+      replayed.flatMap((r) => (r.update.sessionUpdate === "tool_call_update" ? [r.update.status] : [])),
+      [],
     );
   } finally {
     h.close();
