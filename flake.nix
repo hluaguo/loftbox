@@ -30,9 +30,11 @@
           hostVendorHash = "sha256-QN7RLA+X8sQPEBIFIoyWxQ3aDmkgL8NFaSr17j/pzyw=";
           goPackage = args: pkgs.callPackage ./nix/packages/go.nix ({ inherit loftbox-vet; } // args);
           web-workspace = pkgs.callPackage ./nix/packages/web-workspace.nix { };
+          web-portal = pkgs.callPackage ./nix/packages/web-portal.nix { };
+          web-admin = pkgs.callPackage ./nix/packages/web-admin.nix { };
         in
         {
-          inherit loftbox-vet web-workspace;
+          inherit loftbox-vet web-workspace web-portal web-admin;
           loftbox = goPackage {
             pname = "loftbox";
             dirs = [
@@ -43,6 +45,10 @@
             vendorHash = hostVendorHash;
             subPackages = [ "cmd/loftbox" ];
             testPackages = [ "./..." ];
+            webDist = {
+              "internal/host/portal/webdist/portal" = web-portal;
+              "internal/host/portal/webdist/admin" = web-admin;
+            };
           };
           loftdev = goPackage {
             pname = "loftdev";
@@ -135,6 +141,8 @@
             loftd
             loftdev
             web-workspace
+            web-portal
+            web-admin
             loft-agent
             loft-oxlint
             ;

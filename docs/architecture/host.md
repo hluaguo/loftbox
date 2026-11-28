@@ -13,7 +13,7 @@
 | `internal/host/portal/lifecycle.go` | VM manager: wake queue, bind, `awaitReady`, idle sweep, stop, release |
 | `internal/host/portal/store.go` | SQLite `portal.db`: tenants, sessions, events, enter codes, agent policy |
 | `internal/host/portal/admin.go`, `gatewayclient.go` | `/api/admin/*`, and the proxy to the gateway control API |
-| `internal/host/portal/webdist/` | placeholder pages until `web/portal` and `web/admin` exist |
+| `internal/host/portal/webdist/` | the `web/portal` and `web/admin` builds; the checked-in `index.html` placeholders stand in for a plain `go build` |
 | `internal/host/egressproxy/` | the proxy (see [network.md](network.md)) |
 | `internal/host/slotvm/slotvm.go` | QEMU argv for one slot |
 | `internal/shared/addr/` | slot arithmetic: TAP names, host and guest IPs, hostfwd, binds |
