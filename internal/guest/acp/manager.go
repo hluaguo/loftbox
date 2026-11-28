@@ -15,6 +15,7 @@ import (
 	"unicode/utf8"
 
 	"loftbox/internal/guest/setup"
+	"loftbox/internal/guest/vault"
 	"loftbox/internal/shared/clock"
 )
 
@@ -28,6 +29,7 @@ type Config struct {
 	Log          *slog.Logger
 	OnInput      func(time.Time)
 	OnBusy       func(bool)
+	Vault        VaultControl
 }
 
 type AgentStatus struct {
@@ -39,6 +41,8 @@ type AgentStatus struct {
 	Default     bool         `json:"default,omitempty"`
 	AuthMethods []AuthMethod `json:"authMethods,omitempty"`
 	NeedsSignIn bool         `json:"needsSignIn,omitempty"`
+	Vault       vault.State  `json:"vault,omitempty"`
+	VaultID     string       `json:"vaultId,omitempty"`
 }
 
 type SessionSummary struct {
@@ -73,6 +77,7 @@ type agentConn struct {
 	conn        *Conn
 	init        InitializeResult
 	needsSignIn bool
+	vaultMu     sync.Mutex
 }
 
 type agentSessKey struct {
@@ -161,6 +166,10 @@ func NewManager(ctx context.Context, cfg Config) (*Manager, error) {
 }
 
 func (m *Manager) Agents() []AgentStatus {
+	vaults := make(map[string]vault.State, len(m.order))
+	for _, name := range m.order {
+		vaults[name] = m.vaultState(m.agentConns[name])
+	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	out := make([]AgentStatus, 0, len(m.order))
@@ -168,6 +177,8 @@ func (m *Manager) Agents() []AgentStatus {
 		ac := m.agentConns[name]
 		_, err := os.Stat(ac.spec.Socket)
 		out = append(out, AgentStatus{
+			Vault:       vaults[name],
+			VaultID:     ac.spec.VaultID,
 			Name:        ac.spec.Name,
 			Label:       ac.spec.Label,
 			SignIn:      ac.spec.SignIn,
@@ -721,6 +732,10 @@ func (m *Manager) ensureConn(ctx context.Context, agentName string) (*Conn, Init
 		}
 	}
 	m.mu.Unlock()
+
+	if err := m.checkVault(ac); err != nil {
+		return nil, InitializeResult{}, err
+	}
 
 	var conn *Conn
 	onNotify := func(method string, params json.RawMessage) {

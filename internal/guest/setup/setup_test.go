@@ -113,7 +113,7 @@ func TestRunWritesGuestRuntime(t *testing.T) {
 			t.Errorf("user sign-in codex.env leaked %q:\n%s", banned, codexEnv)
 		}
 	}
-	for _, want := range []string{"CODEX_CONFIG={}\n", "HTTPS_PROXY=http://codex:codex-tok-2@gateway.internal:3128\n"} {
+	for _, want := range []string{"CODEX_CONFIG={}\n", "HTTPS_PROXY=http://codex:codex-tok-2@gateway.internal:3128\n", "HOME=" + filepath.Join(p.Run, "vault", "codex") + "\n"} {
 		if !strings.Contains(codexEnv, want) {
 			t.Errorf("codex.env missing %q:\n%s", want, codexEnv)
 		}
@@ -137,11 +137,11 @@ func TestRunWritesGuestRuntime(t *testing.T) {
 	for _, a := range ra.Agents {
 		switch a.Name {
 		case "codex":
-			if a.AuthSocket != filepath.Join(p.Run, "auth", "codex.sock") || len(a.SignInHosts) != 1 || a.SignInHosts[0] != "api.openai.com" {
+			if a.AuthSocket != filepath.Join(p.Run, "auth", "codex.sock") || len(a.SignInHosts) != 1 || a.SignInHosts[0] != "api.openai.com" || len(a.VaultID) != 32 {
 				t.Errorf("user sign-in runtime agent %+v", a)
 			}
 		case "loft":
-			if a.AuthSocket != "" || a.SignInHosts != nil {
+			if a.AuthSocket != "" || a.SignInHosts != nil || a.VaultID != "" {
 				t.Errorf("gateway runtime agent %+v", a)
 			}
 		}

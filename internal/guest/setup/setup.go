@@ -3,6 +3,8 @@ package setup
 import (
 	"bufio"
 	"bytes"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -72,6 +74,7 @@ type RuntimeAgent struct {
 	Socket      string   `json:"socket"`
 	AuthSocket  string   `json:"authSocket,omitempty"`
 	SignInHosts []string `json:"signInHosts,omitempty"`
+	VaultID     string   `json:"vaultId,omitempty"`
 }
 
 type RuntimeAgents struct {
@@ -382,9 +385,11 @@ func Run(p Paths, chown Owner) error {
 		{p.Run, 0o755, "root", "root"},
 		{filepath.Join(p.Run, "agents"), 0o755, "root", "root"},
 		{filepath.Join(p.Run, "auth"), 0o755, "root", "root"},
+		{filepath.Join(p.Run, "vault"), 0o755, "root", "root"},
 		{filepath.Join(p.State, "workspace"), 0o2770 | fs.ModeSetgid, "loft", "loftws"},
 		{filepath.Join(p.State, "sessions"), 0o700, "loftd", "loftd"},
 		{filepath.Join(p.State, "agents"), 0o755, "root", "root"},
+		{filepath.Join(p.State, "vault"), 0o711, "root", "root"},
 		{filepath.Join(p.State, "terminal"), 0o700, "loft", "loft"},
 		{p.NetworkDir, 0o755, "root", "root"},
 	} {
@@ -459,6 +464,11 @@ func Run(p Paths, chown Owner) error {
 		if a.SignIn == "user" {
 			ra.AuthSocket = filepath.Join(p.Run, "auth", a.Name+".sock")
 			ra.SignInHosts = a.SignInHosts
+			ra.VaultID = vaultID(id.Tenant, a.Name)
+			homeDir = filepath.Join(p.Run, "vault", a.Name)
+			if err := ensureDir(homeDir, 0o700, "root", "root", chown); err != nil {
+				return err
+			}
 		}
 		runtimeAgents.Agents = append(runtimeAgents.Agents, ra)
 		agentName := a.Name
@@ -534,6 +544,11 @@ func Run(p Paths, chown Owner) error {
 		return fmt.Errorf("actions log: %w", err)
 	}
 	return chown(actions, "loftd", "loftd")
+}
+
+func vaultID(t tenant.ID, agent string) string {
+	sum := sha256.Sum256([]byte(string(t) + "\x00" + agent))
+	return hex.EncodeToString(sum[:16])
 }
 
 type Loftd struct {

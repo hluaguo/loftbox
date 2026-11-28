@@ -26,6 +26,7 @@ type wsClientMsg struct {
 	Value     string             `json:"value,omitempty"`
 	MethodID  string             `json:"methodId,omitempty"`
 	Action    string             `json:"action,omitempty"`
+	Key       string             `json:"key,omitempty"`
 }
 
 func (m wsClientMsg) targetID() string {
@@ -85,6 +86,7 @@ type wsServerMsg struct {
 	MethodID      string             `json:"methodId,omitempty"`
 	OK            *bool              `json:"ok,omitempty"`
 	URL           string             `json:"url,omitempty"`
+	Code          string             `json:"code,omitempty"`
 }
 
 type wsSubscriber struct {
@@ -327,6 +329,10 @@ func (m *Manager) handleWSMessage(ctx context.Context, sub *wsSubscriber, req ws
 		if err := m.ResolveElicitation(req.RequestID, req.Action); err != nil {
 			sub.enqueue(wsServerMsg{Type: "error", Message: err.Error()})
 		}
+
+	case "vault.create", "vault.unlock", "vault.reset":
+		op, _ := vaultOp(req.Type)
+		m.vaultAsync(sub, op, req.Agent, req.Key)
 
 	default:
 		sub.enqueue(wsServerMsg{Type: "error", Message: "unknown message type"})

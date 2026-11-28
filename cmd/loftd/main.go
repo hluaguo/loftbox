@@ -5,6 +5,7 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"io"
 	"log/slog"
 	"net"
 	"os"
@@ -18,6 +19,7 @@ import (
 	"loftbox/internal/guest/mcpsrv"
 	"loftbox/internal/guest/pty"
 	"loftbox/internal/guest/setup"
+	"loftbox/internal/guest/vault"
 	"loftbox/internal/shared/addr"
 	"loftbox/internal/shared/clock"
 	"loftbox/internal/shared/confined"
@@ -26,7 +28,7 @@ import (
 
 func main() {
 	if len(os.Args) < 2 {
-		fmt.Fprintln(os.Stderr, "usage: loftd setup|serve|computer-mcp|pty [flags]")
+		fmt.Fprintln(os.Stderr, "usage: loftd setup|serve|computer-mcp|pty|vault [flags]")
 		os.Exit(2)
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
@@ -42,6 +44,8 @@ func main() {
 		err = runComputerMCP(ctx, os.Args[2:])
 	case "pty":
 		err = runPTY(ctx, os.Args[2:])
+	case "vault":
+		err = runVault(ctx, os.Args[2:])
 	default:
 		err = fmt.Errorf("unknown command %q", os.Args[1])
 	}
@@ -73,6 +77,23 @@ func runPTY(ctx context.Context, args []string) error {
 	return pty.Run(ctx, os.Stdin, os.Stdout, *shell)
 }
 
+func runVault(ctx context.Context, args []string) error {
+	fs := flag.NewFlagSet("vault", flag.ContinueOnError)
+	agents := fs.String("agents", "/run/loft/agents.json", "runtime agents written by loft-setup")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	sys, err := vault.NewSystem()
+	if err != nil {
+		return err
+	}
+	h := &vault.Helper{Paths: vault.DefaultPaths(), AgentsFile: *agents, System: sys}
+	return h.Serve(ctx, struct {
+		io.Reader
+		io.Writer
+	}{os.Stdin, os.Stdout})
+}
+
 func defaultShell() string {
 	if sh := os.Getenv("SHELL"); sh != "" {
 		return sh
@@ -92,6 +113,7 @@ func serve(ctx context.Context, log *slog.Logger, args []string) error {
 	state := fs.String("state", "/var/lib/loft", "tenant volume")
 	sessions := fs.String("sessions", "/var/lib/loft/sessions", "ACP sessions root")
 	term := fs.String("term", "/run/loft/terminal.sock", "terminal PTY unix socket")
+	vaultSock := fs.String("vault", "/run/loft/vault.sock", "vault helper unix socket")
 	self := fs.String("self", "", "path to loftd binary for computer-mcp")
 	cua := fs.String("cua", addr.Loopback(addr.CuaPort).URL(), "cua-computer-server URL")
 	socket := fs.String("vnc", "/run/loft/vnc.sock", "Xvnc unix socket")
@@ -154,6 +176,7 @@ func serve(ctx context.Context, log *slog.Logger, args []string) error {
 		Clock:    clock.Real{},
 		Log:      log,
 		OnInput:  control.Input,
+		Vault:    vault.Control{Paths: vault.DefaultPaths(), Client: vault.Client{Socket: *vaultSock}},
 	})
 	if err != nil {
 		return err
