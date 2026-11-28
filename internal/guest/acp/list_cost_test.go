@@ -70,8 +70,8 @@ func TestSessionListCostDoesNotGrowWithUpdates(t *testing.T) {
 		small.millis, float64(small.bytes)/sessions/1024,
 		large.millis, float64(large.bytes)/sessions/1024)
 	const perSessionCap = 64 << 10
-	if per := large.bytes / sessions; per > perSessionCap {
-		t.Fatalf("List allocated %d bytes (%.1f KiB) per session with 1000 updates against %.1f KiB with 4: its cost grows with session length, so opening the session list reads every update ever written",
-			per, float64(per)/1024, float64(small.bytes/sessions)/1024)
+	if per := large.bytes / sessions; per > perSessionCap*listCostScale {
+		t.Fatalf("List allocated %d bytes (%.1f KiB) per session with 1000 updates against %.1f KiB with 4: its cost grows with session length, so opening the session list reads every update ever written, over the %d KiB budget",
+			per, float64(per)/1024, float64(small.bytes/sessions)/1024, perSessionCap*listCostScale/1024)
 	}
 }

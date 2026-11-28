@@ -734,24 +734,22 @@ func (m *Manager) ensureConn(ctx context.Context, agentName string) (*Conn, Init
 		return nil, InitializeResult{}, err
 	}
 
-	var conn *Conn
-	onNotify := func(method string, params json.RawMessage) {
-		m.handleNotify(agentName, conn, method, params)
+	onNotify := func(c *Conn, method string, params json.RawMessage) {
+		m.handleNotify(agentName, c, method, params)
 	}
-	onRequest := func(rctx context.Context, method string, params json.RawMessage) (any, error) {
+	onRequest := func(rctx context.Context, c *Conn, method string, params json.RawMessage) (any, error) {
 		return m.handleRequest(rctx, agentName, method, params)
 	}
-	onClose := func(err error) {
-		m.handleConnClose(agentName, conn, err)
+	onClose := func(c *Conn, err error) {
+		m.handleConnClose(agentName, c, err)
 	}
 
 	dialCtx, cancel := context.WithTimeout(ctx, 15*time.Second)
 	defer cancel()
-	c, err := DialUnix(dialCtx, m.ctx, ac.spec.Socket, onNotify, onRequest, onClose)
+	conn, err := DialUnix(dialCtx, m.ctx, ac.spec.Socket, onNotify, onRequest, onClose)
 	if err != nil {
 		return nil, InitializeResult{}, err
 	}
-	conn = c
 
 	var initRes InitializeResult
 	caps := ClientCapabilities{
@@ -762,21 +760,21 @@ func (m *Manager) ensureConn(ctx context.Context, agentName string) (*Conn, Init
 	if ac.spec.SignIn == "user" {
 		caps.Elicitation = &ElicitationCapabilities{URL: &ElicitationURLCapabilities{}}
 	}
-	err = c.Call(dialCtx, "initialize", InitializeParams{
+	err = conn.Call(dialCtx, "initialize", InitializeParams{
 		ProtocolVersion:    ProtocolVersion,
 		ClientCapabilities: caps,
 		ClientInfo:         Implementation{Name: "loftd", Version: "1.0.0"},
 	}, &initRes)
 	if err != nil {
-		_ = c.Close()
+		_ = conn.Close()
 		return nil, InitializeResult{}, fmt.Errorf("initialize %s: %w", agentName, err)
 	}
 
 	m.mu.Lock()
-	ac.conn = c
+	ac.conn = conn
 	ac.init = initRes
 	m.mu.Unlock()
-	return c, initRes, nil
+	return conn, initRes, nil
 }
 
 func (m *Manager) handleNotify(agentName string, conn *Conn, method string, params json.RawMessage) {

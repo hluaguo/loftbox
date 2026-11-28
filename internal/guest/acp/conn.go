@@ -14,11 +14,11 @@ import (
 	"sync/atomic"
 )
 
-type NotifyFunc func(method string, params json.RawMessage)
+type NotifyFunc func(c *Conn, method string, params json.RawMessage)
 
-type RequestFunc func(ctx context.Context, method string, params json.RawMessage) (any, error)
+type RequestFunc func(ctx context.Context, c *Conn, method string, params json.RawMessage) (any, error)
 
-type CloseFunc func(err error)
+type CloseFunc func(c *Conn, err error)
 
 type rpcReply struct {
 	result json.RawMessage
@@ -192,7 +192,7 @@ func (c *Conn) readLoop() {
 	c.failAllPending(loopErr)
 	_ = c.Close()
 	if c.onClose != nil {
-		c.onClose(loopErr)
+		c.onClose(c, loopErr)
 	}
 }
 
@@ -208,7 +208,7 @@ func (c *Conn) dispatch(msg rpcMessage) {
 		}()
 	case msg.Method != "":
 		if c.onNotify != nil {
-			c.onNotify(msg.Method, msg.Params)
+			c.onNotify(c, msg.Method, msg.Params)
 		}
 	case hasID:
 		c.pendMu.Lock()
@@ -236,7 +236,7 @@ func (c *Conn) handleRequest(id json.RawMessage, method string, params json.RawM
 		})
 		return
 	}
-	res, err := c.onRequest(c.reqCtx, method, params)
+	res, err := c.onRequest(c.reqCtx, c, method, params)
 	if err != nil {
 		var rpcErr *RPCError
 		if !errors.As(err, &rpcErr) {
