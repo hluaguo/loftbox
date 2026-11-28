@@ -616,13 +616,13 @@ func (h *hostCheck) checkPiAIAndCaching(ctx context.Context) error {
 	script := fmt.Sprintf(`set -euo pipefail
 AGENT_BIN=$(command -v loft-agent || true)
 if [ -z "$AGENT_BIN" ]; then
-  AGENT_BIN=$(ls /nix/store/*loft-agent*/bin/loft-agent | head -n1)
+  AGENT_BIN=$(ls -d /nix/store/*-loft-agent-*/bin/loft-agent | head -n1)
 fi
 AGENT_REAL=$(readlink -f "$AGENT_BIN")
 NODE_BIN=$(grep -o '/nix/store/[^ "]*-nodejs-[^/"]*/bin/node' "$AGENT_REAL" | head -n1 || command -v node)
-PIAI_DIR="$(dirname "$(dirname "$AGENT_REAL")")/libexec/loft-agent"
+PIAI_DIR="$(dirname "$(dirname "$AGENT_REAL")")/lib/loft-agent"
 if [ ! -d "$PIAI_DIR/node_modules/@earendil-works/pi-ai" ]; then
-  PIAI_DIR=$(dirname "$(dirname "$(ls -d /nix/store/*loft-agent*/libexec/loft-agent/node_modules/@earendil-works/pi-ai | head -n1)")")
+  PIAI_DIR=$(ls -d /nix/store/*-loft-agent-*/lib/loft-agent | head -n1)
 fi
 export PIAI_DIR
 CHECK_REAL=%s "$NODE_BIN" --input-type=module - <<NODE
@@ -679,8 +679,11 @@ console.log(JSON.stringify({ ok: true, apis: [...seenApis] }));
 NODE`, realFlag)
 
 	out, rc, err := h.alice.termExec(ctx, script)
-	if err != nil || rc != 0 {
-		return fmt.Errorf("pi-ai gateway test rc=%d err=%w out=%s", rc, err, out)
+	if err != nil {
+		return fmt.Errorf("pi-ai gateway test: %w (out=%s)", err, out)
+	}
+	if rc != 0 {
+		return fmt.Errorf("pi-ai gateway test rc=%d out=%s", rc, out)
 	}
 	var piRes struct {
 		OK   bool     `json:"ok"`
