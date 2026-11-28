@@ -4,7 +4,7 @@ Multi-tenant AI agent workspaces on one KVM host, built from one Nix flake.
 
 Users sign in through an OIDC provider. Each gets their own QEMU MicroVM with an agent (`loft-agent`), a Chromium desktop the agent can drive, and a workspace that persists between sessions. Model traffic goes through one gateway that holds the provider keys and enforces per-user budgets; no provider credential ever enters a guest.
 
-The full specification is [PRODUCT.md](PRODUCT.md). Contributor and agent notes are in [AGENTS.md](AGENTS.md).
+The full specification is [PRODUCT.md](PRODUCT.md), which opens with the current status: the host, guest, gateway, egress proxy and agent are built, the workspace UI is a prototype against in-repo stubs, and the portal, admin and desktop apps are still to come. Design rules, architecture and infrastructure notes live in [`docs/`](docs/). Contributor and agent notes are in [AGENTS.md](AGENTS.md).
 
 ## Try it
 

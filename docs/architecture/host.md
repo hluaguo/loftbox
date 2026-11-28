@@ -1,0 +1,40 @@
+# Host
+
+`loftbox` is one static binary with six subcommands (`cmd/loftbox/main.go`): `portal`, `gateway`, `egress-proxy`, `stub-provider`, `secrets` and `qemu-args`. What it does is recorded in `PRODUCT.md` §2–§6, §9 and §11; this page maps the code behind it.
+
+## Code map
+
+| Path | Purpose |
+|---|---|
+| `internal/host/portal/server.go` | HTTP surface, `/auth` (Caddy `forward_auth`), cookies, routes |
+| `internal/host/portal/oidc.go` | discovery, PKCE (S256), nonce, token exchange, ID token verification |
+| `internal/host/portal/admission.go` | per-preset allow rules and roles |
+| `internal/host/portal/slots.go` | slot layout: tenant dirs, config share writes, `slots/<n>` symlinks |
+| `internal/host/portal/lifecycle.go` | VM manager: wake queue, bind, `awaitReady`, idle sweep, stop, release |
+| `internal/host/portal/store.go` | SQLite `portal.db`: tenants, sessions, events, enter codes, agent policy |
+| `internal/host/portal/admin.go`, `gatewayclient.go` | `/api/admin/*`, and the proxy to the gateway control API |
+| `internal/host/portal/webdist/` | placeholder pages until `web/portal` and `web/admin` exist |
+| `internal/host/egressproxy/` | the proxy (see [network.md](network.md)) |
+| `internal/host/slotvm/slotvm.go` | QEMU argv for one slot |
+| `internal/shared/addr/` | slot arithmetic: TAP names, host and guest IPs, hostfwd, binds |
+
+## Sign-in and the workspace cookie
+
+`PRODUCT.md` §3. `login` mints state, nonce and verifier and keeps them in an in-memory `pending` map (capped at 10000), binds them to the `loftbox_oidc` cookie, then redirects to the IdP. `callback` checks state against the cookie and the map, exchanges the code with the verifier, verifies signature, issuer, audience, expiry and nonce, then admits and upserts the tenant. Tenant ids come from `internal/shared/tenant` as `(issuer, sub)`; email is a display attribute only (P6).
+
+A first sign-in creates the tenant directory and its gateway key. The portal then sets `loftbox_session` on the portal origin and redirects to `<workspaceUrl>/_loftbox/enter?code=…`, a single-use code valid for 60 s, which `enter` redeems for `loftbox_ws` on the workspace origin. Every workspace request after that goes through `/auth`, which resolves the cookie to a slot and returns `X-Loftbox-Backend`, `X-Loftbox-Tenant` and `X-Loftbox-Key`.
+
+## Slots and VM lifecycle
+
+`PRODUCT.md` §4. State lives under `StateDir`: `tenants/<T>/{state.img,config/}` plus `slots/<n>/{state.img,config}`, symlinks the guest sees as its volume and read-only config share. On start, `manager.rebuild` reads each slot's symlink and unit state: a linked, active slot resumes as `starting`, anything else is stopped and unlinked, so the symlinks and systemd are the source of truth.
+
+`wake` queues the tenant, `dispatchLocked` binds the first free slot, and `awaitReady` polls `loftd /status` through the hostfwd port until `ready` or `ReadyTimeout`. `sweep` polls every bound slot, folds `lastInput` from the guest into `lastAction`, and stops the unit when the tenant is idle, no turn is in flight and no human holds the desktop. `stop` then releases the slot.
+
+## Traps
+
+- `manager.mu` is held across `bindLocked`, which issues gateway calls, writes the config share and starts the unit, and `freeSlotLocked` asks systemd about each slot. `/auth` takes the same mutex on every request, so a bind delays every other tenant's requests for its duration.
+- `/auth` answers 404 unless the request carries `X-Loftbox-Auth-Request: 1`, which only Caddy's `forward_auth` sets.
+- Mutating requests on the portal origin need a matching `Origin` or `Referer`. That same-origin check is the only CSRF defence on `/api/admin/*`; there are no tokens.
+- `randomToken` ignores the error from `rand.Read`. Session and enter-code entropy depends on it.
+- `Units`, `Imager` and `StatusProber` are interfaces so the portal tests run against fakes (`portal_test.go`, `admission_test.go`); slot wiring itself is tested in `internal/host/slotvm`.
+- `awaitReady` records a `running` event even when the VM was stopped or rebound while it waited.
