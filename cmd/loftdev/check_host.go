@@ -894,7 +894,7 @@ func (h *hostCheck) checkAgentPolicyAndEgress(ctx context.Context) error {
 		return err
 	}
 
-	rawAgents, err := h.env.output(ctx, h.env.root, "ssh", h.env.sshArgs("cat", fmt.Sprintf("/var/lib/loftbox/slots/slot-%d/config/agents.json", int(aliceSlot)))...)
+	rawAgents, err := h.env.output(ctx, h.env.root, "ssh", h.env.sshArgs("cat", fmt.Sprintf("/var/lib/loftbox/slots/%d/config/agents.json", int(aliceSlot)))...)
 	if err != nil {
 		return fmt.Errorf("read alice slot agents.json: %w", err)
 	}
