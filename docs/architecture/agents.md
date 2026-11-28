@@ -26,6 +26,8 @@ Each session log is JSONL: a header line carrying `{agent, agentSessionId, title
 
 `agent/src`: `main.ts` (the `acp` subcommand), `acp.ts` (protocol), `agent.ts` (the turn loop), `models.ts` (models from `LOFT_MODELS_FILE`), `store.ts` (`node:sqlite`), `tools/` (`shell`, `fs`, MCP), `confined/` (the only allowed path into `node:fs`). Provider wire formats, caching and thinking blocks are pi-ai's job; the loop, the prompt and the tools are first-party.
 
+A result from an MCP tool is refused above 1 MiB of text, or above 4 MiB of all content with image data counted as the base64 it arrives as: no content is truncated, the tool returns an error that states the measured size and tells the model to write the output to a file in the workspace and reference its path, and the turn continues. Without it `computer_screenshot` could put a multi-megabyte PNG in one `session/update`, and `loftd` reads lines with no cap.
+
 ## Adding an agent
 
 Set `services.loftbox.guest.agents.<name>` with `package`, `command`, `env`, `policy` and `signInHosts`; the operator decides what is installed, the admin decides at runtime which tenants may use it and how it signs in. The portal computes that agent's egress identity token at bind and writes `agents.json` into the config share, and `loft-setup` renders the env file. Profiles for Claude Code and Codex live in `examples/agents/`.
@@ -35,4 +37,4 @@ Set `services.loftbox.guest.agents.<name>` with `package`, `command`, `env`, `po
 - `busy` is an in-flight `session/prompt` call. An agent that never answers keeps `busy` true and the VM alive, because idle stop requires `busy=false`; `session/cancel` ends the turn only when the agent replies.
 - A connection close fails pending calls and clears `busy`, so a crashed agent recovers on the next use. A hung one does not.
 - `conn.go` reads lines with no size cap, and `ws.go` queues updates for a stalled browser tab with no cap.
-- Tool output is capped at 64 KiB by the agent's shell tool; the model can set a per-command timeout with no default ceiling.
+- Tool output is capped at 64 KiB by the agent's shell tool and at 256 KiB by an `fs` read, an MCP result over 1 MiB of text or 4 MiB of content is refused instead of truncated (`loft-agent` above), and the model can set a per-command timeout with no default ceiling.

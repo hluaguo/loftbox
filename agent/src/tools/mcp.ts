@@ -33,6 +33,9 @@ type McpCallResult = {
   isError?: boolean;
 };
 
+const textLimit = 1024 * 1024;
+const contentLimit = 4 * 1024 * 1024;
+
 export class McpClient {
   private readonly proc: StdioProcess;
   private readonly decoder = new StringDecoder("utf8");
@@ -253,5 +256,27 @@ function translateResult(res: McpCallResult): { content: (TextContent | ImageCon
     }
   }
   if (out.length === 0) out.push({ type: "text", text: "" });
+  const refused = refusalFor(out);
+  if (refused !== undefined) return { content: [{ type: "text", text: refused }], isError: true };
   return { content: out, isError: Boolean(res.isError) };
+}
+
+function refusalFor(blocks: readonly (TextContent | ImageContent)[]): string | undefined {
+  let text = 0;
+  let total = 0;
+  for (const block of blocks) {
+    const size = Buffer.byteLength(block.type === "text" ? block.text : block.data, "utf8");
+    total += size;
+    if (block.type === "text") text += size;
+  }
+  const overText = text > textLimit;
+  if (!overText && total <= contentLimit) return undefined;
+  const what = overText ? "text" : "content";
+  const size = mib(overText ? text : total);
+  const limit = mib(overText ? textLimit : contentLimit);
+  return `tool result refused: ${size} MiB of ${what} is over the ${limit} MiB limit for one result. Write the output to a file in the workspace with the fs or shell tool and reference that path instead.`;
+}
+
+function mib(bytes: number): string {
+  return (bytes / (1024 * 1024)).toFixed(1);
 }
