@@ -32,6 +32,7 @@ This file is the entry point: the project in one screen, the rules that bite, an
 - **Secrets never reach git or `/nix/store`** (P7). Use `loftdev secrets set`; never commit `.lab/`, `.lab-ssh/` or anything under `deploy/` with a secret in it.
 - **`PRODUCT.md` §1 (P1–P10) holds until changed there.** Changing one needs an explicit decision recorded in that table, and the static ones stay Nix assertions, `loftbox-vet` analyzers or `loft-oxlint` rules.
 - **A recurring mistake becomes a check, not prose:** an analyzer in `lint/vet/`, a `loftbox-guard` rule with a fixture in `lint/oxlint/test-rules.mjs`, a Go test, or a Nix assertion.
+- **A review finding is proved before it is fixed.** Reading the code is how a finding is found; it is not the evidence. Before a fix, reproduce it: a test that fails on the current tree, a measured number (contrast from the tokens, peak RSS, a `nix eval` value, a request that is accepted when it should be refused), or an `rg` count for a structural rule. The fix comes with the same reproduction failing before and passing after, and where possible the reproduction becomes a permanent check so it cannot come back.
 - **Keep diffs focused:** separate Nix, Go, agent, lint and dev-tooling commits.
 
 ## Commands
