@@ -36,7 +36,7 @@ func runLint(ctx context.Context, e *env, args []string) error {
 
 func jsPackages(e *env) []string {
 	var out []string
-	for _, dir := range []string{"agent"} {
+	for _, dir := range []string{"agent", "web/workspace"} {
 		if _, err := os.Stat(filepath.Join(e.root, dir, "package.json")); err == nil {
 			out = append(out, dir)
 		}
