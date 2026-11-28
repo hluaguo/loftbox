@@ -1,5 +1,6 @@
 import type { AvailableCommand, PermissionOption, PlanEntry, SessionConfigOption, ToolCallContent } from "@agentclientprotocol/sdk"
 import { useStickToBottom, useTimeout } from "@loftbox/shared/effects"
+import { Badge } from "@loftbox/shared/ui/badge"
 import { Button, IconButton } from "@loftbox/shared/ui/button"
 import { cls } from "@loftbox/shared/ui/cls"
 import { ErrorNotice } from "@loftbox/shared/ui/error-notice"
@@ -633,14 +634,19 @@ function Turn(props: {
   )
 }
 
-function PlanPill(props: { entries: readonly PlanEntry[] }) {
+function PlanPill(props: { entries: readonly PlanEntry[]; expired: boolean }) {
   const current = () => {
     const active = props.entries.findIndex((e) => e.status === "in_progress")
     return active >= 0 ? active : props.entries.findIndex((e) => e.status === "pending")
   }
   return (
     <Collapsible class="group/plan rounded-xl border border-line bg-raised">
-      <CollapsibleTrigger class="flex h-9 w-full items-center gap-2 rounded-xl px-3 text-start text-[13px] transition-colors hover:bg-hover motion-reduce:transition-none">
+      <CollapsibleTrigger
+        class={cls(
+          "flex h-9 w-full items-center gap-2 rounded-xl px-3 text-start text-[13px] transition-colors motion-reduce:transition-none",
+          !props.expired && "hover:bg-hover",
+        )}
+      >
         <Icon name="listChecks" class="size-3.5 text-ink-subtle" />
         <Show when={current() >= 0} fallback={<span class="font-medium text-ink">All {props.entries.length} steps done</span>}>
           <span class="shrink-0 font-medium text-ink">
@@ -648,9 +654,17 @@ function PlanPill(props: { entries: readonly PlanEntry[] }) {
           </span>
           <span class="min-w-0 truncate text-ink-muted">{props.entries[current()]?.content}</span>
         </Show>
+        <Show when={props.expired}>
+          <Badge tone="outline" size="xs" class="ms-auto">
+            Ended
+          </Badge>
+        </Show>
         <Icon
           name="chevronDown"
-          class="ms-auto size-3.5 rotate-180 text-ink-subtle transition-transform duration-150 group-data-open/plan:rotate-0 motion-reduce:transition-none"
+          class={cls(
+            "size-3.5 rotate-180 text-ink-subtle transition-transform duration-150 group-data-open/plan:rotate-0 motion-reduce:transition-none",
+            !props.expired && "ms-auto",
+          )}
         />
       </CollapsibleTrigger>
       <CollapsiblePanel>
@@ -664,7 +678,7 @@ function PlanPill(props: { entries: readonly PlanEntry[] }) {
                   </Match>
                   <Match when={entry.status === "in_progress"}>
                     <span class="grid size-3.5 place-items-center">
-                      <span class="size-2 animate-pulse rounded-full bg-accent motion-reduce:animate-none" />
+                      <span class={cls("size-2 rounded-full bg-accent", !props.expired && "animate-pulse motion-reduce:animate-none")} />
                     </span>
                   </Match>
                 </Switch>
@@ -1194,7 +1208,7 @@ export function Conversation(props: {
             onSendNow={props.onSendQueued}
           />
         </Show>
-        <Show when={props.running && props.view.plan}>{(entries) => <PlanPill entries={entries()} />}</Show>
+        <Show when={props.view.plan}>{(entries) => <PlanPill entries={entries()} expired={props.view.planExpired} />}</Show>
         <Show when={props.takeover}>
           <TakeoverBanner agent={props.agent} onHandBack={props.onHandBack} />
         </Show>

@@ -14,6 +14,8 @@ import { useSubscription } from "@loftbox/shared/effects"
 import { createStore } from "solid-js"
 import { admitUnread, type TaskStatus } from "./attention.ts"
 
+export type TurnEnd = "finished" | "cancelled" | "error"
+
 export type ToolCallState = ToolCall
 
 export type TimelineItem =
@@ -51,6 +53,7 @@ export type QueuedPrompt = Prompt & { readonly key: string }
 export type SessionView = {
   items: TimelineItem[]
   plan: PlanEntry[] | null
+  planExpired: boolean
   config: SessionConfigOption[]
   usage: SessionUsage | null
   running: boolean
@@ -149,7 +152,7 @@ function pendingCard(view: SessionView | undefined, kind: string): boolean {
 }
 
 export function emptyView(): SessionView {
-  return { items: [], plan: null, config: [], usage: null, running: false, queue: [], commands: [], outcomeUnknown: null }
+  return { items: [], plan: null, planExpired: false, config: [], usage: null, running: false, queue: [], commands: [], outcomeUnknown: null }
 }
 
 let keySeq = 0
@@ -246,9 +249,11 @@ export function applyUpdate(view: SessionView, update: SessionUpdate) {
     }
     case "plan":
       view.plan = update.entries.map((entry) => ({ ...entry }))
+      view.planExpired = false
       return
     case "plan_removed":
       view.plan = null
+      view.planExpired = false
       return
     case "config_option_update":
       view.config = update.configOptions.map((option) => ({ ...option }))
@@ -266,6 +271,13 @@ export function applyUpdate(view: SessionView, update: SessionUpdate) {
     default:
       return
   }
+}
+
+export function endTurn(view: SessionView, status: TurnEnd): void {
+  view.running = false
+  closePermissions(view)
+  if (view.plan !== null && view.plan.some((entry) => entry.status !== "completed")) view.planExpired = true
+  if (status === "cancelled") view.items.push({ kind: "stopped", key: nextKey("stopped"), at: Date.now() })
 }
 
 function closePermissions(view: SessionView) {
@@ -583,6 +595,7 @@ export function createWorkspace(channel: AcpChannel, keys: VaultKeys = createVau
           if (!created && previous) {
             v.items = []
             v.plan = null
+            v.planExpired = false
             v.usage = null
           }
           if (message.configOptions) v.config = message.configOptions.map((option) => ({ ...option }))
@@ -629,9 +642,7 @@ export function createWorkspace(channel: AcpChannel, keys: VaultKeys = createVau
             return
           }
           if (v) {
-            v.running = false
-            closePermissions(v)
-            if (message.status === "cancelled") v.items.push({ kind: "stopped", key: nextKey("stopped"), at: Date.now() })
+            endTurn(v, message.status)
             if (message.status === "error") {
               endTurnWithError(v, message.error ?? "The agent couldn't finish this turn.", message.stopReason)
             }
