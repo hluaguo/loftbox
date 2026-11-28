@@ -1,0 +1,34 @@
+# Network
+
+Four layers keep guests apart and let them out only through the gateway and the proxy: the guest's own nftables, the host's nftables, Caddy's auth hand-off, and the egress proxy. The behaviour is recorded in `PRODUCT.md` §5 and §6.1.
+
+## Guest interfaces
+
+| NIC | Address | Purpose |
+|---|---|---|
+| TAP | `10.77.<n+1>.2/24`, default route via `.1` | outbound: gateway `/v1` and the egress proxy |
+| SLiRP | `10.0.2.15/24`, no gateway, `restrict=on` | only so `hostfwd` reaches `loftd` on `:3080` |
+
+The guest has no nameserver. `loft-setup` writes `gateway.internal → 10.77.<n+1>.1`, and proxy-aware clients let the proxy resolve names, so DNS cannot be used to exfiltrate (P5).
+
+## Host firewall
+
+`nix/modules/host/default.nix` sets the NixOS firewall (TCP 80 and 443, plus SSH from `deploy.sshAllowFrom` and `3001`/`3128` on each TAP interface) and adds an `inet loftbox` table on top: traffic from `loft-s*` to port 80 is redirected to the gateway's inference port, the input chain accepts only `{3001, 3128}` on that slot's own host address and drops the rest, and both directions of `forward` are dropped. The internal listeners (portal, gateway control, hostfwd, metrics) bind `127.0.0.1`.
+
+## Caddy
+
+Both sites strip `X-Loftbox-*` from client requests first. The portal site proxies to `127.0.0.1:8090`. On the workspace site, `/_loftbox/*` goes to the portal and everything else runs `forward_auth` against the portal's `/auth` with `X-Loftbox-Auth-Request: 1`, copying `X-Loftbox-Backend`, `X-Loftbox-Tenant` and `X-Loftbox-Key`, then proxies to the backend with `flush_interval -1` so WebSockets and SSE pass through. Tenant content and `/admin` never share an origin (P8).
+
+## Egress proxy
+
+`internal/host/egressproxy`. Per request it resolves the tenant from the local TAP address and `slots/<n>/config/identity.json`, and the identity from `Proxy-Authorization`: `Basic <identity>:<HMAC(egress-identity.key, tenant + "\0" + identity)>`, which the proxy verifies without storing anything. Anything without valid credentials, such as Chromium, is identity `guest`.
+
+Policy decides in this order: deny `localhost` and single-label hosts, deny internal suffixes, allow an agent's `signInHosts` when that agent is on `user` sign-in, deny the model provider hosts, apply the admin rules (exact host or `*.` wildcard, optionally scoped to one identity), deny IP literals, then fall back to the mode (`denylist` allows, `allowlist` denies). The upstream is resolved by the proxy and refused if it lands in RFC 1918, `100.64.0.0/10`, link-local, loopback or one of the host's own addresses; only ports 80 and 443 are dialled. A `CONNECT` is tunnelled only after the TLS ClientHello's SNI equals the host that policy approved. Every decision, and every tunnel's byte counts, is one JSONL line in `/var/lib/loftbox/egress/audit.jsonl`.
+
+## Traps
+
+- Policy is polled from the gateway control API and fails closed: no policy, no traffic.
+- `Proxy-Authorization` is stripped before forwarding.
+- `*.example.com` matches subdomains, not `example.com`; add the bare host as its own rule.
+- The proxy re-reads `identity.json` and `agents.json` per request, so slot state is always current and always a file read.
+- Tunnels have no idle deadline after the handshake.

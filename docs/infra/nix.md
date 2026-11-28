@@ -1,0 +1,47 @@
+# Nix
+
+One flake builds the host binary, the guest binary, the agent, the linters, the web UIs and the two NixOS modules. `PRODUCT.md` §2, §10 and §12 record the relevant behaviour; this page is about how the build is wired and how to iterate without rebuilding the world.
+
+## Flake outputs
+
+| Output | Contents |
+|---|---|
+| `packages.<system>` | `loftbox`, `loftdev`, `loftd`, `loftbox-vet`, `loft-agent`, `loft-oxlint`, `cua-computer-server`; `default` is `loftbox` |
+| `devShells.<system>.default` | Go 1.27, Node 24, pnpm 12 |
+| `nixosModules` | `host`, `guest`, `targets.ssh`; `default` is `host` |
+| `nixosConfigurations` | `dev` (the qemu-vm host), `example-google`, `example-entra` |
+| `checks.<system>` | every package, the oxlint run over `web/` and `agent/`, and the `prices.json` pin check |
+
+## Packages
+
+`nix/packages/go.nix` is the shared Go builder: `buildGoModule` with `go_1_27`, `CGO_ENABLED=0`, stripped ldflags, and a `checkPhase` that runs `loftbox-vet -sandbox -C .` before `go test`. Each package passes its own `dirs`, `subPackages`, `testPackages` and `vendorHash`, so the source filter stays narrow:
+
+| Package | Sources |
+|---|---|
+| `loftbox` | `internal`, `gateway`, `cmd/loftbox` |
+| `loftdev` | `internal`, `gateway`, `cmd/loftdev` |
+| `loftd` | `internal/guest`, `internal/shared`, `cmd/loftd` |
+
+`webDist` is accepted but unused until the web apps exist; the source filter excludes `nix/` and `lint/` on purpose, so editing a module or a lint rule does not rebuild the guest.
+
+The other derivations:
+
+- `loft-agent.nix` fetches pnpm deps (`fetcherVersion = 5`), runs `pnpm typecheck` in `buildPhase`, `pnpm test` in `checkPhase`, and installs with `pnpm install --prod --offline`, wrapped around Node with `--disable-warning=ExperimentalWarning` and `NODE_ENV=production`.
+- `loft-oxlint.nix` carries the oxlint JS plugins, pinned so its hash is platform independent (`supportedArchitectures`).
+- `cua-computer-server.nix` pins the Python service the guest runs on loopback.
+- `loftbox-vet.nix` builds the analyzer binary used by `loftdev lint` and by every Go derivation's `checkPhase`.
+
+pnpm is pinned to 12.9.0 in each `packageManager`, matching nixpkgs `pnpm_12`; a newer global pnpm switches to the pinned one by itself. Lockfiles record pnpm itself under `packageManagerDependencies`.
+
+## Modules
+
+`nix/modules/host` declares `services.loftbox` and every host unit, `nix/modules/guest` builds the guest image, `nix/modules/targets` holds the SSH profile and the disko layout for deployment, plus the dev VM.
+
+Static invariants are assertions rather than prose. The host module asserts that RAM is never exactly 2048 MiB, that TAP names fit 15 characters, that the two origins differ, that at least one OIDC provider exists, that TLS files are set together, and that no OIDC secret path is inside `/nix/store`. The guest module asserts the four `RestrictSUIDSGID`/`PrivateTmp`/socket-ordering properties and validates agent names, `defaultAgent` and commands; [../architecture/guest.md](../architecture/guest.md) explains why each exists.
+
+## Iterating
+
+- The flake is git-filtered: `git add -N <new-file>` before `nix build`, or Nix reports "path is not tracked".
+- Evaluate first, build the derivation separately on a small builder: `nix eval --raw .#…drvPath`, then `nix build "$drv^out"`, one check per invocation, with `max-jobs = 1`.
+- One guest evaluation serves every slot (`microvm.vms.slot-N.evaluatedConfig`); per-slot drive, 9p and NIC args come from `loftbox qemu-args` at runtime, so slot wiring is tested in `internal/host/slotvm`, not in Nix.
+- `LOFTDEV_NIX` wraps every `nix` call `loftdev` makes, for building inside a container.

@@ -1,0 +1,38 @@
+# Agents
+
+Every agent speaks ACP v1 over stdio, and `loftd` is the only ACP client: the browser never talks to an agent, and an agent has no listener. The behaviour is recorded in `PRODUCT.md` §7.4, the protocol mapping in §7.5.
+
+## Process model
+
+The guest module declares one systemd socket per configured agent, `loft-agent-<name>.socket` on `/run/loft/agents/<name>.sock` (mode 0600, owner `loftd`, `Accept=yes`). Each connection starts `loft-agent-<name>@.service` as user `agent-<name>`, cwd `/var/lib/loft/workspace`, stdin and stdout the socket, stderr the journal. `loftd` opens one connection per agent on first use and multiplexes every session of that agent over it. If the process exits, in-flight turns fail and the next use reconnects.
+
+The environment comes from `/run/loft/agents/<name>.env`, rendered by `loft-setup`: the gateway URL and tenant key, `LOFT_MODELS_FILE`, `LOFT_DEFAULT_MODEL`, `LOFT_WORKSPACE`, and `HTTP_PROXY`/`HTTPS_PROXY` carrying that agent's egress identity token. Agent names are validated by a Nix assertion (`[a-z][a-z0-9-]{0,15}`, not `guest` or `terminal`), and `defaultAgent` must name one of them.
+
+## `loftd`'s client
+
+| Path | Purpose |
+|---|---|
+| `internal/guest/acp/conn.go` | newline-delimited JSON-RPC: pending calls by id, one goroutine per inbound request, close fails all pending |
+| `internal/guest/acp/manager.go` | agents, sessions, prompts, permissions, config options, authenticate, reconnect |
+| `internal/guest/acp/ws.go` | the browser bridge (`/acp/ws`) |
+| `internal/guest/acp/store.go` | session logs in `/var/lib/loft/sessions/<id>.jsonl` |
+| `internal/guest/acp/protocol.go` | ACP types |
+
+`initialize` declares `protocolVersion: 1` with the `fs` and `terminal` client capabilities off: agents read files and run commands themselves, in their own unit's sandbox. `session/new` sets `cwd` to the workspace and passes the computer MCP server as a stdio MCP server. `session/request_permission` is broadcast to every tab attached to the session and the first answer wins; with no tab attached it waits and the turn stays busy.
+
+Each session log starts with `{agent, title, created}` and then records prompts and `session/update` notifications, so history and reattach work for agents that cannot load sessions. `session/attach` replays the log and then streams live.
+
+## `loft-agent`
+
+`agent/src`: `main.ts` (the `acp` subcommand), `acp.ts` (protocol), `agent.ts` (the turn loop), `models.ts` (models from `LOFT_MODELS_FILE`), `store.ts` (`node:sqlite`), `tools/` (`shell`, `fs`, MCP), `confined/` (the only allowed path into `node:fs`). Provider wire formats, caching and thinking blocks are pi-ai's job; the loop, the prompt and the tools are first-party.
+
+## Adding an agent
+
+Set `services.loftbox.guest.agents.<name>` with `package`, `command`, `env`, `policy` and `signInHosts`; the operator decides what is installed, the admin decides at runtime which tenants may use it and how it signs in. The portal computes that agent's egress identity token at bind and writes `agents.json` into the config share, and `loft-setup` renders the env file. Profiles for Claude Code and Codex live in `examples/agents/`.
+
+## Traps
+
+- `busy` is an in-flight `session/prompt` call. An agent that never answers keeps `busy` true and the VM alive, because idle stop requires `busy=false`; `session/cancel` ends the turn only when the agent replies.
+- A connection close fails pending calls and clears `busy`, so a crashed agent recovers on the next use. A hung one does not.
+- `conn.go` reads lines with no size cap, and `ws.go` queues updates for a stalled browser tab with no cap.
+- Tool output is capped at 64 KiB by the agent's shell tool; the model can set a per-command timeout with no default ceiling.

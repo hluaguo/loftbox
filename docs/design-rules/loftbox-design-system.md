@@ -8,8 +8,8 @@ Navigation index, surface inventory, shared UI component map, and settled design
 
 | Document | Scope |
 | --- | --- |
-| [../../DESIGN.md](../../DESIGN.md) | Repo-root redirect pointer |
-| [DESIGN.md](DESIGN.md) | Authoritative visual, layer, typography, component, microcopy, and interaction rules |
+| [README.md](README.md) | Entry index: the task-by-task route into these documents |
+| [DESIGN.md](DESIGN.md) | The visual, layer, typography, component, microcopy, and interaction rules |
 | [token-decision-table.md](token-decision-table.md) | Semantic tokens, Light/Dark OKLCH values, pairings, and contrast/lint rules |
 | [cindy-study.md](cindy-study.md) | What Loftbox adopts, adapts, and leaves out from Cindy's UX, and why |
 | [../product-rules/PRINCIPLES.md](../product-rules/PRINCIPLES.md) | Product & UX principles, 7-question feature gate, Core vs. Skill vs. Plugin division |

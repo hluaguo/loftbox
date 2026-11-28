@@ -1,0 +1,30 @@
+# Architecture
+
+Where each part of Loftbox lives, how the parts talk to each other, and the traps that the spec does not spell out. `PRODUCT.md` §2–§7 records what the system does today; these pages map the code that does it.
+
+| Page | Covers |
+|---|---|
+| [host.md](host.md) | The host binary `loftbox`: portal, identity, slot binding, VM lifecycle, admin API |
+| [guest.md](guest.md) | `loftd`, `setup`, guest units and users, files, desktop, terminal, the Cua gate |
+| [gateway.md](gateway.md) | The pass-through gateway: served formats, request checks, metering, budgets, control API |
+| [network.md](network.md) | TAP and SLiRP, guest firewall, host nftables, Caddy, the egress proxy |
+| [agents.md](agents.md) | ACP: agent sockets, `loftd`'s client, sessions, `loft-agent` |
+| [web.md](web.md) | The web apps, `/acp/ws`, and the HTTP surface they use |
+
+## Repository map
+
+| Path | Contents |
+| --- | --- |
+| `cmd/loftbox`, `internal/host` | host binary: portal, egress proxy, slot QEMU args (`slotvm`) |
+| `cmd/loftd`, `internal/guest` | guest binary: loftd (workspace UI, ACP client, files, desktop, terminal, Cua gate and computer MCP), `setup` (tenant binding) |
+| `internal/shared` | addr, httpx, secret, tenant, confined, clock, metrics |
+| `gateway/` | headless pass-through proxy, budgets, `prices.json` (generated from pi-ai) |
+| `agent/` | `loft-agent`: the default ACP agent, Node 24 type stripping, no build step, `tsc` for typecheck only |
+| `web/` | pnpm workspace: `shared` (design system, API clients) and `workspace` (prototype UI) |
+| `lint/` | own Go module: `loftbox-vet`, `exemptions.json`; `lint/oxlint`: `loft-oxlint` |
+| `nix/modules/{host,guest,targets}`, `nix/packages` | NixOS modules and package derivations |
+| `examples/` | `dev` (Dex + stub provider), `google`, `entra` host configs |
+
+## Properties
+
+The table in `PRODUCT.md` §1 (P1–P10) holds until it is changed there. Changing one needs an explicit recorded decision. The static ones are Nix assertions, `loftbox-vet` analyzers or `loft-oxlint` rules; keep them that way rather than restating them here.
