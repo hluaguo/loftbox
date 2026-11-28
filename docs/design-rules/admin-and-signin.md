@@ -2,7 +2,7 @@
 
 What the two portal surfaces are and what the ACP sign-in card looks like. `PRODUCT.md` §3, §6 and §7.5 hold the behaviour; this page holds the look and the rules of response, plus the study behind the admin panel.
 
-Status: `web/portal` and `web/admin` are built in part. The portal serves the sign-in page, the signed-out and failure lines, and the wake page. The admin app is its shell with Tenants and Agents; Models & budgets, Egress and Activity sit in the rail disabled until their round. The agent card lives in Settings → Agent accounts ([workspace-pane-and-extensions.md](workspace-pane-and-extensions.md#navigation-and-settings-2026-11-28)).
+Status: `web/portal` and `web/admin` are built. The portal serves the sign-in page, the signed-out and failure lines, and the wake page. The admin app is its five-page shell: Tenants, Agents, Models & budgets, Egress and Activity, with no rail row disabled. The agent card lives in Settings → Agent accounts ([workspace-pane-and-extensions.md](workspace-pane-and-extensions.md#navigation-and-settings-2026-11-28)).
 
 ## The Bifrost study
 
@@ -87,3 +87,10 @@ The rule: show the provider's own sign-in step, not a form of ours.
 | `web/workspace/src/views/sign-in.tsx` | the provider-shaped card above |
 | `PRODUCT.md` §2.1, §6, §7.5 | what each surface does once it exists |
 | `DESIGN.md` §5 | the admin and sign-in shells beside the workspace one |
+| `web/admin/src/pages/models.tsx` (new) | Models & budgets: one table of the catalog with a price per million input and output edited in the cell, a defaults strip for the default budget and every hosted tool's price, and a row's sheet of per-tenant entitlements, budgets and limits saved with `PATCH /keys/{tenant}` |
+| `web/admin/src/pages/egress.tsx` (new) | Egress: the mode as one segmented control with one sentence below it, the rule table, a new rule added as a row in the table's foot, and removal asked in place with the host named |
+| `web/admin/src/pages/activity.tsx` (new) | Activity: one table for the chosen kind (requests, egress, VM events) behind a kind filter and a time range, each row opening its raw record in a sheet |
+| `web/admin/src/edit.tsx` (new) | `InlineAmount`: the value is a button, activation swaps in an input, Enter saves, Escape cancels, and a failed save keeps the old value with one line |
+| `web/admin/src/table.tsx` | an optional foot row for the in-place egress rule, and an open button only on the pages where a row opens a sheet |
+| `web/admin/src/shell.tsx`, `app.tsx`, `http.ts` | the three rail rows route, and the gateway and activity APIs behind them |
+| `PRODUCT.md` §2.1, §6 | the five pages that are built |
