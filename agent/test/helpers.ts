@@ -4,6 +4,7 @@ import path from "node:path";
 
 import { createModels, fauxProvider } from "@earendil-works/pi-ai";
 
+import { createAcpApp } from "../src/acp.ts";
 import { Agent, type AgentEvent } from "../src/agent.ts";
 import { Workspace } from "../src/confined/index.ts";
 import type { GatewayModel } from "../src/models.ts";
@@ -35,6 +36,22 @@ export async function harness(opts: { maxSteps?: number; compactAt?: number; kee
     ...(opts.keepRecent === undefined ? {} : { keepRecent: opts.keepRecent }),
   });
   return { agent, faux, store, workspace };
+}
+
+export async function acpHarness(opts: { maxSteps?: number } = {}) {
+  const dir = await tempDir("loft-acp-");
+  const workspaceDir = await tempDir("loft-acp-ws-");
+  const faux = fauxProvider({ provider: providerId, models: [{ id: "m1", contextWindow: 1000, maxTokens: 100 }] });
+  const models = createModels();
+  models.setProvider(faux.provider);
+  const store = new Store(path.join(dir, "agent.db"));
+  const agent = new Agent({ store, models, modelList, workspace: new Workspace(workspaceDir), ...(opts.maxSteps === undefined ? {} : { maxSteps: opts.maxSteps }) });
+  const { app, mcp } = createAcpApp({ agent, store, modelList, workspaceDir });
+  const close = () => {
+    mcp.closeAll();
+    store.close();
+  };
+  return { app, agent, store, faux, workspaceDir, dir, close };
 }
 
 export function collect(agent: Agent, id: string): AgentEvent[] {

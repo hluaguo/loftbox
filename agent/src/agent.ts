@@ -23,6 +23,7 @@ export type AgentEvent =
     }
   | { type: "usage"; usage: Usage; contextWindow: number }
   | { type: "max_steps"; limit: number }
+  | { type: "cancelled" }
   | { type: "error"; message: string };
 
 type Listener = (event: AgentEvent) => void;
@@ -206,14 +207,20 @@ export class Agent {
       this.record(id, reply);
       this.emit(id, { type: "usage", usage: this.opts.store.usage(id), contextWindow: model.contextWindow });
       const calls = reply.content.filter((b): b is ToolCall => b.type === "toolCall");
-      if (reply.stopReason === "aborted" || calls.length === 0) return;
+      if (reply.stopReason === "aborted" || calls.length === 0) {
+        if (signal.aborted) this.emit(id, { type: "cancelled" });
+        return;
+      }
       for (const call of calls) {
         const outcome = signal.aborted
           ? { content: [{ type: "text" as const, text: "cancelled by the user" }], isError: true }
           : await this.runTool(session, run, call);
         this.record(id, { role: "toolResult", toolCallId: call.id, toolName: call.name, content: outcome.content, isError: outcome.isError, timestamp: Date.now() });
       }
-      if (signal.aborted) return;
+      if (signal.aborted) {
+        this.emit(id, { type: "cancelled" });
+        return;
+      }
     }
     if (this.opts.maxSteps !== undefined) {
       this.emit(id, { type: "max_steps", limit: this.opts.maxSteps });

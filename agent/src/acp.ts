@@ -145,6 +145,9 @@ export function createAcpApp(opts: AcpServerOptions): { app: AgentApp; mcp: McpR
       };
     })
     .onRequest("session/set_config_option", async ({ params }) => {
+      if (opts.store.session(params.sessionId) === undefined) {
+        throw RequestError.resourceNotFound(`session ${params.sessionId} not found`);
+      }
       if (typeof params.value !== "string") {
         throw RequestError.invalidParams("expected string config value");
       }
@@ -196,6 +199,7 @@ export function createAcpApp(opts: AcpServerOptions): { app: AgentApp; mcp: McpR
       const startedCalls = new Set<string>();
       let turnError: string | undefined;
       let maxStepsHit = false;
+      let truncated = false;
       let cancelled = false;
 
       const pushUpdate = (update: SessionUpdate) => {
@@ -295,10 +299,12 @@ export function createAcpApp(opts: AcpServerOptions): { app: AgentApp; mcp: McpR
           });
         } else if (ev.type === "max_steps") {
           maxStepsHit = true;
+        } else if (ev.type === "cancelled") {
+          cancelled = true;
         } else if (ev.type === "error") {
           turnError = ev.message;
-        } else if (ev.type === "message" && ev.message.role === "assistant" && ev.message.stopReason === "aborted") {
-          cancelled = true;
+        } else if (ev.type === "message" && ev.message.role === "assistant" && ev.message.stopReason === "length") {
+          truncated = true;
         }
       });
 
@@ -322,6 +328,9 @@ export function createAcpApp(opts: AcpServerOptions): { app: AgentApp; mcp: McpR
       }
       if (maxStepsHit) {
         return { stopReason: "max_turn_requests" };
+      }
+      if (truncated) {
+        return { stopReason: "max_tokens" };
       }
       return { stopReason: "end_turn" };
     })
