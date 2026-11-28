@@ -62,6 +62,11 @@ func (Mkfs) Create(ctx context.Context, path string, mib int) error {
 	if err != nil {
 		return fmt.Errorf("create %s: %w", tmp, err)
 	}
+	if err := f.Chmod(0o660); err != nil {
+		f.Close()
+		os.Remove(tmp)
+		return fmt.Errorf("chmod %s: %w", tmp, err)
+	}
 	if err := f.Truncate(int64(mib) << 20); err != nil {
 		f.Close()
 		os.Remove(tmp)
