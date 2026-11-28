@@ -2,7 +2,7 @@
 
 What the two portal surfaces are and what the ACP sign-in card looks like. `PRODUCT.md` §3, §6 and §7.5 hold the behaviour; this page holds the look and the rules of response, plus the study behind the admin panel.
 
-Status: `web/portal` and `web/admin` are planned; both routes serve a placeholder page from `internal/host/portal/webdist/{portal,admin}` until their apps are built. The agent card exists in `web/workspace` and moves to Settings → Agent accounts with the navigation change in [workspace-pane-and-extensions.md](workspace-pane-and-extensions.md#navigation-and-settings-2026-11-28).
+Status: `web/portal` is built: the sign-in page, the signed-out and failure states, and the wake page. `web/admin` is planned; `/admin/*` serves a placeholder page from `internal/host/portal/webdist/admin` until its five pages are built. The agent card exists in `web/workspace` and moves to Settings → Agent accounts with the navigation change in [workspace-pane-and-extensions.md](workspace-pane-and-extensions.md#navigation-and-settings-2026-11-28).
 
 ## The Bifrost study
 
@@ -43,13 +43,23 @@ Presentation, in the voice of [DESIGN.md §7](DESIGN.md#7-voice--microcopy):
 
 ## Sign-in page (`web/portal`)
 
-The portal origin's only public screen, at `/` with `?signedout=1` after sign-out, and the `Provider unavailable` error after a failed discovery or exchange. It reads `/api/providers` and lists the configured providers; `/login?provider=<name>` starts the flow, and with one provider configured that row is the whole screen.
+The portal origin's only public screen, at `/` with `?signedout=1` after sign-out and `?error=<code>` after a failed sign-in. It reads `/api/providers` and lists the configured providers; `/login?provider=<name>` starts the flow, and with one provider configured that row is the whole screen. The page fetches nothing else. `/login` and `/callback` send every failure to `/?error=<code>` instead of a plain-text body, so the page can name the reason and keep the provider rows.
+
+| Code | Line on the page |
+|---|---|
+| `denied` | The identity provider refused the sign-in. |
+| `provider` | The sign-in provider didn't answer. |
+| `exchange` | Sign-in didn't finish at the identity provider. |
+| `refused` | Your account isn't allowed to use this workspace. |
+| `suspended` | Your workspace is suspended. |
+| `busy` | Too many sign-ins are in progress; wait a minute. |
+| `setup` | Your workspace couldn't be set up. |
 
 - **Signed out:** one centred column, the product mark, one sentence ("Sign in to open your workspace."), then one row per provider: the provider's name, its preset as a quiet second line only when more than one provider exists, and a chevron. No hero, no illustration, no marketing copy, no "Continue with" template repeated down the page.
-- **Signing in:** the chosen row becomes `Signing in…` with the spinner, the others dim and stop accepting input, and the page does not navigate.
-- **Signed in, workspace not ready:** the same column says what is happening (`Waking your workspace…`, `Starting your workspace…`) with the same spinner and no provider list. `loftd` readiness is polled through `/api/workspace`; the page leaves for the workspace origin when it can.
+- **Signing in:** the chosen row becomes `Signing in…` with the spinner, the others dim and stop accepting input, and the page hands off to `/login` without going to the workspace itself.
+- **Signed in, workspace not ready:** the same column says what is happening (`Waking your workspace…`, `Starting your workspace…`) with the same spinner and no provider list. The page at `/wake` posts `/api/wake` once, polls `/api/workspace` about once a second, and leaves for `/` when the workspace reports running so the portal performs its own redirect. A failed start says `Your workspace didn't start.` once and offers **Try again**, which wakes it again. Polling stops when the page is left.
 - **Signed out on purpose:** `You're signed out.` above the provider rows, once, and no toast.
-- **Refused or suspended:** one sentence naming the reason an admin can act on (`Your account isn't allowed to use this workspace.`), and the provider rows stay so the user can try another account.
+- **Refused or suspended:** one sentence naming the reason an admin can act on (the table above), and the provider rows stay so the user can try another account.
 - **Local sign-in is a provider.** `dex` (dev) or any local provider appears in the same list; there is no separate password form, because identity is `(issuer, sub)` (`PRODUCT.md` P6). Adding local accounts would be a product decision, not a layout one.
 
 ## Building blocks
@@ -70,7 +80,7 @@ The rule: show the provider's own sign-in step, not a form of ours.
 
 | Area | Change |
 |---|---|
-| `web/portal` (new) | Vite app: sign-in page, wake/progress, provider errors |
+| `web/portal` | Built the sign-in page (mark, sentence, provider rows, signed-out and failure lines), the wake page with its polling and **Try again**, and the `/?error=<code>` redirects from `/login` and `/callback` |
 | `web/admin` (new) | Vite app: shell and the five pages |
 | `nix/packages/web-portal.nix`, `web-admin.nix` (new), `flake.nix` | build both and embed them into `internal/host/portal/webdist/{portal,admin}` |
 | `web/workspace/src/views/sign-in.tsx` | the provider-shaped card above |
