@@ -5,6 +5,7 @@ Where each part of Loftbox lives, how the parts talk to each other, and the trap
 | Page | Covers |
 |---|---|
 | [host.md](host.md) | The host binary `loftbox`: portal, identity, slot binding, VM lifecycle, admin API |
+| [tenancy.md](tenancy.md) | What separates tenants on the host, the one group-readable credential a bound slot leaves, and the per-slot uid that closes it |
 | [guest.md](guest.md) | `loftd`, `setup`, guest units and users, files, desktop, terminal, the Cua gate |
 | [gateway.md](gateway.md) | The pass-through gateway: served formats, request checks, metering, budgets, control API |
 | [network.md](network.md) | TAP and SLiRP, guest firewall, host nftables, Caddy, the egress proxy |
