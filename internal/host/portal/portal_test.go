@@ -742,7 +742,10 @@ func TestWorkspaceLogoutIsPostOnlyAndSameOrigin(t *testing.T) {
 		t.Fatalf("GET /_loftbox/logout: %d", resp.StatusCode)
 	}
 	if resp := b.auth("GET"); resp.StatusCode != 200 {
-		t.Fatalf("GET /_loftbox/logout ended the session: %d", resp.StatusCode)
+		t.Fatalf("GET /_loftbox/logout ended the workspace session: %d", resp.StatusCode)
+	}
+	if resp, _ := b.get("http://loft.test/api/me"); resp.StatusCode != 200 {
+		t.Fatalf("GET /_loftbox/logout ended the portal session: %d", resp.StatusCode)
 	}
 	for _, origin := range []string{"", "http://evil.test"} {
 		resp, body := b.doBody(http.MethodPost, "http://ws.loft.test/_loftbox/logout", "", "Origin", origin)
@@ -914,6 +917,18 @@ func TestStoppedTenantKeepsNoCredentials(t *testing.T) {
 	firstKey := read("loftd.key")
 	if read("gateway.env") == "" {
 		t.Fatal("gateway.env is empty")
+	}
+	for _, name := range []string{"loftd.key", "gateway.env"} {
+		info, err := os.Stat(filepath.Join(config, name))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if perm := info.Mode().Perm(); perm != 0o640 {
+			t.Fatalf("%s is %o: group loftbox-vm reads it only while it is 0640", name, perm)
+		}
+	}
+	if info, err := os.Stat(config); err != nil || info.Mode().Perm() != 0o750 {
+		t.Fatalf("config directory: %v, %o", err, info.Mode().Perm())
 	}
 	if resp, body := b.post("/api/admin/tenants/" + string(id) + "/stop"); resp.StatusCode != http.StatusOK {
 		t.Fatalf("stop: %d %s", resp.StatusCode, body)

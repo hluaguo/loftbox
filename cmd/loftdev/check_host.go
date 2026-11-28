@@ -468,7 +468,7 @@ func (h *hostCheck) verifyAgentACPLifecycle(ctx context.Context, agentName strin
 }
 
 func (h *hostCheck) verifyAgentLoopbackProbe(ctx context.Context) error {
-	py := `import json, os, socket
+	py := `import http.client, json, os, socket
 res = {"ok": True, "failures": []}
 def fail(m):
     res["ok"] = False
@@ -479,6 +479,24 @@ try:
         fail("agent reached 127.0.0.1:8000")
 except OSError:
     pass
+
+try:
+    c = http.client.HTTPConnection("127.0.0.1", 8000, timeout=2)
+    c.request("GET", "/status")
+    fail("agent's GET http://127.0.0.1:8000/status was answered with %d" % c.getresponse().status)
+    c.close()
+except OSError:
+    pass
+
+try:
+    c = http.client.HTTPConnection("127.0.0.1", 8001, timeout=2)
+    c.request("GET", "/status")
+    status = c.getresponse().status
+    c.close()
+    if status != 200:
+        fail("gate GET /status answered %d, so the refusal on 8000 proves nothing" % status)
+except OSError as e:
+    fail("gate 127.0.0.1:8001 unreachable from the agent, so the refusal on 8000 proves nothing: %s" % e)
 
 for sock in ["/run/loft/agents/loft.sock", "/run/loft/agents/byok.sock", "/tmp/.X11-unix/X0", "/run/loft/desktop/vnc.sock"]:
     try:
