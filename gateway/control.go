@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"slices"
 	"strconv"
+	"strings"
 
 	"loftbox/internal/shared/httpx"
 	"loftbox/internal/shared/secret"
@@ -421,6 +422,10 @@ func (g *Gateway) putPrice(w http.ResponseWriter, r *http.Request) {
 	}
 	if m.Cost == nil || !g.providerConfigured(m.Provider) {
 		httpx.Error(w, http.StatusBadRequest, "a price needs a cost and a configured provider")
+		return
+	}
+	if g.carriesOperatorKey(m.Provider) && !g.operatorBaseURLs()[m.Provider][strings.TrimRight(m.BaseURL, "/")] {
+		httpx.Error(w, http.StatusBadRequest, "provider "+m.Provider+" holds a key: a model for it must use a base URL the operator configured")
 		return
 	}
 	if err := g.store.PutPrice(r.Context(), m); err != nil {

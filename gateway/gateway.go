@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"sync"
 	"time"
 
@@ -243,6 +244,30 @@ func (g *Gateway) invalidate() {
 
 func (g *Gateway) providerConfigured(name string) bool {
 	return slices.ContainsFunc(g.providers, func(p Provider) bool { return p.Name == name })
+}
+
+func (g *Gateway) operatorBaseURLs() map[string]map[string]bool {
+	out := map[string]map[string]bool{}
+	add := func(provider, baseURL string) {
+		if out[provider] == nil {
+			out[provider] = map[string]bool{}
+		}
+		out[provider][strings.TrimRight(baseURL, "/")] = true
+	}
+	for _, m := range g.prices.Models {
+		add(m.Provider, m.BaseURL)
+	}
+	for _, p := range g.providers {
+		for _, m := range p.Models {
+			add(p.Name, m.BaseURL)
+		}
+	}
+	return out
+}
+
+func (g *Gateway) carriesOperatorKey(provider string) bool {
+	up, ok := g.keys[provider]
+	return ok && !up.keyless
 }
 
 func (g *Gateway) defaults(ctx context.Context) (Defaults, error) {

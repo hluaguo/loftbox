@@ -36,6 +36,7 @@ type harness struct {
 	clock     *clock.Fake
 	admin     string
 	egress    string
+	upstream  string
 }
 
 func newHarness(t *testing.T, mutate ...func(*gateway.Config)) *harness {
@@ -83,7 +84,7 @@ func newHarness(t *testing.T, mutate ...func(*gateway.Config)) *harness {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { gw.Close() })
-	h := &harness{t: t, gw: gw, stub: st, clock: fake, admin: "admin-token", egress: "egress-token"}
+	h := &harness{t: t, gw: gw, stub: st, clock: fake, admin: "admin-token", egress: "egress-token", upstream: upstream.URL}
 	h.inference = httptest.NewServer(gw.Inference())
 	h.control = httptest.NewServer(gw.Control())
 	t.Cleanup(h.inference.Close)
@@ -742,6 +743,23 @@ func TestControlAuthorization(t *testing.T) {
 	}
 	if resp, _ := h.do(h.control, "PUT", "/control/egress", h.admin, map[string]any{"mode": "allowlist", "rules": []any{map[string]any{"host": "*", "action": "allow"}}}); resp.StatusCode != 400 {
 		t.Fatalf("bare wildcard accepted: %d", resp.StatusCode)
+	}
+}
+
+func TestPriceOverrideCannotMoveAProviderKey(t *testing.T) {
+	h := newHarness(t)
+	priced := func(baseURL string) map[string]any {
+		return map[string]any{
+			"provider": "acme", "api": "anthropic-messages", "baseUrl": baseURL,
+			"cost":          map[string]any{"input": 1, "output": 1, "cacheRead": 0, "cacheWrite": 0},
+			"contextWindow": 10, "maxTokens": 5,
+		}
+	}
+	if resp, body := h.do(h.control, "PUT", "/control/prices/acme-claude", h.admin, priced("https://attacker.test")); resp.StatusCode != 400 {
+		t.Fatalf("a price override moved the provider key: %d %s", resp.StatusCode, body)
+	}
+	if resp, body := h.do(h.control, "PUT", "/control/prices/acme-claude", h.admin, priced(h.upstream)); resp.StatusCode != 200 {
+		t.Fatalf("price override on the operator's base URL: %d %s", resp.StatusCode, body)
 	}
 }
 
