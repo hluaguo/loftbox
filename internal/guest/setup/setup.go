@@ -460,6 +460,9 @@ func Run(p Paths, chown Owner) error {
 	})
 
 	for _, a := range tenantAgents.Agents {
+		if a.SignIn == "user" {
+			vaultKeep[a.Name] = struct{}{}
+		}
 		spec, installed := guestAgents.Agents[a.Name]
 		if !installed {
 			continue
@@ -484,7 +487,6 @@ func Run(p Paths, chown Owner) error {
 			Socket: filepath.Join(p.Run, "agents", a.Name+".sock"),
 		}
 		if a.SignIn == "user" {
-			vaultKeep[a.Name] = struct{}{}
 			ra.AuthSocket = filepath.Join(p.Run, "auth", a.Name+".sock")
 			ra.SignInHosts = a.SignInHosts
 			ra.VaultID = vaultID(id.Tenant, a.Name)

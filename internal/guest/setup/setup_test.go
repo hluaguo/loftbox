@@ -264,11 +264,16 @@ func writeFile(t *testing.T, path, body string) {
 
 func vaultFixture(t *testing.T) setup.Paths {
 	t.Helper()
+	return vaultFixtureWith(t,
+		`{"defaultAgent":"kept","terminal":{"egressToken":"term-tok-9"},"agents":[`+
+			`{"name":"kept","label":"Kept","signIn":"user","signInHosts":["api.openai.com"],"egressToken":"kept-tok"},`+
+			`{"name":"legacy","label":"Legacy","signIn":"gateway","signInHosts":[],"egressToken":"legacy-tok"}]}`,
+		`{"defaultAgent":"kept","agents":{"kept":{"label":"Kept","userEnv":{}},"legacy":{"label":"Legacy","env":{"NO_BROWSER":"1"},"userEnv":{}}}}`)
+}
+
+func vaultFixtureWith(t *testing.T, tenantAgents, guestAgents string) setup.Paths {
+	t.Helper()
 	p := fixture(t, 3, 3)
-	tenantAgents := `{"defaultAgent":"kept","terminal":{"egressToken":"term-tok-9"},"agents":[` +
-		`{"name":"kept","label":"Kept","signIn":"user","signInHosts":["api.openai.com"],"egressToken":"kept-tok"},` +
-		`{"name":"legacy","label":"Legacy","signIn":"gateway","signInHosts":[],"egressToken":"legacy-tok"}]}`
-	guestAgents := `{"defaultAgent":"kept","agents":{"kept":{"label":"Kept","userEnv":{}},"legacy":{"label":"Legacy","env":{"NO_BROWSER":"1"},"userEnv":{}}}}`
 	writeFile(t, filepath.Join(p.Config, "agents.json"), tenantAgents)
 	writeFile(t, p.GuestAgents, guestAgents)
 	return p
@@ -285,6 +290,32 @@ func TestRunRemovesVaultsForAgentsOffUserSignIn(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(vaultDir, "kept.luks")); err != nil {
 		t.Fatalf("user sign-in vault removed: %v", err)
+	}
+	for _, name := range []string{"gone", "legacy"} {
+		if _, err := os.Stat(filepath.Join(vaultDir, name+".luks")); !errors.Is(err, fs.ErrNotExist) {
+			t.Fatalf("%s.luks still there: %v", name, err)
+		}
+	}
+}
+
+func TestRunKeepsVaultOfUserAgentWithoutPackage(t *testing.T) {
+	p := vaultFixtureWith(t,
+		`{"defaultAgent":"kept","terminal":{"egressToken":"term-tok-9"},"agents":[`+
+			`{"name":"kept","label":"Kept","signIn":"user","signInHosts":["api.openai.com"],"egressToken":"kept-tok"},`+
+			`{"name":"pending","label":"Pending","signIn":"user","signInHosts":[],"egressToken":"pending-tok"},`+
+			`{"name":"legacy","label":"Legacy","signIn":"gateway","signInHosts":[],"egressToken":"legacy-tok"}]}`,
+		`{"defaultAgent":"kept","agents":{"kept":{"label":"Kept","userEnv":{}},"legacy":{"label":"Legacy","env":{"NO_BROWSER":"1"},"userEnv":{}}}}`)
+	vaultDir := filepath.Join(p.State, "vault")
+	for _, name := range []string{"kept", "pending", "gone", "legacy"} {
+		writeFile(t, filepath.Join(vaultDir, name+".luks"), "container-"+name)
+	}
+	if err := setup.Run(p, owners{}.chown); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"kept", "pending"} {
+		if _, err := os.Stat(filepath.Join(vaultDir, name+".luks")); err != nil {
+			t.Fatalf("user sign-in container %s removed: %v", name, err)
+		}
 	}
 	for _, name := range []string{"gone", "legacy"} {
 		if _, err := os.Stat(filepath.Join(vaultDir, name+".luks")); !errors.Is(err, fs.ErrNotExist) {
