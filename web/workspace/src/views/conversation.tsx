@@ -799,6 +799,15 @@ export function Composer(props: {
   }
   const model = () => props.config.find((o) => o.category === "model" && o.type === "select")
   const mode = () => props.config.find((o) => o.category === "mode" && o.type === "select")
+  const cycleMode = (): { readonly id: string; readonly value: string } | null => {
+    const option = mode()
+    if (!option) return null
+    const choices = selectChoices(option)
+    if (choices.length === 0) return null
+    const at = choices.findIndex((choice) => choice.value === currentValue(option))
+    const next = choices[(at + 1) % choices.length]
+    return next === undefined ? null : { id: option.id, value: next.value }
+  }
   return (
     <FileInput aria-label="Attach files" multiple value={[]} onValueChange={(picked) => attach(picked)}>
       <FileInputDropzone
@@ -861,6 +870,13 @@ export function Composer(props: {
           value={props.draft.text}
           onValueChange={(value) => props.onDraft(keepQuotes({ text: value, attachments: props.draft.attachments }))}
           onKeyDown={(event: KeyboardEvent) => {
+            if (event.key === "Tab" && event.shiftKey) {
+              const next = cycleMode()
+              if (!next) return
+              event.preventDefault()
+              props.onConfigure(next.id, next.value)
+              return
+            }
             if (event.key === "Enter" && !event.shiftKey && !event.isComposing) {
               event.preventDefault()
               send()

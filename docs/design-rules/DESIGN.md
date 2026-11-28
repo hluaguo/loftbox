@@ -182,6 +182,7 @@ Do NOT use `rounded-2xl` on UI frames or invent intermediate arbitrary radii.
 ## 6. Interaction, Focus, Keyboard & Motion
 
 - **Composer submit & IME:** `Enter` sends; `Shift+Enter` inserts a newline; always ignore `Enter` while `event.isComposing` is true.
+- **Approval mode in the composer:** the agent's `mode` config is the picker in the composer toolbar, and `Shift+Tab` in the message box cycles it over the agent's own options, wrapping at the end. It works while a turn runs, because a mode is the user's decision and not the turn's. Plain `Tab` is never intercepted (focus still moves), and an agent that offers no mode leaves `Shift+Tab` alone. The labels are the agent's words, never a stronger promise: a mode is never described as more authority than the agent declared.
 - **Never block typing:** Sending while a turn runs queues the message, and it dispatches automatically when the turn ends normally. After `Stop`, queued messages stay unsent with `Send now`. Sending while an approval is pending declines it with the agent's `reject_once` option and puts the message at the front of the queue.
 - **Replay:** A tab applies `update`/`permission`/`turn` only for tasks it has attached to. When a turn ends, any approval still open is closed from its tool call's final status. "New result" dots come from a `sessions` busy→idle change on a task that isn't open.
 - **Popups & dismissal:** `Escape` closes popups/menus and restores focus to the trigger.
