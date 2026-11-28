@@ -733,6 +733,41 @@ func TestLogoutIsPostOnly(t *testing.T) {
 	}
 }
 
+func TestWorkspaceLogoutIsPostOnlyAndSameOrigin(t *testing.T) {
+	e := newEnv(t, 1)
+	b := e.browser()
+	b.enterWorkspace("alice")
+	e.running(b, "alice")
+	if resp, _ := b.get("http://ws.loft.test/_loftbox/logout"); resp.StatusCode != http.StatusMethodNotAllowed {
+		t.Fatalf("GET /_loftbox/logout: %d", resp.StatusCode)
+	}
+	if resp := b.auth("GET"); resp.StatusCode != 200 {
+		t.Fatalf("GET /_loftbox/logout ended the session: %d", resp.StatusCode)
+	}
+	for _, origin := range []string{"", "http://evil.test"} {
+		resp, body := b.doBody(http.MethodPost, "http://ws.loft.test/_loftbox/logout", "", "Origin", origin)
+		if resp.StatusCode != http.StatusForbidden {
+			t.Fatalf("cross-origin sign-out from %q: %d %s", origin, resp.StatusCode, body)
+		}
+	}
+	if resp := b.auth("GET"); resp.StatusCode != 200 {
+		t.Fatalf("cross-origin sign-out ended the session: %d", resp.StatusCode)
+	}
+	resp, _ := b.doBody(http.MethodPost, "http://ws.loft.test/_loftbox/logout", "", "Origin", "http://ws.loft.test")
+	if resp.StatusCode != http.StatusSeeOther || resp.Header.Get("Location") != "http://loft.test/?signedout=1" {
+		t.Fatalf("POST /_loftbox/logout: %d %s", resp.StatusCode, resp.Header.Get("Location"))
+	}
+	if resp := b.auth("GET"); resp.StatusCode != 401 {
+		t.Fatalf("workspace session survived sign-out: %d", resp.StatusCode)
+	}
+	if resp, _ := b.get("http://loft.test/api/me"); resp.StatusCode != 401 {
+		t.Fatalf("portal session survived workspace sign-out: %d", resp.StatusCode)
+	}
+	if resp, body := b.get("http://loft.test/?signedout=1"); resp.StatusCode != http.StatusOK || !strings.Contains(body, "portal") {
+		t.Fatalf("signed-out page: %d %s", resp.StatusCode, body)
+	}
+}
+
 func TestAdminGatewayRefusesDotSegments(t *testing.T) {
 	e := newEnv(t, 1)
 	b := e.browser()

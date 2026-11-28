@@ -285,7 +285,7 @@ func runDeploy(ctx context.Context, e *env, args []string) error {
 	}
 	e.step("wait for TLS on both origins")
 	client := httpx.Client(10 * time.Second)
-	for _, url := range []string{"https://" + d.Domain + "/healthz", "https://ws." + d.Domain + "/_loftbox/logout"} {
+	for _, url := range []string{"https://" + d.Domain + "/healthz", "https://ws." + d.Domain + "/_loftbox/enter"} {
 		if err := e.waitFor(ctx, 10*time.Minute, func(ctx context.Context) bool {
 			req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
 			if err != nil {

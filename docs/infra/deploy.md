@@ -25,7 +25,7 @@ Generated secrets (`gateway-admin.token`, `egress-policy.token`, `egress-identit
 
 ## `deploy` and `rollback`
 
-`deploy` is idempotent. On the first run it kexecs the target into a pinned NixOS installer through nixos-anywhere, partitions with disko (never reformatting a disk labelled `loftbox-data`), installs, and reboots. Later runs are `nixos-rebuild switch` against the target. Either way it finishes only when `/healthz` answers over TLS on both hostnames.
+`deploy` is idempotent. On the first run it kexecs the target into a pinned NixOS installer through nixos-anywhere, partitions with disko (never reformatting a disk labelled `loftbox-data`), installs, and reboots. Later runs are `nixos-rebuild switch` against the target. Either way it finishes only when the portal's `/healthz` and the workspace origin's `/_loftbox/enter` answer over TLS: the first proves the portal is up, the second proves Caddy's `/_loftbox/*` route to the portal on the second hostname, and neither needs a session or changes state.
 
 `rollback` switches the target to its previous generation.
 

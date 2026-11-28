@@ -122,7 +122,7 @@ Browser → `/login?provider=<name>` → portal sets a state cookie, nonce and P
 
 ### 3.3 Sessions
 
-- **Sign out** is a `POST /logout` and clears the portal cookie and every session the tenant has, so signing out in one browser ends the others too; a `GET /logout` is refused with `405`, so a link or image on another site cannot sign a user out.
+- **Sign out** is a `POST /logout` on the portal origin, or a `POST /_loftbox/logout` on the workspace origin, and either clears the portal cookie and every session the tenant has, so signing out in one browser ends the others too; `GET /logout` and `GET /_loftbox/logout` are refused with `405`, so a link or image on another site cannot sign a user out. The workspace call also needs a same-origin `Origin` or `Referer`, drops `loftbox_ws`, and lands on the portal's signed-out page.
 - `loftbox_session` is an opaque 256-bit id (`HttpOnly; Secure; SameSite=Lax`) that expires 8 h after sign-in. Admission is rechecked at every sign-in. Loftbox stores no refresh tokens, so a user removed at the IdP loses access when their session expires.
 - **Admin suspend** takes effect at once: the VM stops, the gateway key is disabled, sessions are deleted and sign-in is refused. Resume reverses it. Data is kept until an admin deletes the tenant.
 
@@ -495,7 +495,7 @@ loftdev deploy
 
 1. **`init`** writes `deploy/<name>/`: a `flake.nix` importing the host module and the SSH target profile, a `host.nix`, and `deploy.json`. It checks the target over SSH, then prints the OIDC redirect URI and the IdP console steps.
 2. **`secrets set`** writes straight to the target's secret directory. Secrets never touch `deploy/`, git or the Nix store.
-3. **`deploy`** is idempotent. On first run it kexecs the target into a pinned NixOS installer with nixos-anywhere, partitions with disko (never reformatting a disk labelled `loftbox-data`), installs and reboots. Later runs run `nixos-rebuild switch` against the target. It finishes when `/healthz` answers over TLS on both hostnames.
+3. **`deploy`** is idempotent. On first run it kexecs the target into a pinned NixOS installer with nixos-anywhere, partitions with disko (never reformatting a disk labelled `loftbox-data`), installs and reboots. Later runs run `nixos-rebuild switch` against the target. It finishes when `/healthz` answers over TLS on the portal origin and `/_loftbox/enter` answers over TLS on the workspace origin.
 
 TLS uses ACME HTTP-01 by default, or `tls.certFile`/`tls.keyFile`. `rollback` switches to the previous generation.
 

@@ -24,6 +24,8 @@
 
 A first sign-in creates the tenant directory and its gateway key. The portal then sets `loftbox_session` on the portal origin and redirects to `<workspaceUrl>/_loftbox/enter?code=…`, a single-use code valid for 60 s, which `enter` redeems for `loftbox_ws` on the workspace origin. Every workspace request after that goes through `/auth`, which resolves the cookie to a slot and returns `X-Loftbox-Backend`, `X-Loftbox-Tenant` and `X-Loftbox-Key`.
 
+Signing out is a `POST` on whichever origin the browser is on. `POST /logout` on the portal ends every session of the tenant; `POST /_loftbox/logout` on the workspace origin needs a same-origin `Origin` or `Referer`, resolves `loftbox_ws`, deletes every session of that tenant — the portal's included, so the browser is signed out everywhere — drops the workspace cookie and answers `303` to `<publicUrl>/?signedout=1`, which the portal serves because the session is gone. Both refuse `GET` with `405`, and neither can be triggered by a link or image on another site. `loftdev deploy` probes `GET /_loftbox/enter` on the workspace origin, which redirects without a code and changes nothing.
+
 ## Slots and VM lifecycle
 
 `PRODUCT.md` §4. State lives under `StateDir`: `tenants/<T>/{state.img,config/}` plus `slots/<n>/{state.img,config}`, symlinks the guest sees as its volume and read-only config share. On start, `manager.rebuild` reads each slot's symlink and unit state: a linked, active slot resumes as `starting`, anything else is stopped and unlinked, so the symlinks and systemd are the source of truth.

@@ -232,7 +232,7 @@ func (s *Server) Handler() http.Handler {
 
 	workspace := http.NewServeMux()
 	workspace.HandleFunc("GET /_loftbox/enter", s.enter)
-	workspace.HandleFunc("GET /_loftbox/logout", s.workspaceLogout)
+	workspace.HandleFunc("POST /_loftbox/logout", s.workspaceLogout)
 
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("X-Content-Type-Options", "nosniff")
@@ -245,7 +245,7 @@ func (s *Server) Handler() http.Handler {
 			workspace.ServeHTTP(w, r)
 		default:
 			w.Header().Set("X-Frame-Options", "DENY")
-			if r.Method != http.MethodGet && r.Method != http.MethodHead && !s.sameOrigin(r) {
+			if r.Method != http.MethodGet && r.Method != http.MethodHead && !sameOrigin(r, s.cfg.PublicURL) {
 				httpx.Error(w, http.StatusForbidden, "cross-origin request refused")
 				return
 			}
@@ -254,12 +254,12 @@ func (s *Server) Handler() http.Handler {
 	})
 }
 
-func (s *Server) sameOrigin(r *http.Request) bool {
+func sameOrigin(r *http.Request, base string) bool {
 	origin := r.Header.Get("Origin")
 	if origin == "" {
 		origin = r.Header.Get("Referer")
 	}
-	return origin == s.cfg.PublicURL || strings.HasPrefix(origin, s.cfg.PublicURL+"/")
+	return origin == base || strings.HasPrefix(origin, base+"/")
 }
 
 func (s *Server) cookie(name, value string, expires time.Time, path string) *http.Cookie {
@@ -511,11 +511,15 @@ func (s *Server) enter(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) workspaceLogout(w http.ResponseWriter, r *http.Request) {
-	if _, hash, ok := s.session(r, workspaceCook, kindWorkspace); ok {
-		_ = s.store.deleteSession(r.Context(), hash)
+	if !sameOrigin(r, s.cfg.WorkspaceURL) {
+		httpx.Error(w, http.StatusForbidden, "cross-origin request refused")
+		return
+	}
+	if sess, _, ok := s.session(r, workspaceCook, kindWorkspace); ok {
+		_ = s.store.deleteSessions(r.Context(), sess.Tenant)
 	}
 	http.SetCookie(w, s.cookie(workspaceCook, "", time.Time{}, "/"))
-	http.Redirect(w, r, s.cfg.PublicURL+"/logout", http.StatusFound)
+	http.Redirect(w, r, s.cfg.PublicURL+"/?signedout=1", http.StatusSeeOther)
 }
 
 func (s *Server) logout(w http.ResponseWriter, r *http.Request) {
