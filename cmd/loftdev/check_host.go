@@ -1795,7 +1795,7 @@ func wsReadJSON(ctx context.Context, ws *websocket.Conn, dst any) error {
 }
 
 func (s *devSession) termExec(ctx context.Context, script string) (string, int, error) {
-	tCtx, cancel := context.WithTimeout(ctx, 60*time.Second)
+	tCtx, cancel := context.WithTimeout(ctx, 120*time.Second)
 	defer cancel()
 	ws, _, err := websocket.Dial(tCtx, devWSURL+"/terminal/ws", &websocket.DialOptions{HTTPClient: s.wsClient})
 	if err != nil {
@@ -1808,8 +1808,25 @@ func (s *devSession) termExec(ctx context.Context, script string) (string, int, 
 		return "", 0, err
 	}
 	tag := strconv.FormatInt(time.Now().UnixNano(), 36)
+	prime := fmt.Sprintf("stty -echo 2>/dev/null; PS1=''; PROMPT_COMMAND=''; printf '__RDY''_%s__\\n'\n", tag)
+	if err := wsWriteJSON(tCtx, ws, map[string]any{"type": "input", "data": prime}); err != nil {
+		return "", 0, err
+	}
+	readyMarker := "__RDY_" + tag + "__\n"
+	var pre strings.Builder
+	for {
+		_, data, err := ws.Read(tCtx)
+		if err != nil {
+			return pre.String(), 0, fmt.Errorf("prime terminal ws: %w", err)
+		}
+		pre.WriteString(strings.ReplaceAll(string(data), "\r\n", "\n"))
+		if strings.Contains(pre.String(), readyMarker) {
+			break
+		}
+	}
+
 	b64 := base64.StdEncoding.EncodeToString([]byte(script))
-	cmd := fmt.Sprintf("stty -echo 2>/dev/null || true\nprintf '__BEG''_%s__\\n'\nprintf '%%s' %q | base64 -d | bash -s\nrc=$?\nprintf '\\n__END''_%s__:%%d\\n' \"$rc\"\n", tag, b64, tag)
+	cmd := fmt.Sprintf("{ printf '__BEG''_%s__\\n'; printf '%%s' %q | base64 -d | bash -s; rc=$?; printf '\\n__END''_%s__:%%d\\n' \"$rc\"; }\n", tag, b64, tag)
 	if err := wsWriteJSON(tCtx, ws, map[string]any{"type": "input", "data": cmd}); err != nil {
 		return "", 0, err
 	}
