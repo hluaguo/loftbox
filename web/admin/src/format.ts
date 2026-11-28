@@ -61,18 +61,6 @@ export function latency(value: number): string {
   return `${value} ms`
 }
 
-const toolLabels: Record<string, string> = {
-  web_search: "Web search",
-  web_fetch: "Web fetch",
-  code_execution: "Code execution",
-  file_search: "File search",
-  remote_mcp: "Remote MCP",
-}
-
-export function toolLabel(tool: string): string {
-  return toolLabels[tool] ?? tool.replaceAll("_", " ")
-}
-
 export function tenantLabel(tenant: Pick<TenantRow, "name" | "email" | "id">): string {
   return tenant.name.trim() || tenant.email.trim() || tenant.id
 }

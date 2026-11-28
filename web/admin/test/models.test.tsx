@@ -11,6 +11,7 @@ import {
   type RequestRecord,
 } from "./fixtures.ts"
 import type { GatewayDefaults, GatewayKey, GatewayModel } from "../src/http.ts"
+import { gatewayHostedTools } from "../src/hosted-tools.ts"
 
 beforeEach(() => {
   window.history.replaceState({}, "", "/admin/models")
@@ -127,6 +128,38 @@ test("a failed price save restores the old value and says so once", async () => 
   expect(screen.getAllByText("Couldn't save the price.").length).toBe(1)
   expect(within(table).getByText("$3")).toBeTruthy()
   expect(within(table).queryByText("$4")).toBeNull()
+})
+
+test("every hosted tool is listed with a price or No price, and the first price saves from its row", async () => {
+  const state = freshState()
+  state.tools = { web_search: 0.01 }
+  const server = modelsServer(state)
+  render(() => <App api={server.api} />)
+  await screen.findByRole("table", { name: "Models" })
+  const defaults = screen.getByRole("region", { name: "Defaults" })
+  expect(gatewayHostedTools.map((entry) => entry.tool)).toEqual([
+    "web_search",
+    "web_fetch",
+    "code_execution",
+    "file_search",
+    "remote_mcp",
+  ])
+  for (const entry of gatewayHostedTools) {
+    expect(within(defaults).getByText(entry.label)).toBeTruthy()
+  }
+  expect(within(defaults).getAllByText("No price").length).toBe(gatewayHostedTools.length - 1)
+  expect(within(defaults).getByText("$0.01")).toBeTruthy()
+
+  within(defaults).getByRole("button", { name: "Price of Web fetch, No price" }).click()
+  const price = await within(defaults).findByRole("textbox", { name: "Price of Web fetch" })
+  fireEvent.input(price, { target: { value: "0.02" } })
+  await waitFor(() => expect((price as HTMLInputElement).value).toBe("0.02"))
+  fireEvent.keyDown(price, { key: "Enter" })
+  await waitFor(() => {
+    expect(server.calls.some((call) => call.method === "PUT" && call.url === "/api/admin/gateway/hosted-tools/web_fetch")).toBe(true)
+  })
+  await waitFor(() => expect(within(defaults).getByText("$0.02")).toBeTruthy())
+  expect(within(defaults).getAllByText("No price").length).toBe(gatewayHostedTools.length - 2)
 })
 
 test("the defaults section saves the budget and a hosted tool price", async () => {

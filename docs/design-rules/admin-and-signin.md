@@ -29,7 +29,7 @@ Five pages, fixed, in this order: **Tenants**, **Agents**, **Models & budgets**,
 
 - **Tenants:** the table is name, provider, state dot with a word, slot, last seen, spend of budget. Suspend, resume, stop and delete live in the row's sheet, with delete confirmed in place. Opening a tenant shows a fact strip (VM, slot, spend, budget, last seen) and its actions; an agent's per-tenant overrides are listed on the Agents sheet.
 - **Agents:** a row per installed agent, with its sign-in mode as one segmented control and its tenant policy as the row's sheet. An agent's own policy is the default; a tenant row only appears once it differs.
-- **Models & budgets:** entitled models, prices, hosted tools with prices, default budget and per-tenant overrides. A table with an inline edit per row, not a form per model.
+- **Models & budgets:** entitled models, prices, hosted tools with prices, default budget and per-tenant overrides. A table with an inline edit per row, not a form per model. Every hosted tool the gateway knows is listed, so one without a price still has a row; the table is `web/admin/src/hosted-tools.ts`, mirroring `AllHostedTools` in `gateway/settings.go`.
 - **Egress:** the mode as one segmented control at the top, then the rule table. A new rule is one row added in place, not a dialog.
 - **Activity:** one table with a kind filter (requests, egress, VM events) and a time range. Rows open a sheet with the raw record.
 
@@ -91,6 +91,7 @@ The rule: show the provider's own sign-in step, not a form of ours.
 | `web/admin/src/pages/egress.tsx` (new) | Egress: the mode as one segmented control with one sentence below it, the rule table, a new rule added as a row in the table's foot, and removal asked in place with the host named |
 | `web/admin/src/pages/activity.tsx` (new) | Activity: one table for the chosen kind (requests, egress, VM events) behind a kind filter and a time range, each row opening its raw record in a sheet |
 | `web/admin/src/edit.tsx` (new) | `InlineAmount`: the value is a button, activation swaps in an input, Enter saves, Escape cancels, and a failed save keeps the old value with one line |
+| `web/admin/src/hosted-tools.ts` (new) | the gateway's hosted-tool enum and labels in one table, so the defaults strip lists every tool with a price or `No price` |
 | `web/admin/src/table.tsx` | an optional foot row for the in-place egress rule, and an open button only on the pages where a row opens a sheet |
 | `web/admin/src/shell.tsx`, `app.tsx`, `http.ts` | the three rail rows route, and the gateway and activity APIs behind them |
 | `PRODUCT.md` §2.1, §6 | the five pages that are built |

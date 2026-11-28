@@ -1,5 +1,6 @@
 import { InlineAmount } from "../edit.tsx"
-import { budget, spend, tenantLabel, tokens, toolLabel } from "../format.ts"
+import { budget, spend, tenantLabel, tokens } from "../format.ts"
+import { gatewayHostedTools, hostedToolLabel } from "../hosted-tools.ts"
 import type { AdminApi, GatewayDefaults, GatewayKey, GatewayModel, HostedToolPrices, ModelPrice, TenantRow } from "../http.ts"
 import { Empty, LoadFailure, Page, RowError } from "../page.tsx"
 import { DataTable, TableSkeleton, type Column } from "../table.tsx"
@@ -8,8 +9,6 @@ import { Checkbox, CheckboxIndicator } from "@ui-sdk/solid/checkbox"
 import { Drawer, DrawerBackdrop, DrawerClose, DrawerContent, DrawerTitle } from "@ui-sdk/solid/drawer"
 import type { JSX } from "@solidjs/web"
 import { createSignal, For, Show, untrack } from "solid-js"
-
-const knownTools = ["web_search", "web_fetch", "code_execution", "file_search", "remote_mcp"] as const
 
 const emptyPrice: ModelPrice = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 }
 
@@ -59,8 +58,9 @@ export function ModelsPage(props: { api: AdminApi }) {
   void load()
 
   const tools = (): readonly string[] => {
-    const listed = Object.keys(prices()).filter((tool) => !knownTools.includes(tool as (typeof knownTools)[number]))
-    return [...knownTools, ...listed]
+    const known = gatewayHostedTools.map((entry) => entry.tool)
+    const listed = Object.keys(prices()).filter((tool) => !known.includes(tool))
+    return [...known, ...listed]
   }
 
   const tenantName = (id: string) => {
@@ -194,13 +194,13 @@ export function ModelsPage(props: { api: AdminApi }) {
             </Fact>
             <For each={tools()}>
               {(tool) => (
-                <Fact label={toolLabel(tool)}>
+                <Fact label={hostedToolLabel(tool)}>
                   <InlineAmount
-                    label={`Price of ${toolLabel(tool)}`}
+                    label={`Price of ${hostedToolLabel(tool)}`}
                     value={prices()[tool] ?? null}
                     unset="No price"
                     format={budget}
-                    errorLabel={`Couldn't save the price of ${toolLabel(tool)}.`}
+                    errorLabel={`Couldn't save the price of ${hostedToolLabel(tool)}.`}
                     size="sm"
                     onSave={(value) => saveTool(tool, value)}
                   />
