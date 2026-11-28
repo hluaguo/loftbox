@@ -613,9 +613,6 @@ func (m *Manager) Authenticate(ctx context.Context, agentName, methodID string) 
 	if err := conn.Call(ctx, "authenticate", AuthenticateParams{MethodID: methodID}, nil); err != nil {
 		return "", fmt.Errorf("authenticate %s: %w", agentName, err)
 	}
-	m.mu.Lock()
-	m.agentConns[agentName].needsSignIn = false
-	m.mu.Unlock()
 	return methodID, nil
 }
 
