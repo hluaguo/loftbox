@@ -25,6 +25,19 @@ Both sites strip `X-Loftbox-*` from client requests first. The portal site proxi
 
 Policy decides in this order: deny `localhost` and single-label hosts, deny internal suffixes, allow an agent's `signInHosts` when that agent is on `user` sign-in, deny the model provider hosts, apply the admin rules (exact host or `*.` wildcard, optionally scoped to one identity), deny IP literals, then fall back to the mode (`denylist` allows, `allowlist` denies). The upstream is resolved by the proxy and refused if it lands in RFC 1918, `100.64.0.0/10`, link-local, loopback or one of the host's own addresses; only ports 80 and 443 are dialled. A `CONNECT` is tunnelled only after the TLS ClientHello's SNI equals the host that policy approved. Every decision, and every tunnel's byte counts, is one JSONL line in `/var/lib/loftbox/egress/audit.jsonl`.
 
+## Growth on the host
+
+`retentionDays` (30) feeds one thing: a logrotate rule for `/var/lib/loftbox/egress/audit.jsonl` that rotates daily, keeps 30 compressed generations and uses `copytruncate`. A file per day has no size cap, so a tenant in a retry loop can fill the data disk inside a single day; the audit line is written per request, and tunnels carry no idle deadline, so a long tunnel is one line but an unbounded byte count.
+
+Nothing prunes the rest:
+
+| State | Grows with | Retention |
+|---|---|---|
+| `gateway/gateway.db` `requests` table | one row per inference request, forever | none: no `DELETE`, no `VACUUM`, so the file also keeps its freed pages |
+| `portal.db` | tenants, sessions, events, enter codes | none |
+| `tenants/<T>/state.img` | guest sessions, workspace, vaults | `guest.stateMiB`, checked only to be at least 1024 MiB |
+| `/var/log/journal` | every host unit, Caddy and the portal included | systemd's default, `SystemMaxUse` = 10% of the filesystem capped at 4 GiB; nothing here sets it |
+
 ## Traps
 
 - Policy is polled from the gateway control API and fails closed: no policy, no traffic.

@@ -30,6 +30,39 @@ A first sign-in creates the tenant directory and its gateway key. The portal the
 
 `wake` queues the tenant, `dispatchLocked` binds the first free slot, and `awaitReady` polls `loftd /status` through the hostfwd port until `ready` or `ReadyTimeout`. `sweep` polls every bound slot, folds `lastInput` from the guest into `lastAction`, and stops the unit when the tenant is idle, no turn is in flight and no human holds the desktop. `stop` then releases the slot.
 
+## Packing
+
+`capacity` is derived at eval time and nothing measures memory at runtime:
+
+```
+capacity = (hostMemMiB - hostReserveMiB) / guest.memMiB        (Nix integer division)
+```
+
+With the shipped defaults (`hostReserveMiB = 8192`, `memMiB = 6144`):
+
+| `hostMemMiB` | `capacity` | guest RAM | left after the guests | left per slot |
+|---|---|---|---|---|
+| 12288 (dev VM, `memMiB = 3072`, reserve 4096) | 2 | 6144 | 6144 | 3072 |
+| 32768 | 4 | 24576 | 8192 | 2048 |
+| 65536 (the example profile) | 9 | 55296 | 10240 | 1138 |
+| 131072 | 20 | 122880 | 8192 | 410 |
+| 262144 | 41 | 251904 | 10240 | 250 |
+| 1568768 | 254 (`maxSlots`) | 1560576 | 8192 | 32 |
+
+Because the division truncates, `capacity * memMiB + hostReserveMiB <= hostMemMiB` always holds: the reserve is never eaten by a guest. What the formula leaves out is everything a slot costs besides its guest RAM. `hostReserveMiB` is a single fixed number that has to absorb the host services (systemd, Caddy, the portal, the gateway with its SQLite file, the egress proxy: a few hundred MiB) plus one QEMU process per slot (QEMU's own RSS, virtio-blk, 9p with `msize=262144`, and two virtio-net devices; budget 128-256 MiB per slot, not measured here). The slack is always between 8192 and 14335 MiB, so the per-slot share of it falls as the host grows: 256 MiB per slot runs out at 32 slots, which is `hostMemMiB = 204800`. Above that the arithmetic under-reserves and a full host is a host waiting for the OOM killer. The fix, not made here, is a per-slot overhead term in the formula:
+
+```
+capacity = (hostMemMiB - hostReserveMiB - hostServicesMiB) / (guest.memMiB + overheadMiB)
+```
+
+`capacity` is also a plain option (`1` to `254`), and overriding it is not checked against `hostMemMiB`: `capacity = 20` with `memMiB = 6144` on a 64 GiB host declares 122880 MiB of guest RAM. Since the default derives it, only an operator who sets it is exposed, and an assertion `capacity * memMiB + hostReserveMiB <= hostMemMiB` would catch it.
+
+Three more things are unasserted:
+
+- **CPU.** Nothing ties `capacity * vcpu` to the host's cores: the dev VM fills its 4 cores exactly with 2 slots × 2 vCPU, while the 64 GiB example profile declares 18 vCPU threads and `hostMemMiB` records no core count to check them against.
+- **Declared memory.** `hostMemMiB` has no default and is never compared with the machine's `MemTotal`; a wrong value silently overcommits. `-m 6144M` is a ceiling: QEMU does not reserve it (`-mem-merge on`, no hugepages, no balloon), so a slot's allocation never fails at launch.
+- **A refused wake.** There is no memory check on the wake path at all, so no wake is refused for memory. `wake` queues only when every slot is bound, and the failure mode for a host that is short of RAM is the kernel's OOM killer inside a guest, not a portal error page.
+
 ## Traps
 
 - `manager.mu` is held across `bindLocked`, which issues gateway calls, writes the config share and starts the unit, and `freeSlotLocked` asks systemd about each slot. `/auth` takes the same mutex on every request, so a bind delays every other tenant's requests for its duration.
