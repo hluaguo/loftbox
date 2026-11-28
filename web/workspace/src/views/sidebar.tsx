@@ -1,9 +1,10 @@
 import type { AgentInfo, ConnectionPhase, Connector, SessionSummary, WorkspaceStatus } from "@loftbox/shared/api"
-import { useDelayedValue, useNow, useSubscription } from "@loftbox/shared/effects"
+import { useDelayedValue, useExpiries, useNow, useSubscription } from "@loftbox/shared/effects"
 import { StatusDot } from "@loftbox/shared/ui/badge"
 import { cls } from "@loftbox/shared/ui/cls"
 import { Icon, Spinner } from "@loftbox/shared/ui/icon"
 import { ActionMenu, type MenuAction } from "@loftbox/shared/ui/menu"
+import { Button } from "@loftbox/shared/ui/button"
 import { Button as BaseButton } from "@ui-sdk/solid/button"
 import { Collapsible, CollapsiblePanel, CollapsibleTrigger } from "@ui-sdk/solid/collapsible"
 import { Input } from "@ui-sdk/solid/input"
@@ -14,6 +15,8 @@ import { foldNeedsYou, type TaskStatus } from "../state/attention.ts"
 import { formatBytes, formatDuration, relativeTime } from "./format.ts"
 
 export type WorkspaceDestination = "settings" | "connectors"
+
+const SETTLE_UNDO_MS = 5000
 
 function StatusSlot(props: { status: TaskStatus }) {
   return (
@@ -43,29 +46,33 @@ function StatusSlot(props: { status: TaskStatus }) {
   )
 }
 
-function TaskRow(props: { row: RowProps }) {
-  const started = () => (Number.isNaN(Date.parse(props.row.session.updated)) ? props.row.now : Date.parse(props.row.session.updated))
+function TaskRow(props: { row: () => RowProps }) {
+  const started = () => {
+    const row = props.row()
+    return Number.isNaN(Date.parse(row.session.updated)) ? row.now : Date.parse(row.session.updated)
+  }
   const subtitle = () =>
-    props.row.reason ?? (props.row.status === "working" ? `Working · ${formatDuration(Math.max(0, props.row.now - started()))}` : props.row.agentLabel)
+    props.row().reason ?? (props.row().status === "working" ? `Working · ${formatDuration(Math.max(0, props.row().now - started()))}` : props.row().agentLabel)
   const menuItems = (): readonly MenuAction[] => {
-    if (props.row.settled) return [{ value: "unsettle", label: "Move back to Recent", icon: "refresh" }]
-    if (props.row.status === "working") return []
+    if (props.row().undoSettle) return []
+    if (props.row().settled) return [{ value: "unsettle", label: "Move back to Recent", icon: "refresh" }]
+    if (props.row().status === "working") return []
     return [{ value: "settle", label: "Settle task", icon: "check" }]
   }
   return (
     <li class="group/task relative">
       <BaseButton
-        aria-current={props.row.active ? "page" : undefined}
-        onClick={() => props.row.onOpen(props.row.session.id)}
+        aria-current={props.row().active ? "page" : undefined}
+        onClick={() => props.row().onOpen(props.row().session.id)}
         class={cls(
           "flex w-full items-center gap-2 rounded-lg py-1.5 ps-2 pe-4 text-start transition-colors motion-reduce:transition-none",
-          props.row.active ? "bg-hover text-ink" : "text-ink-muted hover:bg-hover hover:text-ink",
+          props.row().active ? "bg-hover text-ink" : "text-ink-muted hover:bg-hover hover:text-ink",
         )}
       >
-        <StatusSlot status={props.row.status} />
+        <StatusSlot status={props.row().status} />
         <span class="flex min-w-0 flex-1 flex-col">
-          <span class={cls("truncate text-[13px]", (props.row.active || props.row.status === "unread") && "font-medium text-ink")}>
-            {props.row.session.title}
+          <span class={cls("truncate text-[13px]", (props.row().active || props.row().status === "unread") && "font-medium text-ink")}>
+            {props.row().session.title}
           </span>
           <Show when={subtitle()}>
             {(line) => (
@@ -76,19 +83,27 @@ function TaskRow(props: { row: RowProps }) {
           </Show>
         </span>
         <span class="shrink-0 text-xs text-ink-subtle tabular-nums group-hover/task:opacity-0 group-focus-within/task:opacity-0">
-          {relativeTime(props.row.session.updated, props.row.now)}
+          {relativeTime(props.row().session.updated, props.row().now)}
         </span>
       </BaseButton>
+      <Show when={props.row().undoSettle}>
+        <div class="flex items-center gap-1 ps-2 pb-1 text-xs text-ink-muted">
+          <span class="truncate">Moved to Settled ·</span>
+          <Button size="xs" variant="ghost" ref={(element) => queueMicrotask(() => element.focus())} onClick={() => props.row().onUndoSettle(props.row().session.id)}>
+            Undo
+          </Button>
+        </div>
+      </Show>
       <Show when={menuItems().length > 0}>
         <span class="pointer-events-none absolute end-1 top-1/2 -translate-y-1/2 opacity-0 transition-opacity motion-reduce:transition-none group-focus-within/task:opacity-100 group-hover/task:opacity-100 [@media(hover:none)]:opacity-100">
           <ActionMenu
-            label={`Task actions for ${props.row.session.title}`}
+            label={`Task actions for ${props.row().session.title}`}
             trigger={<Icon name="more" class="size-3.5" />}
             triggerClass="pointer-events-auto ui-button-frame ui-btn-ghost size-6 justify-center rounded-full"
             items={menuItems()}
             onAction={(value) => {
-              if (value === "settle") props.row.onSettle(props.row.session.id)
-              else props.row.onUnsettle(props.row.session.id)
+              if (value === "settle") props.row().onSettle(props.row().session.id)
+              else props.row().onUnsettle(props.row().session.id)
             }}
           />
         </span>
@@ -103,17 +118,19 @@ type RowProps = {
   readonly status: TaskStatus
   readonly reason: string | null
   readonly settled: boolean
+  readonly undoSettle: boolean
   readonly agentLabel: string | null
   readonly now: number
   readonly onOpen: (id: string) => void
   readonly onSettle: (id: string) => void
   readonly onUnsettle: (id: string) => void
+  readonly onUndoSettle: (id: string) => void
 }
 
 function TaskList(props: { sessions: readonly SessionSummary[]; row: (session: SessionSummary) => RowProps }) {
   return (
     <ul class="flex flex-col gap-px">
-      <For each={props.sessions}>{(session) => <TaskRow row={props.row(session)} />}</For>
+      <For each={props.sessions}>{(session) => <TaskRow row={() => props.row(session)} />}</For>
     </ul>
   )
 }
@@ -280,19 +297,30 @@ export function Sidebar(props: {
     const q = query().trim().toLowerCase()
     return q ? props.sessions.filter((s) => s.title.toLowerCase().includes(q)) : props.sessions
   }
-  const withStatus = (statuses: readonly TaskStatus[]) => matching().filter((s) => statuses.includes(props.statusOf(s)))
+  const undo = useExpiries(SETTLE_UNDO_MS)
+  const undoSettle = (session: SessionSummary) => undo.active().includes(session.id) && props.statusOf(session) === "settled"
+  const stagedStatus = (session: SessionSummary): TaskStatus => (undoSettle(session) ? "idle" : props.statusOf(session))
+  const withStatus = (statuses: readonly TaskStatus[]) => matching().filter((s) => statuses.includes(stagedStatus(s)))
   const needsYou = () => withStatus(["approval", "waiting-user", "unknown", "failed"])
   const row = (session: SessionSummary): RowProps => ({
     session,
     active: session.id === props.activeId,
-    status: props.statusOf(session),
+    status: stagedStatus(session),
     reason: props.needsYouReason(session),
-    settled: props.settled(session),
+    settled: props.settled(session) && !undoSettle(session),
+    undoSettle: undoSettle(session),
     agentLabel: agentLabel(session.agent),
     now: now(),
     onOpen: props.onOpen,
-    onSettle: props.onSettle,
+    onSettle: (id) => {
+      props.onSettle(id)
+      undo.start(id)
+    },
     onUnsettle: props.onUnsettle,
+    onUndoSettle: (id) => {
+      props.onUnsettle(id)
+      undo.clear(id)
+    },
   })
   return (
     <nav aria-label="Tasks" class="flex h-full w-64 shrink-0 flex-col border-e border-line bg-sunken">

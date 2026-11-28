@@ -123,3 +123,41 @@ export function useStickToBottom(element: () => HTMLElement | undefined, track: 
     },
   }
 }
+
+export type Expiries = {
+  readonly active: () => readonly string[]
+  readonly start: (key: string) => void
+  readonly clear: (key: string) => void
+}
+
+export function useExpiries(ms: number): Expiries {
+  const [active, setActive] = createSignal<readonly string[]>([])
+  const timers = new Map<string, ReturnType<typeof setTimeout>>()
+  const drop = (key: string) => setActive((current) => current.filter((entry) => entry !== key))
+  const stop = (key: string) => {
+    const timer = timers.get(key)
+    if (timer === undefined) return
+    clearTimeout(timer)
+    timers.delete(key)
+  }
+  const start = (key: string) => {
+    stop(key)
+    setActive((current) => (current.includes(key) ? current : [...current, key]))
+    timers.set(
+      key,
+      setTimeout(() => {
+        timers.delete(key)
+        drop(key)
+      }, ms),
+    )
+  }
+  const clear = (key: string) => {
+    stop(key)
+    drop(key)
+  }
+  onCleanup(() => {
+    for (const timer of timers.values()) clearTimeout(timer)
+    timers.clear()
+  })
+  return { active, start, clear }
+}
