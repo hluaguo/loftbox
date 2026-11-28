@@ -28,6 +28,7 @@ The specification for the Loftbox web apps, as it currently stands: visual langu
 | [token-decision-table.md](token-decision-table.md) | Semantic tokens, Light and Dark OKLCH values, pairings, enforcement |
 | [loftbox-design-system.md](loftbox-design-system.md) | Surface inventory, shared primitive map, decision log, per-surface build state |
 | [cindy-study.md](cindy-study.md) | What Loftbox takes from Cindy and why, and what it leaves out |
+| [ade-patterns.md](ade-patterns.md) | Which behaviours from Orca, T3 Code, Cindy and Vibe Kanban are worth adopting, each with the Loftbox file it would change |
 | [workspace-pane-and-extensions.md](workspace-pane-and-extensions.md) | Second round: right pane, computer, files, artifacts, connectors, skills, admin permission |
 | [admin-and-signin.md](admin-and-signin.md) | The Bifrost study, the admin panel's five pages, the portal sign-in screen, and the agent sign-in card |
 
