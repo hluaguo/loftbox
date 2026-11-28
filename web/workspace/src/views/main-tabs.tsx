@@ -4,7 +4,7 @@ import { underlineTabClass } from "@loftbox/shared/ui/tabs"
 import type { JSX } from "@solidjs/web"
 import { Button as BaseButton } from "@ui-sdk/solid/button"
 import { Tabs, TabsList, TabsPanel, TabsTab } from "@ui-sdk/solid/tabs"
-import { For, Show } from "solid-js"
+import { createSignal, For, Show } from "solid-js"
 import { type CiteSelection, FilePreview } from "./file-preview.tsx"
 import { fileFormat, fileName } from "./format.ts"
 
@@ -25,50 +25,61 @@ export function MainTabs(props: {
   onAskToRevise?: (path: string) => void
   onCite?: (cite: CiteSelection) => void
 }) {
+  const [tabIds, setTabIds] = createSignal<Record<string, string>>({})
+  const remember = (value: string) => (element: HTMLElement) => {
+    queueMicrotask(() => {
+      const id = element.id
+      if (id.length === 0) return
+      setTabIds((current) => (current[value] === id ? current : { ...current, [value]: id }))
+    })
+  }
+  const namedBy = () => tabIds()[props.active]
   return (
-    <Tabs
-      value={props.active}
-      onValueChange={(value) => {
-        if (typeof value === "string") props.onActive(value)
-      }}
-      class="flex min-h-0 flex-1 flex-col"
-    >
-      <header class="flex h-12 shrink-0 items-center gap-2 border-b border-line ps-1 pe-4">
-        {props.leading}
-        <TabsList aria-label="Open in this task" class="flex h-full min-w-0 flex-1 items-center gap-1 overflow-x-auto">
-          <TabsTab value={TASK_TAB} class={cls(underlineTabClass, "max-w-56 ps-3 pe-3")}>
-            <Icon name="chat" class="size-3.5 shrink-0" />
-            <span class="truncate">{props.title}</span>
-          </TabsTab>
-          <For each={props.files}>
-            {(path) => (
-              <div class="group/tab flex h-full shrink-0 items-center">
-                <TabsTab
-                  value={path}
-                  class={cls(underlineTabClass, "max-w-56 ps-3")}
-                  onKeyDown={(event: KeyboardEvent) => {
-                    if (event.key === "Delete" || event.key === "Backspace") props.onClose(path)
-                  }}
-                  onAuxClick={(event: MouseEvent) => {
-                    if (event.button === 1) props.onClose(path)
-                  }}
-                >
-                  <span aria-hidden="true" class="rounded-lg bg-sunken px-1 text-[10px] font-semibold tracking-wide text-ink-muted">{fileFormat(path).tag}</span>
-                  <span class="truncate">{fileName(path)}</span>
-                </TabsTab>
-                <BaseButton
-                  aria-label={`Close ${fileName(path)}`}
-                  onClick={() => props.onClose(path)}
-                  class="ms-1 me-1 grid size-6 place-items-center rounded-full text-ink-muted opacity-0 transition hover:bg-hover hover:text-ink group-hover/tab:opacity-100 group-has-data-selected/tab:opacity-100 focus-visible:opacity-100 [@media(hover:none)]:opacity-100 motion-reduce:transition-none"
-                >
-                  <Icon name="close" class="size-3" />
-                </BaseButton>
-              </div>
-            )}
-          </For>
+    <main aria-labelledby={namedBy()} class="flex min-h-0 flex-1 flex-col">
+      <Tabs
+        value={props.active}
+        onValueChange={(value) => {
+          if (typeof value === "string") props.onActive(value)
+        }}
+        class="flex min-h-0 flex-1 flex-col"
+      >
+        <header class="flex h-12 shrink-0 items-center gap-2 border-b border-line ps-1 pe-4">
+          {props.leading}
+          <TabsList aria-label="Open in this task" class="flex h-full min-w-0 flex-1 items-center gap-1 overflow-x-auto">
+            <TabsTab value={TASK_TAB} ref={remember(TASK_TAB)} class={cls(underlineTabClass, "max-w-56 ps-3 pe-3")}>
+              <Icon name="chat" class="size-3.5 shrink-0" />
+              <span class="truncate">{props.title}</span>
+            </TabsTab>
+            <For each={props.files}>
+              {(path) => (
+                <div class="group/tab flex h-full shrink-0 items-center">
+                  <TabsTab
+                    value={path}
+                    ref={remember(path)}
+                    class={cls(underlineTabClass, "max-w-56 ps-3")}
+                    onKeyDown={(event: KeyboardEvent) => {
+                      if (event.key === "Delete" || event.key === "Backspace") props.onClose(path)
+                    }}
+                    onAuxClick={(event: MouseEvent) => {
+                      if (event.button === 1) props.onClose(path)
+                    }}
+                  >
+                    <span aria-hidden="true" class="rounded-lg bg-sunken px-1 text-[10px] font-semibold tracking-wide text-ink-muted">{fileFormat(path).tag}</span>
+                    <span class="truncate">{fileName(path)}</span>
+                  </TabsTab>
+                  <BaseButton
+                    aria-label={`Close ${fileName(path)}`}
+                    onClick={() => props.onClose(path)}
+                    class="ms-1 me-1 grid size-6 place-items-center rounded-full text-ink-muted opacity-0 transition hover:bg-hover hover:text-ink group-hover/tab:opacity-100 group-has-data-selected/tab:opacity-100 focus-visible:opacity-100 [@media(hover:none)]:opacity-100 motion-reduce:transition-none"
+                  >
+                    <Icon name="close" class="size-3" />
+                  </BaseButton>
+                </div>
+              )}
+            </For>
           <Show when={props.view}>
             {(view) => (
-              <TabsTab value={VIEW_TAB} class={cls(underlineTabClass, "max-w-56 ps-3 pe-3")}>
+              <TabsTab value={VIEW_TAB} ref={remember(VIEW_TAB)} class={cls(underlineTabClass, "max-w-56 ps-3 pe-3")}>
                 <span class="truncate">{view().label}</span>
               </TabsTab>
             )}
@@ -104,6 +115,7 @@ export function MainTabs(props: {
           </TabsPanel>
         )}
       </For>
-    </Tabs>
+      </Tabs>
+    </main>
   )
 }

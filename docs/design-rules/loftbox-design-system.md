@@ -45,6 +45,7 @@ Navigation index, surface inventory, shared UI component map, and settled design
 | `ChoiceSelect` | [select.tsx](../../web/shared/src/ui/select.tsx) | `Select` | Pill trigger opening a `12px` listbox panel (`shadow-pop`) with `8px` rows |
 | `SplitView` | [split.tsx](../../web/shared/src/ui/split.tsx) | `Resizable` | Main + collapsible side pane split with keyboard-accessible handle |
 | `StubNotice` | [stub-notice.tsx](../../web/shared/src/ui/stub-notice.tsx) | `Popover` | Lists active `stubbed()` seams from `stubsOf(loftd)` |
+| `LiveStatus` | [status.tsx](../../web/shared/src/ui/status.tsx) | — | One polite `role="status"` region per surface for a state that changes without a pointer: one sentence per state, empty at first paint, and a value that returns to the opening word is not re-announced |
 | `PaneTabs` | [tabs.tsx](../../web/shared/src/ui/tabs.tsx) | `Tabs` (`TabsTabIcon`) | Underline tabs on `border-b border-line`; supports `keepMounted` panels (`hidden ... data-selected:flex`) |
 
 ---
@@ -76,3 +77,4 @@ Navigation index, surface inventory, shared UI component map, and settled design
 | 2026-11-28 | Adopt Cindy's conversation UX (work group, grouped files card, plan pill, message queue, attention-first task rail, fill-not-send suggestions, silent workspace footer); rename Chat → Task | Cindy's interaction model fits general work once the developer parts are dropped; details and rejected patterns in [cindy-study.md](cindy-study.md) |
 | 2026-11-28 | Right pane starts closed; opens from deliverables, `Watch`, or the header toggle | Flow 2: a blank task shouldn't give half the screen to an idle desktop |
 | 2026-11-28 | Client applies session events only for attached tasks and closes stale approvals at turn end | Fixes partial replay and resurrected approvals after reload; the protocol has no resolve message |
+| 2026-11-29 | Announcements go through `LiveStatus`, one polite region per surface | Connector state, sign-in state, `Copied`/`Couldn't copy` and uploads changed silently; the region is empty at first paint (so nothing is read on load) and a value returning to its opening word is not re-announced, because a failure already speaks through `ErrorNotice`'s `role="alert"` |

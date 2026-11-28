@@ -1,4 +1,5 @@
-import { render, screen } from "@solidjs/testing-library"
+import { fireEvent, render, screen } from "@solidjs/testing-library"
+import { createSignal } from "solid-js"
 import { expect, test } from "vitest"
 import { LoftdContext } from "../src/loftd-context.ts"
 import { emptyView } from "../src/state/workspace.ts"
@@ -155,4 +156,34 @@ test("a turn with deliverables and Markdown never skips a heading level", async 
     expect(heading.level - previous, `"${heading.text}" follows a level ${previous} heading`).toBeLessThanOrEqual(1)
   }
   expect(list.map((heading) => heading.text)).toContain("Summary")
+})
+
+function mainRegionHarness() {
+  const [active, setActive] = createSignal(TASK_TAB)
+  render(() => (
+    <LoftdContext value={createTestLoftd({ delayScale: 0 })}>
+      <MainTabs
+        title="Q3 sales summary"
+        files={["q3-sales-summary.md"]}
+        active={active()}
+        onActive={setActive}
+        onClose={noop}
+        onShowInFiles={noop}
+        actions={<span />}
+        task={<p>Task conversation</p>}
+        view={{ label: "Settings", body: <p>Settings panel</p> }}
+      />
+    </LoftdContext>
+  ))
+}
+
+test("the main region is named by the active tab and renamed when the tab changes", async () => {
+  mainRegionHarness()
+  expect(await screen.findByRole("main", { name: "Q3 sales summary" })).toBeTruthy()
+  fireEvent.click(screen.getByRole("tab", { name: /q3-sales-summary\.md/ }))
+  expect(await screen.findByRole("main", { name: /q3-sales-summary\.md/ })).toBeTruthy()
+  fireEvent.click(screen.getByRole("tab", { name: "Settings" }))
+  expect(await screen.findByRole("main", { name: "Settings" })).toBeTruthy()
+  fireEvent.click(screen.getByRole("tab", { name: /Q3 sales summary/ }))
+  expect(await screen.findByRole("main", { name: "Q3 sales summary" })).toBeTruthy()
 })
