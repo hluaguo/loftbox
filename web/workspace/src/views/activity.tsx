@@ -125,11 +125,17 @@ function ExpandableRow(props: { label: string; head: JSX.Element; children: JSX.
   )
 }
 
+const watchTitles = ["desktop", "browser", "computer"]
+
 function ToolRow(props: { item: ToolItem; live: boolean; agent: string; onWatch?: () => void }) {
   const call = () => props.item.call
   const running = () => props.live && (call().status === "in_progress" || call().status === "pending")
   const failed = () => call().status === "failed"
-  const watchable = () => running() && call().kind === "fetch" && props.onWatch
+  const watchable = () => {
+    if (!running() || !props.onWatch) return undefined
+    const title = call().title.toLowerCase()
+    return call().kind === "fetch" || watchTitles.some((word) => title.includes(word)) ? props.onWatch : undefined
+  }
   const head = () => (
     <>
       <span aria-hidden="true" class="grid size-4 shrink-0 place-items-center text-ink-subtle">
@@ -139,7 +145,7 @@ function ToolRow(props: { item: ToolItem; live: boolean; agent: string; onWatch?
       </span>
       <span class={cls("min-w-0 truncate", running() ? "text-ink" : "text-ink-muted")}>{call().title}</span>
       <Show when={failed()}>
-        <span class="shrink-0 text-xs text-ink-subtle">Skipped</span>
+        <span class="shrink-0 text-xs text-danger">Failed</span>
       </Show>
     </>
   )
@@ -218,9 +224,17 @@ export function workSpan(items: readonly WorkItem[], startedAt: number): number 
   return end - startedAt
 }
 
-function LiveElapsed(props: { startedAt: number }) {
+function LiveElapsed(props: { startedAt: number; waiting?: boolean }) {
   const now = useNow(1000)
-  return <>Working… {formatDuration(Math.max(0, now() - props.startedAt))}</>
+  return (
+    <>
+      {props.waiting ? "Waiting for you…" : "Working…"} {formatDuration(Math.max(0, now() - props.startedAt))}
+    </>
+  )
+}
+
+function failedStep(item: WorkItem): boolean {
+  return item.kind === "tool" && item.call.status === "failed"
 }
 
 export function WorkBlock(props: {
@@ -228,11 +242,16 @@ export function WorkBlock(props: {
   live: boolean
   agent: string
   startedAt: number
+  waiting?: boolean
   onWatch?: () => void
 }) {
   const [expanded, setExpanded] = createSignal(false)
   const showAll = () => expanded()
-  const rows = () => (props.live && !showAll() ? props.items.slice(-LIVE_PREVIEW) : props.items)
+  const previewing = () => props.live && !showAll() && props.items.length > LIVE_PREVIEW
+  const hidden = () => props.items.slice(0, props.items.length - LIVE_PREVIEW)
+  const latest = () => props.items.slice(-LIVE_PREVIEW)
+  const rows = () => (previewing() ? [...hidden().filter(failedStep), ...latest()] : props.items)
+  const earlierSteps = () => hidden().filter((item) => !failedStep(item)).length
   const visible = () => props.live || showAll()
   const expandable = () => !props.live || props.items.length > LIVE_PREVIEW
   const doneLabel = () => {
@@ -248,7 +267,7 @@ export function WorkBlock(props: {
       </span>
       <span class={cls("min-w-0 break-words", props.live && "text-ink")}>
         <Show when={props.live} fallback={doneLabel()}>
-          <LiveElapsed startedAt={props.startedAt} />
+          <LiveElapsed startedAt={props.startedAt} waiting={props.waiting} />
         </Show>
       </span>
     </>
@@ -273,8 +292,8 @@ export function WorkBlock(props: {
       </Show>
       <Show when={visible()}>
         <ul aria-label={props.live ? `What ${props.agent} is doing` : `What ${props.agent} did`} class="relative ms-2 mt-1 flex min-w-0 flex-col gap-0.5 border-s border-line ps-2">
-          <Show when={props.live && !showAll() && props.items.length > LIVE_PREVIEW}>
-            <li class="px-2 py-0.5 text-xs text-ink-subtle">{props.items.length - LIVE_PREVIEW} earlier steps</li>
+          <Show when={previewing() && earlierSteps() > 0}>
+            <li class="px-2 py-0.5 text-xs text-ink-subtle">{earlierSteps()} earlier steps</li>
           </Show>
           <For each={rows()}>
             {(item) => (
