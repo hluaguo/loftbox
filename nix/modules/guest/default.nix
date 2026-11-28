@@ -53,6 +53,10 @@ let
         type = types.attrsOf types.str;
         default = { };
       };
+      userEnv = mkOption {
+        type = types.nullOr (types.attrsOf types.str);
+        default = null;
+      };
       policy = {
         tenants = mkOption {
           type = types.either (types.enum [
@@ -208,6 +212,16 @@ in
         message = "services.loftbox.guest.defaultAgent must name one of services.loftbox.guest.agents.";
       }
       {
+        assertion = lib.all (
+          a:
+          a.userEnv == null
+          || !lib.any (
+            v: lib.hasInfix "\${LOFT_GATEWAY_" v || lib.hasInfix "\${LOFT_DEFAULT_MODEL}" v
+          ) (lib.attrValues a.userEnv)
+        ) (lib.attrValues cfg.agents);
+        message = "services.loftbox.guest.agents.<name>.userEnv is for user sign-in and must not reference the gateway.";
+      }
+      {
         assertion = lib.all (a: a.command != [ ]) (lib.attrValues cfg.agents);
         message = "Every configured guest agent must have a non-empty command.";
       }
@@ -350,9 +364,13 @@ in
     environment.systemPackages = cfg.packages;
     environment.etc."loft-guest/agents.json".text = builtins.toJSON {
       inherit (cfg) defaultAgent;
-      agents = lib.mapAttrs (_: a: {
-        inherit (a) label env;
-      }) cfg.agents;
+      agents = lib.mapAttrs (
+        _: a:
+        {
+          inherit (a) label env;
+        }
+        // lib.optionalAttrs (a.userEnv != null) { inherit (a) userEnv; }
+      ) cfg.agents;
     };
 
     programs.chromium = {

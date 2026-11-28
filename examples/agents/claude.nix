@@ -26,6 +26,10 @@ in
       CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC = "1";
       CLAUDE_CODE_ENABLE_TELEMETRY = "0";
     };
+    userEnv = {
+      CLAUDE_CODE_EXECUTABLE = lib.getExe pkgs.claude-code;
+      DISABLE_AUTOUPDATER = "1";
+    };
     policy = {
       tenants = "all";
       signIn = "gateway";

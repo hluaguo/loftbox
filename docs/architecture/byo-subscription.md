@@ -118,7 +118,7 @@ The per-slot source address is not built. It needs IPv6 egress on the host, whic
 
 | Step | Change | Status |
 |---|---|---|
-| 1 | `userEnv`; the two profiles use the unmodified clients | planned |
+| 1 | `userEnv`; the two profiles use the unmodified clients | built |
 | 2 | Terminal auth as the agent user: `loft-auth-<name>`, `loftd pty -exec`, `/auth/<agent>/terminal` | planned |
 | 3 | URL elicitation, `authenticate` off the read loop | planned |
 | 4 | The sign-in card in `web/workspace` | planned |

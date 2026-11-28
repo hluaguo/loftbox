@@ -50,6 +50,13 @@ in
         };
       };
     };
+    userEnv = {
+      CODEX_CONFIG = builtins.toJSON {
+        cli_auth_credentials_store = "file";
+        check_for_update_on_startup = false;
+        features.in_app_updates = false;
+      };
+    };
     policy = {
       tenants = "all";
       signIn = "gateway";
