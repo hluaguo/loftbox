@@ -1,0 +1,215 @@
+import { fireEvent, render, screen, waitFor, within } from "@solidjs/testing-library"
+import { beforeEach, expect, test } from "vitest"
+import { App } from "../src/app.tsx"
+import {
+  createServer,
+  gatewayDefaults,
+  gatewayKey,
+  gatewayModel,
+  tenant,
+  type Reply,
+  type RequestRecord,
+} from "./fixtures.ts"
+import type { GatewayDefaults, GatewayKey, GatewayModel } from "../src/http.ts"
+
+beforeEach(() => {
+  window.history.replaceState({}, "", "/admin/models")
+})
+
+type State = {
+  models: GatewayModel[]
+  defaults: GatewayDefaults
+  tools: Record<string, number>
+  keys: GatewayKey[]
+}
+
+function modelsServer(state: State, extra?: (request: RequestRecord) => Reply | undefined) {
+  return createServer((request) => {
+    const custom = extra?.(request)
+    if (custom) return custom
+    if (request.url === "/api/me") return { body: { tenant: "acme", email: "admin@corp.test", name: "acme", role: "admin" } }
+    if (request.url === "/api/admin/tenants") return { body: [tenant()] }
+    if (request.url === "/api/admin/gateway/models" && request.method === "GET") return { body: state.models }
+    if (request.url === "/api/admin/gateway/defaults" && request.method === "GET") return { body: state.defaults }
+    if (request.url === "/api/admin/gateway/defaults" && request.method === "PUT") {
+      state.defaults = JSON.parse(request.body ?? "null") as GatewayDefaults
+      return { body: state.defaults }
+    }
+    if (request.url === "/api/admin/gateway/hosted-tools" && request.method === "GET") return { body: state.tools }
+    if (request.url === "/api/admin/gateway/keys" && request.method === "GET") return { body: state.keys }
+    const price = /^\/api\/admin\/gateway\/prices\/(.+)$/.exec(request.url)
+    if (price && request.method === "PUT") {
+      const model = JSON.parse(request.body ?? "null") as GatewayModel
+      state.models = state.models.map((row) => (row.id === model.id ? model : row))
+      return { body: model }
+    }
+    const tool = /^\/api\/admin\/gateway\/hosted-tools\/(.+)$/.exec(request.url)
+    if (tool && request.method === "PUT") {
+      const body = JSON.parse(request.body ?? "null") as { priceUsd: number }
+      if (tool[1]) state.tools = { ...state.tools, [tool[1]]: body.priceUsd }
+      return { body: { tool: tool[1], priceUsd: body.priceUsd } }
+    }
+    const key = /^\/api\/admin\/gateway\/keys\/(.+)$/.exec(request.url)
+    if (key && request.method === "PATCH") {
+      const body = JSON.parse(request.body ?? "null") as Partial<GatewayKey>
+      state.keys = state.keys.map((row) => (row.tenant === key[1] ? { ...row, ...body } : row))
+      return { body: state.keys.find((row) => row.tenant === key[1]) }
+    }
+    return { status: 404, body: { error: "not found" } }
+  })
+}
+
+function freshState(): State {
+  return {
+    models: [gatewayModel()],
+    defaults: gatewayDefaults(),
+    tools: { web_search: 0.01 },
+    keys: [gatewayKey()],
+  }
+}
+
+test("models render with prices and an inline edit saves", async () => {
+  const state = freshState()
+  const server = modelsServer(state)
+  render(() => <App api={server.api} />)
+  const table = await screen.findByRole("table", { name: "Models" })
+  expect(within(table).getByText("Anthropic")).toBeTruthy()
+  expect(within(table).getByText("200K")).toBeTruthy()
+  expect(within(table).getByText("$3")).toBeTruthy()
+  expect(within(table).getByText("$15")).toBeTruthy()
+
+  screen.getByRole("button", { name: "Input price for claude-sonnet-4, $3" }).click()
+  const input = await screen.findByRole("textbox", { name: "Input price for claude-sonnet-4" })
+  fireEvent.input(input, { target: { value: "4" } })
+  await waitFor(() => expect((input as HTMLInputElement).value).toBe("4"))
+  fireEvent.keyDown(input, { key: "Enter" })
+
+  await waitFor(() => {
+    expect(server.calls.some((call) => call.method === "PUT" && call.url === "/api/admin/gateway/prices/claude-sonnet-4")).toBe(true)
+  })
+  const call = server.calls.find((row) => row.method === "PUT" && row.url === "/api/admin/gateway/prices/claude-sonnet-4")
+  if (!call) throw new Error("no price request")
+  const body = JSON.parse(call.body ?? "null") as GatewayModel
+  expect(body.cost).toEqual({ input: 4, output: 15, cacheRead: 0.3, cacheWrite: 3.75 })
+  expect(body.baseUrl).toBe("https://api.anthropic.com")
+  await waitFor(() => expect(within(table).getByText("$4")).toBeTruthy())
+})
+
+test("Escape cancels an inline edit and leaves the price alone", async () => {
+  const server = modelsServer(freshState())
+  render(() => <App api={server.api} />)
+  const table = await screen.findByRole("table", { name: "Models" })
+  screen.getByRole("button", { name: "Input price for claude-sonnet-4, $3" }).click()
+  const input = await screen.findByRole("textbox", { name: "Input price for claude-sonnet-4" })
+  fireEvent.input(input, { target: { value: "4" } })
+  await waitFor(() => expect((input as HTMLInputElement).value).toBe("4"))
+  fireEvent.keyDown(input, { key: "Escape" })
+  await waitFor(() => expect(screen.queryByRole("textbox", { name: "Input price for claude-sonnet-4" })).toBeNull())
+  expect(within(table).getByText("$3")).toBeTruthy()
+  expect(server.calls.some((call) => call.method === "PUT")).toBe(false)
+})
+
+test("a failed price save restores the old value and says so once", async () => {
+  const server = modelsServer(freshState(), (request) => {
+    if (request.url === "/api/admin/gateway/prices/claude-sonnet-4" && request.method === "PUT") {
+      return { status: 500, body: { error: "save failed" } }
+    }
+    return undefined
+  })
+  render(() => <App api={server.api} />)
+  const table = await screen.findByRole("table", { name: "Models" })
+  screen.getByRole("button", { name: "Input price for claude-sonnet-4, $3" }).click()
+  const input = await screen.findByRole("textbox", { name: "Input price for claude-sonnet-4" })
+  fireEvent.input(input, { target: { value: "4" } })
+  await waitFor(() => expect((input as HTMLInputElement).value).toBe("4"))
+  fireEvent.keyDown(input, { key: "Enter" })
+  expect(await screen.findByText("Couldn't save the price.")).toBeTruthy()
+  expect(screen.getAllByText("Couldn't save the price.").length).toBe(1)
+  expect(within(table).getByText("$3")).toBeTruthy()
+  expect(within(table).queryByText("$4")).toBeNull()
+})
+
+test("the defaults section saves the budget and a hosted tool price", async () => {
+  const state = freshState()
+  const server = modelsServer(state)
+  render(() => <App api={server.api} />)
+  await screen.findByRole("table", { name: "Models" })
+  const defaults = screen.getByRole("region", { name: "Defaults" })
+  expect(within(defaults).getByText("Web search")).toBeTruthy()
+  expect(within(defaults).getByText("$0.01")).toBeTruthy()
+  expect(within(defaults).getAllByText("No price").length).toBe(4)
+
+  within(defaults).getByRole("button", { name: "Default budget, $10" }).click()
+  const budget = await within(defaults).findByRole("textbox", { name: "Default budget" })
+  fireEvent.input(budget, { target: { value: "25" } })
+  await waitFor(() => expect((budget as HTMLInputElement).value).toBe("25"))
+  fireEvent.keyDown(budget, { key: "Enter" })
+  await waitFor(() => {
+    expect(server.calls.some((call) => call.method === "PUT" && call.url === "/api/admin/gateway/defaults")).toBe(true)
+  })
+  const saved = server.calls.find((call) => call.method === "PUT" && call.url === "/api/admin/gateway/defaults")
+  if (!saved) throw new Error("no defaults request")
+  expect(JSON.parse(saved.body ?? "null")).toEqual({
+    models: ["claude-sonnet-4"],
+    budgetUsd: 25,
+    budgetReset: "monthly",
+    rpm: 60,
+  })
+  await waitFor(() => expect(within(defaults).getByRole("button", { name: "Default budget, $25" })).toBeTruthy())
+
+  within(defaults).getByRole("button", { name: "Price of Web fetch, No price" }).click()
+  const fetchPrice = await within(defaults).findByRole("textbox", { name: "Price of Web fetch" })
+  fireEvent.input(fetchPrice, { target: { value: "0.02" } })
+  await waitFor(() => expect((fetchPrice as HTMLInputElement).value).toBe("0.02"))
+  fireEvent.keyDown(fetchPrice, { key: "Enter" })
+  await waitFor(() => {
+    expect(
+      server.calls.some((call) => call.method === "PUT" && call.url === "/api/admin/gateway/hosted-tools/web_fetch"),
+    ).toBe(true)
+  })
+  const tool = server.calls.find((call) => call.method === "PUT" && call.url === "/api/admin/gateway/hosted-tools/web_fetch")
+  if (!tool) throw new Error("no hosted tool request")
+  expect(JSON.parse(tool.body ?? "null")).toEqual({ priceUsd: 0.02 })
+  await waitFor(() => expect(within(defaults).getByText("$0.02")).toBeTruthy())
+})
+
+test("a tenant entitlement change patches the key", async () => {
+  const state = freshState()
+  const server = modelsServer(state)
+  render(() => <App api={server.api} />)
+  await screen.findByRole("table", { name: "Models" })
+  screen.getByRole("button", { name: "Open claude-sonnet-4" }).click()
+  const sheet = await screen.findByRole("dialog", { name: "claude-sonnet-4" })
+  const checkbox = within(sheet).getByRole("checkbox", { name: "acme may use claude-sonnet-4" })
+  expect(checkbox.getAttribute("aria-checked")).toBe("false")
+  checkbox.click()
+  await waitFor(() => {
+    expect(
+      server.calls.some((call) => call.method === "PATCH" && call.url === "/api/admin/gateway/keys/acme"),
+    ).toBe(true)
+  })
+  const patch = server.calls.find((call) => call.method === "PATCH" && call.url === "/api/admin/gateway/keys/acme")
+  if (!patch) throw new Error("no key patch")
+  expect(JSON.parse(patch.body ?? "null")).toEqual({ allowedModels: ["claude-sonnet-4"] })
+  await waitFor(() =>
+    expect(within(sheet).getByRole("checkbox", { name: "acme may use claude-sonnet-4" }).getAttribute("aria-checked")).toBe("true"),
+  )
+})
+
+test("a failed entitlement change leaves the tenant off and says so once", async () => {
+  const server = modelsServer(freshState(), (request) => {
+    if (request.url === "/api/admin/gateway/keys/acme" && request.method === "PATCH") {
+      return { status: 500, body: { error: "patch failed" } }
+    }
+    return undefined
+  })
+  render(() => <App api={server.api} />)
+  await screen.findByRole("table", { name: "Models" })
+  screen.getByRole("button", { name: "Open claude-sonnet-4" }).click()
+  const sheet = await screen.findByRole("dialog", { name: "claude-sonnet-4" })
+  const checkbox = within(sheet).getByRole("checkbox", { name: "acme may use claude-sonnet-4" })
+  checkbox.click()
+  expect(await within(sheet).findByText("Couldn't change the models for acme.")).toBeTruthy()
+  expect(within(sheet).getAllByText("Couldn't change the models for acme.").length).toBe(1)
+  expect(within(sheet).getByRole("checkbox", { name: "acme may use claude-sonnet-4" }).getAttribute("aria-checked")).toBe("false")
+})

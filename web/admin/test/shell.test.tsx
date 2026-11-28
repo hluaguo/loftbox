@@ -14,6 +14,18 @@ function shellServer() {
     }
     if (request.url === "/api/admin/agents") return { body: agentsView([agent()]) }
     if (request.url === "/api/admin/tenants" && request.method === "GET") return { body: [] }
+    if (request.url === "/api/admin/gateway/models") return { body: [] }
+    if (request.url === "/api/admin/gateway/defaults") {
+      return { body: { models: [], budgetUsd: 10, budgetReset: "monthly", rpm: 60 } }
+    }
+    if (request.url === "/api/admin/gateway/hosted-tools") return { body: {} }
+    if (request.url === "/api/admin/gateway/keys") return { body: [] }
+    if (request.url === "/api/admin/gateway/egress") {
+      return { body: { mode: "denylist", rules: [], providerHosts: [] } }
+    }
+    if (request.url === "/api/admin/gateway/requests") return { body: [] }
+    if (request.url === "/api/admin/egress-audit") return { body: [] }
+    if (request.url === "/api/admin/events") return { body: [] }
     return { status: 404, body: { error: "not found" } }
   })
 }
@@ -27,7 +39,7 @@ test("a first load shows a quiet skeleton before the empty tenant list", async (
   expect(screen.queryByRole("table")).toBeNull()
 })
 
-test("the rail has five rows, only Tenants and Agents have a route, and the rest are disabled", async () => {
+test("the rail has five rows and every row has a route", async () => {
   const server = shellServer()
   render(() => <App api={server.api} />)
   const nav = screen.getByRole("navigation", { name: "Admin" })
@@ -42,10 +54,26 @@ test("the rail has five rows, only Tenants and Agents have a route, and the rest
   expect(tenants.getAttribute("href")).toBe("/admin/tenants")
   expect(tenants.getAttribute("aria-current")).toBe("page")
   expect(within(nav).getByRole("link", { name: "Agents" }).getAttribute("href")).toBe("/admin/agents")
-  for (const label of ["Models & budgets", "Egress", "Activity"]) {
-    const row = within(nav).getByRole("button", { name: label })
-    expect((row as HTMLButtonElement).disabled).toBe(true)
-    expect(row.getAttribute("href")).toBeNull()
+  expect(within(nav).getByRole("link", { name: "Models & budgets" }).getAttribute("href")).toBe("/admin/models")
+  expect(within(nav).getByRole("link", { name: "Egress" }).getAttribute("href")).toBe("/admin/egress")
+  expect(within(nav).getByRole("link", { name: "Activity" }).getAttribute("href")).toBe("/admin/activity")
+  expect(nav.querySelectorAll("button").length).toBe(0)
+})
+
+test("each of the three new rail rows routes", async () => {
+  const server = shellServer()
+  render(() => <App api={server.api} />)
+  const nav = () => screen.getByRole("navigation", { name: "Admin" })
+  const pages = [
+    { label: "Models & budgets", path: "/admin/models" },
+    { label: "Egress", path: "/admin/egress" },
+    { label: "Activity", path: "/admin/activity" },
+  ]
+  for (const page of pages) {
+    within(nav()).getByRole("link", { name: page.label }).click()
+    expect(await screen.findByRole("heading", { level: 1, name: page.label })).toBeTruthy()
+    expect(window.location.pathname).toBe(page.path)
+    expect(within(nav()).getByRole("link", { name: page.label }).getAttribute("aria-current")).toBe("page")
   }
 })
 

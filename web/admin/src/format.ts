@@ -18,6 +18,10 @@ const budgetFormat = new Intl.NumberFormat("en-US", {
 
 const dateFormat = new Intl.DateTimeFormat("en-US", { day: "numeric", month: "short", year: "numeric" })
 
+const dateTimeFormat = new Intl.DateTimeFormat("en-US", { dateStyle: "medium", timeStyle: "short" })
+
+const tokenFormat = new Intl.NumberFormat("en-US", { notation: "compact", maximumFractionDigits: 1 })
+
 export function spend(value: number): string {
   return spendFormat.format(value)
 }
@@ -41,6 +45,32 @@ export function relativeTime(value: string, now = Date.now()): string {
   const days = Math.floor(hours / 24)
   if (days < 7) return `${days}d ago`
   return dateFormat.format(new Date(at))
+}
+
+export function dateTime(value: string): string {
+  const at = Date.parse(value)
+  if (!Number.isFinite(at) || at <= 0) return "N/A"
+  return dateTimeFormat.format(new Date(at))
+}
+
+export function tokens(value: number): string {
+  return tokenFormat.format(value)
+}
+
+export function latency(value: number): string {
+  return `${value} ms`
+}
+
+const toolLabels: Record<string, string> = {
+  web_search: "Web search",
+  web_fetch: "Web fetch",
+  code_execution: "Code execution",
+  file_search: "File search",
+  remote_mcp: "Remote MCP",
+}
+
+export function toolLabel(tool: string): string {
+  return toolLabels[tool] ?? tool.replaceAll("_", " ")
 }
 
 export function tenantLabel(tenant: Pick<TenantRow, "name" | "email" | "id">): string {

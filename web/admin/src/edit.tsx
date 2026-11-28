@@ -1,0 +1,107 @@
+import { Button } from "@loftbox/shared/ui/button"
+import { cls } from "@loftbox/shared/ui/cls"
+import { Input } from "@ui-sdk/solid/input"
+import { createSignal, Show } from "solid-js"
+
+export function InlineAmount(props: {
+  label: string
+  value: number | null
+  unset?: string
+  min?: number
+  format: (value: number) => string
+  onSave: (value: number) => Promise<void>
+  errorLabel: string
+  align?: "start" | "end"
+  size?: "xs" | "sm"
+}) {
+  const [editing, setEditing] = createSignal(false)
+  const [text, setText] = createSignal("")
+  const [pending, setPending] = createSignal(false)
+  const [failed, setFailed] = createSignal(false)
+
+  const shown = () => (props.value === null ? (props.unset ?? "Not set") : props.format(props.value))
+
+  const begin = () => {
+    setText(props.value === null ? "" : String(props.value))
+    setFailed(false)
+    setEditing(true)
+  }
+
+  const stop = () => setEditing(false)
+
+  const commit = async () => {
+    const raw = text().trim()
+    const parsed = Number(raw)
+    if (raw === "" || !Number.isFinite(parsed) || parsed < (props.min ?? 0)) {
+      stop()
+      return
+    }
+    if (parsed === props.value) {
+      stop()
+      return
+    }
+    setPending(true)
+    try {
+      await props.onSave(parsed)
+      stop()
+      setFailed(false)
+    } catch {
+      stop()
+      setFailed(true)
+    } finally {
+      setPending(false)
+    }
+  }
+
+  return (
+    <span class={cls("inline-flex flex-col gap-0.5", props.align === "end" ? "items-end" : "items-start")}>
+      <Show
+        when={editing()}
+        fallback={
+          <Button
+            size={props.size ?? "xs"}
+            variant="ghost"
+            aria-label={`${props.label}, ${shown()}`}
+            disabled={pending()}
+            class={cls("-mx-1.5 px-1.5 tabular-nums", props.align === "end" && "justify-end")}
+            onClick={begin}
+          >
+            <Show when={props.value !== null} fallback={<span class="text-ink-subtle">{shown()}</span>}>
+              <span class="text-ink">{shown()}</span>
+            </Show>
+          </Button>
+        }
+      >
+        <Input
+          aria-label={props.label}
+          inputmode="decimal"
+          value={text()}
+          onValueChange={(value) => setText(value)}
+          onKeyDown={(event) => {
+            if (event.key === "Enter") {
+              event.preventDefault()
+              void commit()
+            }
+            if (event.key === "Escape") {
+              event.preventDefault()
+              stop()
+            }
+          }}
+          ref={(element) => {
+            element.focus()
+            element.select()
+          }}
+          class={cls(
+            "h-6 w-20 rounded-lg border border-line-strong bg-surface px-1.5 text-[13px] tabular-nums text-ink",
+            props.align === "end" && "text-end",
+          )}
+        />
+      </Show>
+      <Show when={failed()}>
+        <span role="alert" class="text-xs text-danger">
+          {props.errorLabel}
+        </span>
+      </Show>
+    </span>
+  )
+}

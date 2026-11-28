@@ -68,6 +68,104 @@ export type OverrideBody = {
   signIn: SignInMode
 }
 
+export type ModelPrice = {
+  input: number
+  output: number
+  cacheRead: number
+  cacheWrite: number
+}
+
+export type GatewayModel = {
+  id: string
+  provider: string
+  api: string
+  baseUrl: string
+  cost?: ModelPrice
+  contextWindow: number
+  maxTokens: number
+}
+
+export type GatewayDefaults = {
+  models: string[]
+  allowedHostedTools?: string[]
+  budgetUsd: number
+  hourlyLimitUsd?: number
+  budgetReset: string
+  rpm: number
+}
+
+export type HostedToolPrices = Record<string, number>
+
+export type GatewayKey = {
+  tenant: string
+  allowedModels: string[]
+  allowedHostedTools: string[]
+  budgetUsd: number
+  hourlyLimitUsd: number
+  spentUsd: number
+  periodStart: string
+  rpm: number
+  disabled: boolean
+}
+
+export type KeyPatch = {
+  allowedModels?: string[]
+  allowedHostedTools?: string[]
+  budgetUsd?: number
+  hourlyLimitUsd?: number
+  rpm?: number
+  disabled?: boolean
+}
+
+export type EgressMode = "denylist" | "allowlist"
+
+export type EgressRule = {
+  host: string
+  action: "allow" | "deny"
+  agent?: string
+}
+
+export type EgressPolicy = {
+  mode: EgressMode
+  rules: EgressRule[]
+  providerHosts: string[]
+}
+
+export type GatewayRequest = {
+  id: string
+  ts: string
+  tenant: string
+  model: string
+  provider: string
+  tokens_in: number
+  tokens_out: number
+  tokens_cache_read: number
+  tokens_cache_write: number
+  cost_usd: number
+  latency_ms: number
+  status: number
+}
+
+export type EgressAuditLine = {
+  ts: string
+  tenant: string
+  identity: string
+  method: string
+  host: string
+  port: number
+  action: string
+  reason?: string
+  bytes_up: number
+  bytes_down: number
+}
+
+export type VmEvent = {
+  ts: string
+  tenant: string
+  kind: string
+  detail: string
+}
+
 function encoded(value: string): string {
   return encodeURIComponent(value)
 }
@@ -97,6 +195,44 @@ export function createAdminApi(options?: ApiOptions) {
     removeOverride: async (name: string, tenant: string) => {
       await request(`/api/admin/agents/${encoded(name)}/tenants/${encoded(tenant)}`, { method: "DELETE" }, options)
     },
+    gatewayModels: () => requestJson<GatewayModel[]>("/api/admin/gateway/models", {}, options),
+    gatewayDefaults: () => requestJson<GatewayDefaults>("/api/admin/gateway/defaults", {}, options),
+    saveGatewayDefaults: (defaults: GatewayDefaults) =>
+      requestJson<GatewayDefaults>(
+        "/api/admin/gateway/defaults",
+        { method: "PUT", body: JSON.stringify(defaults) },
+        options,
+      ),
+    hostedTools: () => requestJson<HostedToolPrices>("/api/admin/gateway/hosted-tools", {}, options),
+    saveHostedTool: (tool: string, priceUsd: number) =>
+      requestJson<{ tool: string; priceUsd: number }>(
+        `/api/admin/gateway/hosted-tools/${encoded(tool)}`,
+        { method: "PUT", body: JSON.stringify({ priceUsd }) },
+        options,
+      ),
+    savePrice: (model: GatewayModel & { cost: ModelPrice }) =>
+      requestJson<GatewayModel>(
+        `/api/admin/gateway/prices/${encoded(model.id)}`,
+        { method: "PUT", body: JSON.stringify(model) },
+        options,
+      ),
+    keys: () => requestJson<GatewayKey[]>("/api/admin/gateway/keys", {}, options),
+    patchKey: (tenant: string, body: KeyPatch) =>
+      requestJson<GatewayKey>(
+        `/api/admin/gateway/keys/${encoded(tenant)}`,
+        { method: "PATCH", body: JSON.stringify(body) },
+        options,
+      ),
+    egress: () => requestJson<EgressPolicy>("/api/admin/gateway/egress", {}, options),
+    saveEgress: (policy: Pick<EgressPolicy, "mode" | "rules">) =>
+      requestJson<Pick<EgressPolicy, "mode" | "rules">>(
+        "/api/admin/gateway/egress",
+        { method: "PUT", body: JSON.stringify(policy) },
+        options,
+      ),
+    requests: () => requestJson<GatewayRequest[]>("/api/admin/gateway/requests", {}, options),
+    egressAudit: () => requestJson<EgressAuditLine[]>("/api/admin/egress-audit", {}, options),
+    events: () => requestJson<VmEvent[]>("/api/admin/events", {}, options),
   }
 }
 

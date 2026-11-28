@@ -14,11 +14,12 @@ export function DataTable<T>(props: {
   columns: readonly Column<T>[]
   rows: readonly T[]
   rowKey: (row: T) => string
-  openLabel: (row: T) => string
-  onOpen: (row: T) => void
+  openLabel?: (row: T) => string
+  onOpen?: (row: T) => void
   openOnRowPress?: boolean
+  footer?: JSX.Element
 }) {
-  const open = (row: T) => props.onOpen(row)
+  const open = (row: T) => props.onOpen?.(row)
   return (
     <div class="overflow-hidden rounded-xl border border-line bg-surface">
       <table aria-label={props.label} class="w-full border-collapse">
@@ -55,10 +56,10 @@ export function DataTable<T>(props: {
                         column.align === "end" && "text-right tabular-nums",
                       )}
                     >
-                      <Show when={index() === 0} fallback={column.cell(row)}>
+                      <Show when={index() === 0 && props.onOpen !== undefined} fallback={column.cell(row)}>
                         <button
                           type="button"
-                          aria-label={props.openLabel(row)}
+                          aria-label={props.openLabel?.(row)}
                           onClick={(event) => {
                             event.stopPropagation()
                             open(row)
@@ -75,6 +76,9 @@ export function DataTable<T>(props: {
             )}
           </For>
         </tbody>
+        <Show when={props.footer}>
+          <tfoot>{props.footer}</tfoot>
+        </Show>
       </table>
     </div>
   )

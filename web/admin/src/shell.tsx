@@ -3,7 +3,7 @@ import { Icon, type IconName } from "@loftbox/shared/ui/icon"
 import type { JSX } from "@solidjs/web"
 import { For, Show } from "solid-js"
 
-export type Page = "tenants" | "agents"
+export type Page = "tenants" | "agents" | "models" | "egress" | "activity"
 
 type Destination = {
   readonly page: Page
@@ -12,28 +12,21 @@ type Destination = {
   readonly href: string
 }
 
-type Planned = {
-  readonly label: string
-  readonly icon: IconName
-}
-
 const destinations: readonly Destination[] = [
   { page: "tenants", label: "Tenants", icon: "table", href: "/admin/tenants" },
   { page: "agents", label: "Agents", icon: "spark", href: "/admin/agents" },
-]
-
-const planned: readonly Planned[] = [
-  { label: "Models & budgets", icon: "layers" },
-  { label: "Egress", icon: "globe" },
-  { label: "Activity", icon: "listChecks" },
+  { page: "models", label: "Models & budgets", icon: "layers", href: "/admin/models" },
+  { page: "egress", label: "Egress", icon: "globe", href: "/admin/egress" },
+  { page: "activity", label: "Activity", icon: "listChecks", href: "/admin/activity" },
 ]
 
 export function pageFromPath(pathname: string): Page {
-  return pathname.replace(/\/+$/, "").endsWith("/agents") ? "agents" : "tenants"
+  const route = pathname.replace(/\/+$/, "").split("/").pop()
+  return destinations.find((destination) => destination.page === route)?.page ?? "tenants"
 }
 
 export function pagePath(page: Page): string {
-  return page === "agents" ? "/admin/agents" : "/admin/tenants"
+  return destinations.find((destination) => destination.page === page)?.href ?? "/admin/tenants"
 }
 
 export function Shell(props: {
@@ -72,14 +65,6 @@ export function Shell(props: {
                 <Icon name={destination.icon} class="text-ink-subtle" />
                 {destination.label}
               </a>
-            )}
-          </For>
-          <For each={planned}>
-            {(destination) => (
-              <button type="button" disabled class={cls(row, "cursor-default text-ink-subtle disabled:opacity-55")}>
-                <Icon name={destination.icon} />
-                {destination.label}
-              </button>
             )}
           </For>
         </nav>
