@@ -74,6 +74,9 @@ func (e *env) total(name string, start time.Time) {
 }
 
 func (e *env) runVet(ctx context.Context, dir string, args ...string) error {
+	if batch := os.Getenv("LOFTDEV_VET_BATCH"); batch != "" {
+		args = append(args, "-batch", batch)
+	}
 	c := e.cmd(ctx, dir, "go", args...)
 	c.Env = memLimited(os.Environ())
 	if err := c.Run(); err != nil {

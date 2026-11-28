@@ -10,12 +10,16 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
+	"runtime/debug"
 	"slices"
 	"strings"
 
 	"golang.org/x/tools/go/analysis"
-	"golang.org/x/tools/go/analysis/checker"
 	"golang.org/x/tools/go/packages"
+	"honnef.co/go/tools/config"
+	"honnef.co/go/tools/lintcmd/cache"
+	"honnef.co/go/tools/lintcmd/runner"
 	"honnef.co/go/tools/unused"
 
 	"loftbox/lint/exemptions"
@@ -43,7 +47,12 @@ func run(args []string, stdout, stderr io.Writer) int {
 	flags.SetOutput(stderr)
 	dir := flags.String("C", ".", "repository root")
 	sandbox := flags.Bool("sandbox", false, "Nix build sandbox: lint the Go modules present, skip noshell, file existence and the budget ratchet against main")
+	batch := flags.Int("batch", defaultBatchSize, "packages analysed per batch; 1 keeps the smallest peak")
 	if err := flags.Parse(args); err != nil {
+		return 2
+	}
+	if *batch < 1 {
+		fmt.Fprintln(stderr, "loftbox-vet: -batch must be at least 1")
 		return 2
 	}
 	root, err := filepath.Abs(*dir)
@@ -51,7 +60,7 @@ func run(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintln(stderr, err)
 		return 2
 	}
-	findings, err := lint(root, *sandbox)
+	findings, err := lint(root, *sandbox, *batch, stderr)
 	if err != nil {
 		fmt.Fprintln(stderr, "loftbox-vet:", err)
 		return 2
@@ -66,7 +75,14 @@ func run(args []string, stdout, stderr io.Writer) int {
 	return 0
 }
 
-func lint(root string, sandbox bool) ([]finding, error) {
+const defaultBatchSize = 4
+
+type unusedObject struct {
+	pkg string
+	obj unused.Object
+}
+
+func lint(root string, sandbox bool, batchSize int, progress io.Writer) ([]finding, error) {
 	all := analyzers()
 	known := ruleNames(all)
 	file, err := exemptions.Load(root)
@@ -90,6 +106,22 @@ func lint(root string, sandbox bool) ([]finding, error) {
 			out = append(out, finding{path: exemptions.Path, rule: "exemptions", message: err.Error()})
 		}
 	}
+	cacheDir, err := os.MkdirTemp("", "loftbox-vet-cache-")
+	if err != nil {
+		return nil, fmt.Errorf("vet cache: %w", err)
+	}
+	defer os.RemoveAll(cacheDir)
+	diskCache, err := cache.Open(cacheDir)
+	if err != nil {
+		return nil, fmt.Errorf("vet cache: %w", err)
+	}
+	defer diskCache.Close()
+	workers := runtime.GOMAXPROCS(1)
+	r, err := runner.New(config.DefaultConfig, diskCache)
+	runtime.GOMAXPROCS(workers)
+	if err != nil {
+		return nil, fmt.Errorf("vet runner: %w", err)
+	}
 	match := file.Matcher()
 	modules, err := findModules(root)
 	if err != nil {
@@ -99,7 +131,7 @@ func lint(root string, sandbox bool) ([]finding, error) {
 		return nil, errors.New("no Go modules found")
 	}
 	for _, mod := range modules {
-		found, err := analyze(root, mod, all)
+		found, err := analyzeModule(root, mod, all, batchSize, progress, r)
 		if err != nil {
 			return nil, err
 		}
@@ -172,66 +204,92 @@ func findModules(root string) ([]string, error) {
 	return mods, err
 }
 
-func analyze(root, mod string, all []*analysis.Analyzer) ([]finding, error) {
-	cfg := &packages.Config{Mode: packages.LoadAllSyntax, Tests: true, Dir: mod}
+func modulePackages(mod string) ([]string, error) {
+	cfg := &packages.Config{Mode: packages.NeedName, Dir: mod}
 	pkgs, err := packages.Load(cfg, "./...")
 	if err != nil {
-		return nil, fmt.Errorf("load %s: %w", mod, err)
+		return nil, fmt.Errorf("list %s: %w", mod, err)
 	}
-	var out []finding
-	var roots []*packages.Package
+	seen := map[string]bool{}
+	var out []string
 	for _, p := range pkgs {
-		if strings.HasSuffix(p.ID, ".test") {
+		if p.PkgPath == "" || seen[p.PkgPath] {
 			continue
 		}
-		for _, e := range p.Errors {
-			out = append(out, finding{path: rel(root, mod), rule: "load", message: e.Error()})
-		}
-		roots = append(roots, p)
+		seen[p.PkgPath] = true
+		out = append(out, p.PkgPath)
 	}
-	if len(out) > 0 {
-		return out, nil
-	}
-	graph, err := checker.Analyze(all, roots, nil)
+	slices.Sort(out)
+	return out, nil
+}
+
+func analyzeModule(root, mod string, all []*analysis.Analyzer, batchSize int, progress io.Writer, r *runner.Runner) ([]finding, error) {
+	pkgs, err := modulePackages(mod)
 	if err != nil {
-		return nil, fmt.Errorf("analyze %s: %w", mod, err)
+		return nil, err
 	}
-	unusedSeen := map[string]bool{}
-	type pkgObject struct {
-		pkg string
-		obj unused.Object
+	if len(pkgs) == 0 {
+		return nil, nil
 	}
-	var unusedObjs []pkgObject
-	for act := range graph.All() {
-		if !act.IsRoot {
-			continue
+	batches := (len(pkgs) + batchSize - 1) / batchSize
+	var out []finding
+	used := map[string]bool{}
+	var unusedObjs []unusedObject
+	for i := 0; i < len(pkgs); i += batchSize {
+		end := min(i+batchSize, len(pkgs))
+		batch := pkgs[i:end]
+		fmt.Fprintf(progress, "loftbox-vet: %s batch %d/%d: %s\n", rel(root, mod), i/batchSize+1, batches, strings.Join(batch, " "))
+		found, batchUsed, batchUnused, err := analyzeBatch(root, mod, all, batch, r)
+		if err != nil {
+			return nil, err
 		}
-		if act.Err != nil {
-			return nil, fmt.Errorf("%s: %w", act, act.Err)
+		out = append(out, found...)
+		for _, u := range batchUsed {
+			used[unusedKey(u.pkg, u.obj)] = true
 		}
-		fset := act.Package.Fset
-		for _, d := range act.Diagnostics {
-			out = append(out, at(root, fset.Position(d.Pos), act.Analyzer.Name, d.Message))
-		}
-		if res, ok := act.Result.(unused.Result); ok {
-			for _, o := range res.Used {
-				unusedSeen[unusedKey(act.Package.PkgPath, o)] = true
-			}
-			for _, o := range res.Unused {
-				unusedObjs = append(unusedObjs, pkgObject{act.Package.PkgPath, o})
-				key := unusedKey(act.Package.PkgPath, o)
-				if _, ok := unusedSeen[key]; !ok {
-					unusedSeen[key] = false
-				}
-			}
-		}
+		unusedObjs = append(unusedObjs, batchUnused...)
+		debug.FreeOSMemory()
 	}
 	for _, u := range unusedObjs {
-		if !unusedSeen[unusedKey(u.pkg, u.obj)] {
+		if !used[unusedKey(u.pkg, u.obj)] {
 			out = append(out, at(root, u.obj.DisplayPosition, unused.Analyzer.Analyzer.Name, fmt.Sprintf("%s %s is unused", u.obj.Kind, u.obj.Name)))
 		}
 	}
 	return out, nil
+}
+
+func analyzeBatch(root, mod string, all []*analysis.Analyzer, patterns []string, r *runner.Runner) ([]finding, []unusedObject, []unusedObject, error) {
+	results, err := r.Run(&packages.Config{Tests: true, Dir: mod}, all, patterns)
+	if err != nil {
+		return nil, nil, nil, fmt.Errorf("analyze %s: %w", mod, err)
+	}
+	var out []finding
+	var used, unusedObjs []unusedObject
+	for _, res := range results {
+		if !res.Initial || strings.HasSuffix(res.Package.ID, ".test") {
+			continue
+		}
+		if res.Failed {
+			for _, e := range res.Errors {
+				out = append(out, finding{path: rel(root, mod), rule: "load", message: e.Error()})
+			}
+			continue
+		}
+		data, err := res.Load()
+		if err != nil {
+			return nil, nil, nil, fmt.Errorf("result %s: %w", res.Package.PkgPath, err)
+		}
+		for _, d := range data.Diagnostics {
+			out = append(out, finding{path: rel(root, d.Position.Filename), line: d.Position.Line, col: d.Position.Column, rule: d.Category, message: d.Message})
+		}
+		for _, o := range data.Unused.Used {
+			used = append(used, unusedObject{res.Package.PkgPath, o})
+		}
+		for _, o := range data.Unused.Unused {
+			unusedObjs = append(unusedObjs, unusedObject{res.Package.PkgPath, o})
+		}
+	}
+	return out, used, unusedObjs, nil
 }
 
 func unusedKey(pkg string, o unused.Object) string {

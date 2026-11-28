@@ -109,3 +109,46 @@ func TestOxlintExemptionsBelongToOxlint(t *testing.T) {
 		t.Fatalf("code %d\n%s", code, out)
 	}
 }
+
+func TestBatchingKeepsFindingsAndShowsBoundary(t *testing.T) {
+	root := repoWith(t, `{"budget":0,"exemptions":[]}`)
+	write(t, root, map[string]string{
+		"internal/host/a/a.go":      "package a\n\nfunc Used() {}\n\nfunc deadA() {}\n",
+		"internal/host/a/a_test.go": "package a\n\nimport \"testing\"\n\nfunc TestUsed(t *testing.T) { Used() }\n",
+		"internal/host/b/b.go":      "package b\n\nimport \"loftbox/internal/host/a\"\n\nfunc B() { a.Used() }\n\nfunc deadB() {}\n",
+	})
+	code, one := runVet(t, root, "-sandbox", "-batch", "1")
+	_, all := runVet(t, root, "-sandbox", "-batch", "100")
+	if code != 1 {
+		t.Fatalf("code %d\n%s", code, one)
+	}
+	if !strings.Contains(one, "batch 1/") || !strings.Contains(one, "batch 2/") {
+		t.Fatalf("batch boundary missing:\n%s", one)
+	}
+	strip := func(out string) []string {
+		var kept []string
+		for _, line := range strings.Split(out, "\n") {
+			if strings.Contains(line, "loftbox-vet: ") && strings.Contains(line, " batch ") {
+				continue
+			}
+			if strings.TrimSpace(line) == "" {
+				continue
+			}
+			kept = append(kept, line)
+		}
+		return kept
+	}
+	if got, want := strings.Join(strip(one), "\n"), strings.Join(strip(all), "\n"); got != want {
+		t.Fatalf("batch 1 differs from batch 100:\n--- batch 1\n%s\n--- batch 100\n%s", got, want)
+	}
+	if !strings.Contains(one, "deadA is unused") || !strings.Contains(one, "deadB is unused") || strings.Contains(one, "Used is unused") {
+		t.Fatalf("unused result changed under batching:\n%s", one)
+	}
+}
+
+func TestBatchSizeMustBePositive(t *testing.T) {
+	root := repoWith(t, `{"budget":0,"exemptions":[]}`)
+	if code, out := runVet(t, root, "-batch", "0"); code != 2 || !strings.Contains(out, "-batch must be at least 1") {
+		t.Fatalf("code %d\n%s", code, out)
+	}
+}

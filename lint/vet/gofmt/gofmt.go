@@ -3,6 +3,7 @@ package gofmt
 import (
 	"bytes"
 	"go/format"
+	"os"
 
 	"golang.org/x/tools/go/analysis"
 )
@@ -16,7 +17,11 @@ var Analyzer = &analysis.Analyzer{
 func run(pass *analysis.Pass) (any, error) {
 	for _, file := range pass.Files {
 		name := pass.Fset.File(file.Pos()).Name()
-		src, err := pass.ReadFile(name)
+		read := pass.ReadFile
+		if read == nil {
+			read = os.ReadFile
+		}
+		src, err := read(name)
 		if err != nil {
 			return nil, err
 		}
