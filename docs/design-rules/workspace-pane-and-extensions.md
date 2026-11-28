@@ -186,7 +186,7 @@ The **Sign in to \<Agent\>** card renders above the conversation whenever the ac
 | Area | Change |
 | --- | --- |
 | `workspace/src/views/sidebar.tsx` | nav group with the Connectors row, footer settings button |
-| `workspace/src/views/settings.tsx` (new) | Settings route and its Agent accounts section, reusing `SignInCard` |
+| `workspace/src/views/settings.tsx` (new) | Settings view and its Agent accounts section, rendering `SignInCardBody` as a section row |
 | `workspace/src/views/connectors.tsx` (new) | Connectors route rendering the catalog states |
 | `workspace/src/views/sign-in.tsx` | card extracted from the task view; a one-line sign-in notice replaces it there |
 | `workspace/src/app.tsx` | route state for Settings and Connectors, tab strip entry, focus return |
