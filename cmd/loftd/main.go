@@ -150,11 +150,15 @@ func serve(ctx context.Context, log *slog.Logger, args []string) error {
 	if !strings.Contains(gateURL, "://") {
 		gateURL = "http://" + gateURL
 	}
-	actions, err := os.OpenFile(*state+"/actions.jsonl", os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o640)
+	stateRoot, err := confined.Open(*state)
+	if err != nil {
+		return fmt.Errorf("state root: %w", err)
+	}
+	defer stateRoot.Close()
+	actions, err := loftd.OpenActionsLog(stateRoot, "actions.jsonl", loftd.MaxActionsBytes)
 	if err != nil {
 		return fmt.Errorf("actions log: %w", err)
 	}
-	defer actions.Close()
 	var kinds []loftd.Kind
 	for _, k := range strings.Split(*allow, ",") {
 		if k = strings.TrimSpace(k); k != "" {
