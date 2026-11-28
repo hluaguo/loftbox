@@ -114,6 +114,8 @@
           example-google = host [
             self.nixosModules.targets.ssh
             ./examples/google.nix
+            ./examples/agents/claude.nix
+            ./examples/agents/codex.nix
           ];
           example-entra = host [
             self.nixosModules.targets.ssh
