@@ -1,0 +1,231 @@
+@layer ui-sdk;
+
+@import "tailwindcss";
+
+@source "../";
+
+@theme {
+  --color-*: initial;
+  --color-canvas: oklch(0.98 0.003 255);
+  --color-surface: oklch(1 0 0);
+  --color-sunken: oklch(0.958 0.004 255);
+  --color-raised: oklch(1 0 0);
+  --color-chip: oklch(0.938 0.006 255);
+  --color-hover: oklch(0.928 0.006 255);
+  --color-pressed: oklch(0.896 0.008 255);
+  --color-segmented-track: oklch(0.21 0.012 255 / 0.06);
+  --color-line: oklch(0.9 0.006 255);
+  --color-line-strong: oklch(0.822 0.009 255);
+  --color-line-focus: oklch(0.64 0.012 255);
+  --color-ink: oklch(0.21 0.012 255);
+  --color-ink-muted: oklch(0.44 0.012 255);
+  --color-ink-subtle: oklch(0.53 0.01 255);
+  --color-accent: oklch(0.5 0.165 262);
+  --color-accent-hover: oklch(0.455 0.165 262);
+  --color-accent-pressed: oklch(0.415 0.16 262);
+  --color-on-accent: oklch(0.99 0.004 262);
+  --color-accent-soft: oklch(0.95 0.028 262);
+  --color-accent-ink: oklch(0.42 0.16 262);
+  --color-success: oklch(0.49 0.125 155);
+  --color-success-soft: oklch(0.95 0.036 155);
+  --color-warning: oklch(0.51 0.125 65);
+  --color-warning-soft: oklch(0.96 0.045 80);
+  --color-danger: oklch(0.52 0.19 27);
+  --color-danger-hover: oklch(0.475 0.19 27);
+  --color-danger-pressed: oklch(0.435 0.185 27);
+  --color-danger-soft: oklch(0.955 0.03 27);
+  --color-scrim: oklch(0.18 0.01 255 / 0.35);
+
+  --font-sans: ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
+  --font-mono: ui-monospace, "SF Mono", "JetBrains Mono", Menlo, Consolas, monospace;
+
+  --shadow-pop: 0 1px 2px oklch(0.2 0.01 255 / 0.06), 0 8px 24px oklch(0.2 0.01 255 / 0.12);
+  --shadow-segmented: 0 1px 2px oklch(0.2 0.01 255 / 0.08), 0 0.5px 1px oklch(0.2 0.01 255 / 0.04);
+}
+
+@layer base {
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --color-canvas: oklch(0.165 0.005 260);
+      --color-surface: oklch(0.195 0.006 260);
+      --color-sunken: oklch(0.148 0.005 260);
+      --color-raised: oklch(0.232 0.007 260);
+      --color-chip: oklch(0.258 0.008 260);
+      --color-hover: oklch(0.275 0.008 260);
+      --color-pressed: oklch(0.312 0.009 260);
+      --color-segmented-track: oklch(0 0 0 / 0.28);
+      --color-line: oklch(0.285 0.008 260);
+      --color-line-strong: oklch(0.375 0.01 260);
+      --color-line-focus: oklch(0.52 0.012 260);
+      --color-ink: oklch(0.94 0.005 260);
+      --color-ink-muted: oklch(0.765 0.008 260);
+      --color-ink-subtle: oklch(0.665 0.01 260);
+      --color-accent: oklch(0.69 0.135 262);
+      --color-accent-hover: oklch(0.735 0.125 262);
+      --color-accent-pressed: oklch(0.775 0.115 262);
+      --color-on-accent: oklch(0.16 0.02 262);
+      --color-accent-soft: oklch(0.295 0.058 262);
+      --color-accent-ink: oklch(0.83 0.09 262);
+      --color-success: oklch(0.74 0.13 155);
+      --color-success-soft: oklch(0.285 0.05 155);
+      --color-warning: oklch(0.8 0.12 80);
+      --color-warning-soft: oklch(0.305 0.05 80);
+      --color-danger: oklch(0.715 0.16 27);
+      --color-danger-hover: oklch(0.755 0.15 27);
+      --color-danger-pressed: oklch(0.79 0.14 27);
+      --color-danger-soft: oklch(0.305 0.058 27);
+      --color-scrim: oklch(0 0 0 / 0.5);
+      --shadow-pop: 0 1px 2px oklch(0 0 0 / 0.3), 0 8px 24px oklch(0 0 0 / 0.45);
+      --shadow-segmented: 0 1px 2px oklch(0 0 0 / 0.32), 0 0.5px 1px oklch(0 0 0 / 0.2);
+      color-scheme: dark;
+    }
+  }
+
+  :root {
+    color-scheme: light dark;
+    --motion-instant: 100ms;
+    --motion-fast: 150ms;
+    --motion-base: 200ms;
+    --motion-ease-out: cubic-bezier(0.2, 0, 0, 1);
+    --motion-ease-move: cubic-bezier(0.4, 0, 0.2, 1);
+  }
+
+  html,
+  body,
+  #app {
+    height: 100%;
+  }
+
+  body {
+    background: var(--color-canvas);
+    color: var(--color-ink);
+    font-family: var(--font-sans);
+    -webkit-font-smoothing: antialiased;
+  }
+
+  :focus-visible {
+    outline: 2px solid var(--color-accent);
+    outline-offset: 2px;
+  }
+}
+
+@layer components {
+  .ui-button-frame {
+    position: relative;
+    isolation: isolate;
+  }
+
+  .ui-button-frame::before {
+    content: "";
+    position: absolute;
+    inset: 0;
+    z-index: -1;
+    pointer-events: none;
+    border-radius: inherit;
+    border: var(--btn-border-width, 1px) solid var(--btn-border, transparent);
+    background: var(--btn-bg, transparent);
+    transition:
+      inset var(--motion-instant) var(--motion-ease-out),
+      background-color var(--motion-fast),
+      border-color var(--motion-fast);
+  }
+
+  .ui-button-frame:not(:disabled):not([aria-disabled="true"]):not([data-disabled]):active::before {
+    inset: 1px;
+  }
+
+  .ui-btn-primary {
+    --btn-bg: var(--color-accent);
+    --btn-border: var(--color-accent);
+    color: var(--color-on-accent);
+  }
+
+  .ui-btn-primary:not(:disabled):not([aria-disabled="true"]):not([data-disabled]):hover {
+    --btn-bg: var(--color-accent-hover);
+    --btn-border: var(--color-accent-hover);
+  }
+
+  .ui-btn-primary:not(:disabled):not([aria-disabled="true"]):not([data-disabled]):active {
+    --btn-bg: var(--color-accent-pressed);
+    --btn-border: var(--color-accent-pressed);
+  }
+
+  .ui-btn-secondary {
+    --btn-bg: var(--color-raised);
+    --btn-border: var(--color-line-strong);
+    color: var(--color-ink);
+  }
+
+  .ui-btn-secondary:not(:disabled):not([aria-disabled="true"]):not([data-disabled]):hover,
+  .ui-btn-secondary:not(:disabled):not([aria-disabled="true"]):not([data-disabled])[data-open] {
+    --btn-bg: var(--color-hover);
+    --btn-border: var(--color-line-strong);
+  }
+
+  .ui-btn-secondary:not(:disabled):not([aria-disabled="true"]):not([data-disabled]):active {
+    --btn-bg: var(--color-pressed);
+    --btn-border: var(--color-line-strong);
+  }
+
+  .ui-btn-subtle {
+    --btn-bg: var(--color-chip);
+    --btn-border: var(--color-chip);
+    color: var(--color-ink);
+  }
+
+  .ui-btn-subtle:not(:disabled):not([aria-disabled="true"]):not([data-disabled]):hover,
+  .ui-btn-subtle:not(:disabled):not([aria-disabled="true"]):not([data-disabled])[data-open] {
+    --btn-bg: var(--color-hover);
+    --btn-border: var(--color-hover);
+  }
+
+  .ui-btn-subtle:not(:disabled):not([aria-disabled="true"]):not([data-disabled]):active {
+    --btn-bg: var(--color-pressed);
+    --btn-border: var(--color-pressed);
+  }
+
+  .ui-btn-ghost {
+    --btn-bg: transparent;
+    --btn-border: transparent;
+    color: var(--color-ink-muted);
+  }
+
+  .ui-btn-ghost:not(:disabled):not([aria-disabled="true"]):not([data-disabled]):hover,
+  .ui-btn-ghost:not(:disabled):not([aria-disabled="true"]):not([data-disabled])[data-open] {
+    --btn-bg: var(--color-hover);
+    --btn-border: transparent;
+    color: var(--color-ink);
+  }
+
+  .ui-btn-ghost:not(:disabled):not([aria-disabled="true"]):not([data-disabled]):active {
+    --btn-bg: var(--color-pressed);
+    --btn-border: transparent;
+    color: var(--color-ink);
+  }
+
+  .ui-btn-danger {
+    --btn-bg: var(--color-danger);
+    --btn-border: var(--color-danger);
+    color: var(--color-on-accent);
+  }
+
+  .ui-btn-danger:not(:disabled):not([aria-disabled="true"]):not([data-disabled]):hover {
+    --btn-bg: var(--color-danger-hover);
+    --btn-border: var(--color-danger-hover);
+  }
+
+  .ui-btn-danger:not(:disabled):not([aria-disabled="true"]):not([data-disabled]):active {
+    --btn-bg: var(--color-danger-pressed);
+    --btn-border: var(--color-danger-pressed);
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .ui-button-frame::before {
+      transition: none;
+    }
+
+    .ui-button-frame:not(:disabled):not([aria-disabled="true"]):not([data-disabled]):active::before {
+      inset: 0;
+    }
+  }
+}

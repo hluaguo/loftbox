@@ -3,10 +3,19 @@
   "version": "0.1.0",
   "private": true,
   "type": "module",
+  "exports": {
+    "./theme.css": "./src/theme/theme.css",
+    "./effects": "./src/effects.ts",
+    "./api": "./src/api/index.ts",
+    "./ui/*": "./src/ui/*.tsx",
+    "./stub": "./src/stub.ts"
+  },
   "dependencies": {
-    "@solidjs/web": "^2.0.4",
+    "@agentclientprotocol/sdk": "2.12.0",
+    "@solidjs/web": "2.0.4",
     "@ui-sdk/core": "0.1.0-beta.17",
     "@ui-sdk/solid": "0.1.0-beta.17",
-    "solid-js": "^2.0.4"
-  }
+    "solid-js": "2.0.4"
+  },
+  "packageManager": "pnpm@12.9.0"
 }

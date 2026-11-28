@@ -1,0 +1,135 @@
+# Workspace Pane and Extensions
+
+How Loftbox handles the right pane and its motion, the computer, files, connectors, admin permission, skills and artifacts. It follows the second round of the [Cindy study](cindy-study.md) (Cindy at `39078fc3`, 2026-11-28).
+
+Each section lists what Cindy does, what Loftbox does, and what is built. "Prototype" means the UI exists behind a `stubbed()` seam. "Needs a decision" means [PRODUCT.md](../../PRODUCT.md) has to change before a backend can be built. Rules that come from this page live in [DESIGN.md](DESIGN.md) §4–§6.
+
+---
+
+## Summary
+
+| Topic | Cindy | Loftbox | State |
+| --- | --- | --- | --- |
+| Right pane motion | 200 ms width slide, run only when the user toggles. Session switches change instantly. | Same rule. The pane stays mounted, so the desktop and terminal keep their connection. | Built |
+| Right pane contents | Tabs you add with `+` (file browser, browser, terminal, review, subagents, plugin panels). Pinned global tabs. Detach and maximize. | A fixed set: Desktop · Files · Terminal. No `+`, detach or maximize. Opened files go to the center (below). | Built |
+| Computer | Remote takeover mask replaces the composer, with "Take back". Inline Watch. | A **hand-back bar** above the composer while you hold the desktop, and a **Your turn on the desktop** card when the agent asks for you. | Prototype |
+| Files and preview | Lightbox over the whole window with a per-type viewer (zoom, pages, find, source view). | **Center tabs beside the task**, kept per task. Markdown, tables, images, PDF, text, and sandboxed web pages. | Built |
+| Artifacts | "Artifact" label, "Open web preview", MCP App cards inside messages. | HTML deliverables open in a sandboxed preview. Interactive MCP App cards wait for connectors. | HTML built, MCP Apps need a decision |
+| Connectors | User-added remote MCP (URL, bearer token, headers) and plugin market trust labels. In-chat "connect account" card that ends the turn and resumes after OAuth. | Admin-curated catalog. Users only **Connect** (OAuth) or **Ask admin**, from the composer menu or an in-chat **Connect HubSpot to continue** card. They never see URLs or tokens. | Prototype |
+| Ask your admin | Organization skill distribution, per-plugin trust labels | One pattern for anything the admin controls: say who decides, offer **Ask admin**, then show **Asked**. Gateway refusals (hosted tools, budget) become plain notices with the raw error under Details. | Prototype |
+| Skills | SkillHub (install, import, org distribution), `/` palette | Skills are the agent's ACP `available_commands`. A **Skills** section in the composer menu, a skill chip, and admin-provided skills labelled | Built on real ACP, admin distribution needs a decision |
+
+## Right pane motion
+
+Cindy's `RightSidebar` owns the width and animates only when the user flips the toggle (`requestAnimateNextChange()`). Restoring a session or resizing the window never animates. We copy that rule exactly.
+
+- `SplitView` is always mounted. The side panel is `collapsible` and goes to size 0 when closed. At size 0, ui-sdk marks the panel `inert`, so it leaves the tab order and the accessibility tree.
+- `toggleSide()` in `app.tsx` sets `animating` for 240 ms. While it is set, both panels transition `flex-basis` over `--motion-base` (200 ms) with `--motion-ease-move` (`cubic-bezier(0.4, 0, 0.2, 1)`, new). Dragging the handle never animates. Under reduced motion the change is instant.
+- Keeping the pane mounted fixes a real problem. Before, closing the pane unmounted the noVNC iframe and the terminal socket, so reopening reconnected both and lost the terminal output.
+- Measured in Chrome: open goes 0 → 71 → 542 → 723 → 824 → 838 px over about 200 ms, and close mirrors it.
+
+**Not adopted:** the `+` add-panel menu, pinned global tabs, detach to a window, and maximize. They suit developers who build their own layouts. Our users need to find the same three things in the same place every time. Revisit if MCP Apps need a docked panel.
+
+## Computer
+
+Cindy's `TakeoverMask` replaces the composer when someone else drives the session ("…is remotely taking over this session · Take back"). Loftbox inverts the roles: the **human** takes the desktop from the agent (PRODUCT §7.3, `human_has_control`).
+
+- Desktop control is lifted to `App`, so the conversation can see it. While you hold control, a `TakeoverBanner` sits above the composer: "You're using the desktop. Loft can look but won't click or type until you hand it back." It has a **Hand back** button.
+- The banner doesn't block the composer. Cindy disables input because a remote person owns it; here the user owns both sides, and "Never block typing" (DESIGN §6) wins.
+- **Needs a decision:** the agent asking for the human, for example a sign-in page where only the user should type the password. Cindy's model is the account card (see Connectors). For the desktop we propose that an agent-side `computer_request_handoff` tool in `loftd computer-mcp` ends in a `Your turn on the desktop` card with **Take control**. The gate already denies input while a human holds control, so only the request is new.
+
+## Files and preview
+
+Cindy opens every attachment in a full-window lightbox (40 px inset, scrim, 64 px header, per-type toolbar). It suits a coding app where previews are brief. Loftbox is a coworking desk, where the file *is* the outcome and the user keeps talking about it. So the preview lives in the right pane, next to the conversation.
+
+- Opening a deliverable, or clicking a file name in Files, adds a tab named after the file. Its header shows the type tag, name, **Show in files**, **Download** and **Close preview**.
+- Viewers are picked by extension (`previewKind`):
+
+| Kind | Extensions | Viewer |
+| --- | --- | --- |
+| markdown | md | `RichText` |
+| table | csv, tsv | table, quoted cells handled |
+| page | html | sandboxed iframe (see Artifacts) |
+| pdf | pdf | the browser's viewer in an iframe |
+| image | png, jpg, gif, webp, svg | fitted `<img>` |
+| text | txt, json, log, yaml… | monospace, wrapped |
+| none | everything else | "…files can't be previewed here", plus Download |
+
+- Text comes from the new `FilesApi.read(path)`, which maps to `GET /files/<path>`, the endpoint `downloadUrl` already uses. The loftd change is a one-line client method, with no new endpoint.
+- Following Cindy: never pretend a file can be previewed, closing only closes (it never deletes), and the file name truncates without squeezing the buttons.
+
+## Artifacts
+
+An artifact is a deliverable you look at or use rather than read: a chart, a one-page site, a small calculator. PRINCIPLES.md §4 already sends rich interaction to "a sandboxed HTML deliverable or MCP App rather than a Core view".
+
+- **HTML deliverables (built):** the preview is an `<iframe sandbox="allow-scripts">` loaded from the file URL, never `srcdoc` (`loftbox-guard/no-unsafe-dom-html`). Without `allow-same-origin`, the page has an opaque origin, so it can't read the workspace's cookies, storage or `/files`. A footer says so in plain words.
+- **Security follow-up (loftd):** the sandbox attribute protects only the preview. **Download** and a direct link still load `/files/x.html` on the workspace origin, where scripts would run with the user's `loftbox_ws` cookie. loftd should serve `text/html` (and SVG) from `/files/*` with `Content-Security-Policy: sandbox` or `Content-Disposition: attachment`. This is a P8-adjacent gap. Track it before HTML deliverables ship.
+- **MCP App cards (needs a decision):** Cindy renders `ui://` resources from MCP tools as cards inside messages, through the official App SDK, with page tools that need approval and a source label. That only makes sense once connectors exist, and it needs the same origin isolation as above.
+
+## Connectors
+
+Cindy offers two paths: a **market** of plugins with trust labels (Cindy official, Reviewed, Verified publisher, Organization, Unverified, Custom MCP), and **settings.mcp**, where the user pastes an endpoint URL, a bearer token and headers. A non-technical business user can't judge either one. Cindy's best idea is the account card (`connect_account`, from `bot-authorization-cards.md`):
+
+1. When a tool needs an account that isn't connected, the call returns `SETUP_REQUIRED` and the turn ends. The tool hasn't run.
+2. A card in the conversation offers **Connect**. OAuth runs in the browser, and the card shows "Waiting for browser authorization", then "Account connected · The task will continue."
+3. The host confirms that the account really is ready, then resumes the agent through the normal input queue, without faking a user message or replaying side effects.
+4. Credentials stay in host memory and never enter the card, the transcript, logs or the agent.
+
+**Loftbox proposal:**
+
+- **The admin curates, the user connects.** The admin turns on catalog entries per tenant (HubSpot, Google Drive, Gmail, Salesforce…), the same way agents are turned on (§7.4). Users only see what the admin enabled, plus what they could ask for. Users never paste URLs or tokens, so the Cindy settings.mcp form is not adopted.
+- **Tokens never enter the guest.** This follows the spirit of P2 (no operator-held key in a guest) and P7. A connector's OAuth refresh token belongs to the user, but a compromised agent would leak it. Run remote MCP traffic through a host-side connector proxy, like the gateway, that attaches the token. The guest gets a per-tenant MCP URL it can't use anywhere else. Egress audit and admin policy then cover connector traffic too.
+- **ACP fit:** connectors become entries in `session/new` `mcpServers`, next to `loftd computer-mcp`. So **a change applies to tasks you start next**, which the menu says outright. For a mid-task connection, use MCP's URL-mode elicitation (Cindy's `titleMcpUrl`, "Complete the request from {{server}}") as the in-chat card.
+- **P10 is a separate path:** provider-hosted `remote_mcp` stays refused. Connectors run through our own proxy, not the provider's.
+
+**Prototype:** `loftd.connectors` (`ConnectorsApi`: `list`, `subscribe`, `connect`, `requestAccess`) is stubbed with four apps. The **Skills and connectors** menu (plug icon in the composer) lists each app with one action:
+
+| State | Hint | Action |
+| --- | --- | --- |
+| connected | app description | ✓ Connected |
+| available | app description | **Connect** |
+| connecting | "Finish signing in in the new browser tab" | spinner · Signing in… |
+| needs-admin | "Not turned on for your workspace" 🔒 | **Ask admin** |
+| requested | "Your admin has been asked" | ✓ Asked |
+
+## Ask your admin
+
+There is one pattern for anything the admin controls: connectors, hosted tools (P10), agents, models, and budgets.
+
+1. **Say who decides, in plain words:** "Not turned on for your workspace", not "403", "policy" or "forbidden".
+2. **Offer one action:** **Ask admin**. Nothing is sent anywhere else; the request lands on the admin's Activity page.
+3. **Confirm, then stop asking:** **Asked**, and the row stays quiet until the admin decides.
+4. **Never imply the user did something wrong**, and never show a way around it.
+
+The same copy should replace raw gateway errors. A `400` for a refused hosted tool, and `429 loftbox_budget`, become an `ErrorNotice` that says what is off, who can turn it on, and (for budgets) when it resets from `Retry-After`, with **Ask admin** as the action. PRINCIPLES.md "Evidence-grounded errors" already asks for this. **Needs a decision:** a portal `access_requests` table with `{tenant, user, kind, target, created, decided}` and an Activity page section. `requestAccess` is the client seam.
+
+## Skills
+
+Cindy's SkillHub is a store: install, import a zip or SKILL.md, versions, usage stats, organization auto-install (`GET /api/skills-hub/auto-install`). Most of it is for people who write skills.
+
+Loftbox uses the protocol it already has. **ACP `available_commands_update` is the skill list.** loft-agent (or any ACP agent) advertises its skills, and the UI just shows them.
+
+- `SessionView.commands` holds each task's commands. `WorkspaceState.commands[agent]` keeps the latest set per agent, so Home can show skills before any task exists.
+- The **Skills** section of the composer menu shows a title from the command name ("weekly-update" → "Weekly update"), the description, and "· From your admin" when `_meta["loftbox/source"] === "admin"`.
+- Picking a skill puts `/name ` at the start of the draft. The composer then shows a chip with the skill and its input hint ("Add which competitors"). The sent message shows the same chip instead of the raw slash text. Typing `/name` by hand works too. The prompt is plain ACP text, so it works with any agent that supports commands.
+- **Why a menu and not only a `/` palette:** the slash convention is invisible to business users. The menu makes skills discoverable, and the slash still works for people who know it.
+- **Needs a decision:**
+  - **Admin-distributed skills.** The portal would write a skill bundle into the config share at bind, as it does for `agents.json`. loft-agent would load it read-only and tag those commands `loftbox/source: admin`.
+  - **Replay for Home.** loftd should cache the latest `available_commands_update` per agent and send it after `sessions.list`, which the stub already does. Without that, Home shows skills only after a task has been opened.
+
+## Changes in this round
+
+| Area | Change |
+| --- | --- |
+| `shared/src/ui/split.tsx` | Always mounted, controlled layout, collapsible side panel, animates only while `animating` is set |
+| `shared/src/theme/theme.css` | `--motion-ease-move` |
+| `shared/src/ui/tabs.tsx` | Tab labels truncate at `max-w-40` |
+| `shared/src/ui/icon.tsx` | `plug`, `book`, `lock`, `external` |
+| `shared/src/api/protocol.ts` | `FilesApi.read`, `ConnectorsApi`, `Connector`, `ConnectorState` |
+| `workspace/src/views/file-preview.tsx` | `FilePreview`, `previewKind`, `parseTable` |
+| `workspace/src/views/tools-menu.tsx` | `ToolsMenu`, skill helpers |
+| `workspace/src/views/conversation.tsx` | Skill chip in composer and sent messages, `TakeoverBanner`, tools menu in the toolbar |
+| `workspace/src/views/side-pane.tsx` | Preview tab, file names open the preview, desktop control lifted |
+| `workspace/src/app.tsx` | `toggleSide`, preview and control state, commands per agent |
+| `workspace/src/state/workspace.ts` | `available_commands_update` → `commands` |
+| `workspace/src/stub/*` | Skills as ACP commands, an HTML chart for "chart/page/dashboard" requests, `read`, typed blob URLs, connectors stub |
