@@ -97,6 +97,7 @@ type manager struct {
 	queue    []tenant.ID
 
 	layout          layout
+	slotGIDs        SlotGIDs
 	units           Units
 	imager          Imager
 	prober          StatusProber
@@ -178,7 +179,7 @@ func (m *manager) rebuild(ctx context.Context) error {
 			return err
 		}
 		if linked && active {
-			key, err := m.layout.loftdKey(id)
+			key, err := m.layout.loftdKey(s)
 			if err != nil {
 				return fmt.Errorf("slot %d: %w", i, err)
 			}
@@ -351,7 +352,17 @@ func (m *manager) resolveAgents(ctx context.Context, id tenant.ID) (string, []re
 }
 
 func (m *manager) bindLocked(ctx context.Context, t Tenant, s addr.Slot, v *vm) error {
+	gid, err := m.slotGIDs.GID(s)
+	if err != nil {
+		return err
+	}
+	if err := m.layout.checkSlotShare(s, gid); err != nil {
+		return err
+	}
 	if err := m.layout.ensureTenant(ctx, t.ID, m.imager, m.stateMiB); err != nil {
+		return err
+	}
+	if err := m.layout.unlink(s); err != nil {
 		return err
 	}
 	gatewayKey, err := m.gateway.issueKey(ctx, t.ID)
@@ -406,14 +417,8 @@ func (m *manager) failLocked(ctx context.Context, id tenant.ID, cause error) {
 }
 
 func (m *manager) releaseLocked(s addr.Slot) {
-	id, ok := m.slots[s]
 	if err := m.layout.unlink(s); err != nil {
 		m.log.Error("release slot", "slot", int(s), "err", err)
-	}
-	if ok {
-		if err := m.layout.stripTenantSecrets(id); err != nil {
-			m.log.Error("strip tenant secrets", "tenant", id, "err", err)
-		}
 	}
 	delete(m.slots, s)
 	m.updateGaugeLocked()

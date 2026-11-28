@@ -496,21 +496,22 @@ func TestPerAgentRulesAndSignInHosts(t *testing.T) {
 	cCodex2.CloseIdleConnections()
 }
 
-func TestSlotBindingsReadsAgentsJSON(t *testing.T) {
+func TestSlotBindingsReadsPolicyJSON(t *testing.T) {
 	dir := t.TempDir()
-	cfgDir := filepath.Join(dir, "0", "config")
-	if err := os.MkdirAll(cfgDir, 0o755); err != nil {
+	slotDir := filepath.Join(dir, "0")
+	if err := os.MkdirAll(slotDir, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(cfgDir, "identity.json"), []byte(`{"tenant":"`+string(alice)+`"}`), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(cfgDir, "agents.json"), []byte(`{"defaultAgent":"codex","agents":[{"name":"codex","signIn":"user","signInHosts":["api.openai.com"]}]}`), 0o600); err != nil {
+	policy := `{"tenant":"` + string(alice) + `","defaultAgent":"codex","agents":[{"name":"codex","signIn":"user","signInHosts":["api.openai.com"]}]}`
+	if err := os.WriteFile(filepath.Join(slotDir, "policy.json"), []byte(policy), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	fn := egressproxy.SlotBindings(dir)
 	b, ok := fn(addr.Slot(0))
 	if !ok || b.Tenant != alice || b.Agents["codex"].SignIn != "user" || len(b.Agents["codex"].SignInHosts) != 1 || b.Agents["codex"].SignInHosts[0] != "api.openai.com" {
 		t.Fatalf("slot binding = %+v ok=%v", b, ok)
+	}
+	if _, ok := fn(addr.Slot(1)); ok {
+		t.Fatal("an unbound slot has a binding")
 	}
 }

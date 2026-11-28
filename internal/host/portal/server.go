@@ -42,6 +42,7 @@ type Deps struct {
 	Imager     Imager
 	Prober     StatusProber
 	Memory     slotvm.Memory
+	SlotGIDs   SlotGIDs
 	Clock      clock.Clock
 	Log        *slog.Logger
 	HTTP       *http.Client
@@ -92,6 +93,9 @@ func New(ctx context.Context, cfg Config, deps Deps) (*Server, error) {
 	if deps.Memory == nil {
 		deps.Memory = slotvm.ProcMeminfo{}
 	}
+	if deps.SlotGIDs == nil {
+		deps.SlotGIDs = etcSlotGIDs{}
+	}
 	token, err := secret.ReadFile(cfg.GatewayAdminTokenFile)
 	if err != nil {
 		return nil, fmt.Errorf("gateway admin token: %w", err)
@@ -140,6 +144,7 @@ func New(ctx context.Context, cfg Config, deps Deps) (*Server, error) {
 		vms:             map[tenant.ID]*vm{},
 		slots:           map[addr.Slot]tenant.ID{},
 		layout:          layout{root: cfg.StateDir},
+		slotGIDs:        deps.SlotGIDs,
 		units:           deps.Units,
 		imager:          deps.Imager,
 		prober:          deps.Prober,

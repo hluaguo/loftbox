@@ -419,32 +419,25 @@ func (p *Proxy) forward(w http.ResponseWriter, r *http.Request, upstream net.Con
 
 func SlotBindings(slotsDir string) func(addr.Slot) (SlotBinding, bool) {
 	return func(s addr.Slot) (SlotBinding, bool) {
-		cfgDir := filepath.Join(slotsDir, strconv.Itoa(int(s)), "config")
-		data, err := os.ReadFile(filepath.Join(cfgDir, "identity.json"))
+		data, err := os.ReadFile(filepath.Join(slotsDir, strconv.Itoa(int(s)), "policy.json"))
 		if err != nil {
 			return SlotBinding{}, false
 		}
-		var ident struct {
+		var doc struct {
 			Tenant tenant.ID `json:"tenant"`
+			Agents []struct {
+				Name        string   `json:"name"`
+				SignIn      string   `json:"signIn"`
+				SignInHosts []string `json:"signInHosts"`
+			} `json:"agents"`
 		}
-		if json.Unmarshal(data, &ident) != nil || ident.Tenant == "" {
+		if json.Unmarshal(data, &doc) != nil || doc.Tenant == "" {
 			return SlotBinding{}, false
 		}
-		binding := SlotBinding{Tenant: ident.Tenant, Agents: map[string]AgentBinding{}}
-		if raw, err := os.ReadFile(filepath.Join(cfgDir, "agents.json")); err == nil {
-			var doc struct {
-				Agents []struct {
-					Name        string   `json:"name"`
-					SignIn      string   `json:"signIn"`
-					SignInHosts []string `json:"signInHosts"`
-				} `json:"agents"`
-			}
-			if json.Unmarshal(raw, &doc) == nil {
-				for _, a := range doc.Agents {
-					if a.Name != "" {
-						binding.Agents[a.Name] = AgentBinding{SignIn: a.SignIn, SignInHosts: a.SignInHosts}
-					}
-				}
+		binding := SlotBinding{Tenant: doc.Tenant, Agents: map[string]AgentBinding{}}
+		for _, a := range doc.Agents {
+			if a.Name != "" {
+				binding.Agents[a.Name] = AgentBinding{SignIn: a.SignIn, SignInHosts: a.SignInHosts}
 			}
 		}
 		return binding, true

@@ -9,9 +9,11 @@ import (
 	"io"
 	"os"
 	"os/exec"
+	"os/user"
 	"path/filepath"
 	"strconv"
 	"strings"
+	"syscall"
 
 	"loftbox/internal/shared/addr"
 	"loftbox/internal/shared/secret"
@@ -89,16 +91,54 @@ type layout struct{ root string }
 
 func (l layout) tenantDir(id tenant.ID) string { return filepath.Join(l.root, "tenants", string(id)) }
 
-func (l layout) tenantConfig(id tenant.ID) string { return filepath.Join(l.tenantDir(id), "config") }
-
 func (l layout) tenantImage(id tenant.ID) string { return filepath.Join(l.tenantDir(id), "state.img") }
 
 func (l layout) slotDir(s addr.Slot) string {
 	return filepath.Join(l.root, "slots", strconv.Itoa(int(s)))
 }
 
+func (l layout) slotConfig(s addr.Slot) string { return filepath.Join(l.slotDir(s), "config") }
+
+func (l layout) slotPolicy(s addr.Slot) string { return filepath.Join(l.slotDir(s), "policy.json") }
+
+func slotGroup(s addr.Slot) string { return "loftbox-slot-" + strconv.Itoa(int(s)) }
+
+type SlotGIDs interface {
+	GID(s addr.Slot) (int, error)
+}
+
+type etcSlotGIDs struct{}
+
+func (etcSlotGIDs) GID(s addr.Slot) (int, error) {
+	g, err := user.LookupGroup(slotGroup(s))
+	if err != nil {
+		return 0, fmt.Errorf("slot %d group %s: %w", int(s), slotGroup(s), err)
+	}
+	gid, err := strconv.Atoi(g.Gid)
+	if err != nil {
+		return 0, fmt.Errorf("slot %d group %s gid %q: %w", int(s), slotGroup(s), g.Gid, err)
+	}
+	return gid, nil
+}
+
+func (l layout) checkSlotShare(s addr.Slot, gid int) error {
+	path := l.slotConfig(s)
+	info, err := os.Lstat(path)
+	if err != nil {
+		return fmt.Errorf("slot %d share: %w", int(s), err)
+	}
+	st, ok := info.Sys().(*syscall.Stat_t)
+	if !ok {
+		return fmt.Errorf("slot %d share %s: no ownership to check", int(s), path)
+	}
+	if !info.IsDir() || info.Mode().Perm() != 0o770 || info.Mode()&os.ModeSetgid == 0 || int(st.Gid) != gid {
+		return fmt.Errorf("slot %d share %s is %v with gid %d, but it must be a directory 2770 owned by group %s, which systemd-tmpfiles creates for every slot in services.loftbox.capacity", int(s), path, info.Mode(), st.Gid, slotGroup(s))
+	}
+	return nil
+}
+
 func (l layout) ensureTenant(ctx context.Context, id tenant.ID, img Imager, mib int) error {
-	if err := os.MkdirAll(l.tenantConfig(id), 0o750); err != nil {
+	if err := os.MkdirAll(l.tenantDir(id), 0o750); err != nil {
 		return fmt.Errorf("tenant dir: %w", err)
 	}
 	if _, err := os.Stat(l.tenantImage(id)); errors.Is(err, os.ErrNotExist) {
@@ -187,11 +227,42 @@ func writeAgentsJSON(w io.Writer, defaultAgent string, terminalToken secret.Valu
 	return err
 }
 
+type slotPolicy struct {
+	Tenant       tenant.ID        `json:"tenant"`
+	DefaultAgent string           `json:"defaultAgent"`
+	Agents       []slotPolicyAgent `json:"agents"`
+}
+
+type slotPolicyAgent struct {
+	Name        string     `json:"name"`
+	SignIn      SignInMode `json:"signIn"`
+	SignInHosts []string   `json:"signInHosts"`
+}
+
+func newSlotPolicy(t Tenant, defaultAgent string, agents []resolvedAgent) slotPolicy {
+	p := slotPolicy{Tenant: t.ID, DefaultAgent: defaultAgent, Agents: make([]slotPolicyAgent, 0, len(agents))}
+	for _, a := range agents {
+		hosts := a.SignInHosts
+		if hosts == nil {
+			hosts = []string{}
+		}
+		p.Agents = append(p.Agents, slotPolicyAgent{Name: a.Name, SignIn: a.SignIn, SignInHosts: hosts})
+	}
+	return p
+}
+
 func (l layout) writeConfig(t Tenant, s addr.Slot, gatewayKey, loftdKey, terminalToken secret.Value, models []byte, defaultAgent string, agents []resolvedAgent) error {
-	dir := l.tenantConfig(t.ID)
+	dir := l.slotConfig(s)
+	if err := os.MkdirAll(l.slotDir(s), 0o750); err != nil {
+		return fmt.Errorf("slot dir: %w", err)
+	}
 	ident, err := json.Marshal(identityFile{Tenant: t.ID, Email: t.Email, Name: t.Name, Slot: int(s)})
 	if err != nil {
 		return fmt.Errorf("encode identity: %w", err)
+	}
+	policy, err := json.Marshal(newSlotPolicy(t, defaultAgent, agents))
+	if err != nil {
+		return fmt.Errorf("encode slot policy: %w", err)
 	}
 	files := []struct {
 		name  string
@@ -225,57 +296,77 @@ func (l layout) writeConfig(t Tenant, s addr.Slot, gatewayKey, loftdKey, termina
 			return err
 		}
 	}
-	return nil
+	return writeAtomic(l.slotPolicy(s), 0o640, func(f *os.File) error {
+		_, err := f.Write(append(policy, '\n'))
+		return err
+	})
 }
 
 func (l layout) link(s addr.Slot, id tenant.ID) error {
-	dir := l.slotDir(s)
-	if err := os.MkdirAll(dir, 0o750); err != nil {
-		return fmt.Errorf("slot dir: %w", err)
-	}
-	if err := l.unlink(s); err != nil {
-		return err
-	}
 	rel := filepath.Join("..", "..", "tenants", string(id))
-	if err := os.Symlink(filepath.Join(rel, "state.img"), filepath.Join(dir, "state.img")); err != nil {
+	if err := os.Symlink(filepath.Join(rel, "state.img"), filepath.Join(l.slotDir(s), "state.img")); err != nil {
 		return fmt.Errorf("link state: %w", err)
 	}
-	if err := os.Symlink(filepath.Join(rel, "config"), filepath.Join(dir, "config")); err != nil {
-		return fmt.Errorf("link config: %w", err)
-	}
 	return nil
 }
 
-func (l layout) unlink(s addr.Slot) error {
-	for _, name := range []string{"state.img", "config"} {
-		if err := os.Remove(filepath.Join(l.slotDir(s), name)); err != nil && !errors.Is(err, os.ErrNotExist) {
-			return fmt.Errorf("unlink slot %d %s: %w", int(s), name, err)
-		}
+func (l layout) clearSlotShare(s addr.Slot) error {
+	path := l.slotConfig(s)
+	info, err := os.Lstat(path)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
 	}
-	return nil
-}
-
-func (l layout) boundTenant(s addr.Slot) (tenant.ID, bool) {
-	target, err := os.Readlink(filepath.Join(l.slotDir(s), "config"))
 	if err != nil {
-		return "", false
+		return fmt.Errorf("stat slot %d share: %w", int(s), err)
 	}
-	id, err := tenant.Parse(filepath.Base(filepath.Dir(target)))
-	return id, err == nil
-}
-
-func (l layout) stripTenantSecrets(id tenant.ID) error {
+	if info.Mode()&os.ModeSymlink != 0 {
+		if err := os.Remove(path); err != nil {
+			return fmt.Errorf("remove slot %d share link: %w", int(s), err)
+		}
+		return nil
+	}
+	entries, err := os.ReadDir(path)
+	if err != nil {
+		return fmt.Errorf("read slot %d share: %w", int(s), err)
+	}
 	var errs []error
-	for _, name := range []string{"gateway.env", "loftd.key"} {
-		if err := os.Remove(filepath.Join(l.tenantConfig(id), name)); err != nil && !errors.Is(err, os.ErrNotExist) {
-			errs = append(errs, fmt.Errorf("remove %s of %s: %w", name, id, err))
+	for _, entry := range entries {
+		if err := os.RemoveAll(filepath.Join(path, entry.Name())); err != nil {
+			errs = append(errs, fmt.Errorf("clear slot %d share %s: %w", int(s), entry.Name(), err))
 		}
 	}
 	return errors.Join(errs...)
 }
 
-func (l layout) loftdKey(id tenant.ID) (secret.Value, error) {
-	return secret.ReadFile(filepath.Join(l.tenantConfig(id), "loftd.key"))
+func (l layout) unlink(s addr.Slot) error {
+	var errs []error
+	for _, path := range []string{filepath.Join(l.slotDir(s), "state.img"), l.slotPolicy(s)} {
+		if err := os.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) {
+			errs = append(errs, fmt.Errorf("unlink slot %d %s: %w", int(s), filepath.Base(path), err))
+		}
+	}
+	errs = append(errs, l.clearSlotShare(s))
+	return errors.Join(errs...)
+}
+
+func (l layout) boundTenant(s addr.Slot) (tenant.ID, bool) {
+	data, err := os.ReadFile(l.slotPolicy(s))
+	if err != nil {
+		return "", false
+	}
+	var policy slotPolicy
+	if json.Unmarshal(data, &policy) != nil {
+		return "", false
+	}
+	id, err := tenant.Parse(string(policy.Tenant))
+	if err != nil {
+		return "", false
+	}
+	return id, true
+}
+
+func (l layout) loftdKey(s addr.Slot) (secret.Value, error) {
+	return secret.ReadFile(filepath.Join(l.slotConfig(s), "loftd.key"))
 }
 
 func (l layout) removeTenant(id tenant.ID) error {

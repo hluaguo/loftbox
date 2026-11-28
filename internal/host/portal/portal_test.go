@@ -1,6 +1,7 @@
 package portal_test
 
 import (
+	"bytes"
 	"context"
 	"crypto/rand"
 	"crypto/rsa"
@@ -9,6 +10,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"io/fs"
 	"net/http"
 	"net/http/cookiejar"
 	"net/http/httptest"
@@ -183,6 +185,10 @@ func (fakeImager) Create(_ context.Context, path string, mib int) error {
 	return os.WriteFile(path, []byte(fmt.Sprintf("ext4 %d", mib)), 0o600)
 }
 
+type fakeSlotGIDs struct{ gid int }
+
+func (g fakeSlotGIDs) GID(addr.Slot) (int, error) { return g.gid, nil }
+
 type fakeProber struct {
 	mu        sync.Mutex
 	ready     map[tenant.ID]bool
@@ -282,6 +288,15 @@ func newEnv(t *testing.T, capacity int, mutate ...func(*portal.ProviderConfig)) 
 		},
 		Providers: map[string]portal.ProviderConfig{"corp": pc},
 	}
+	for n := range capacity {
+		share := filepath.Join(e.stateDir, "slots", fmt.Sprint(n), "config")
+		if err := os.MkdirAll(share, 0o770); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Chmod(share, 0o770|os.ModeSetgid); err != nil {
+			t.Fatal(err)
+		}
+	}
 	e.start()
 	return e
 }
@@ -289,7 +304,7 @@ func newEnv(t *testing.T, capacity int, mutate ...func(*portal.ProviderConfig)) 
 func (e *env) start() {
 	e.t.Helper()
 	web := fstest.MapFS{"portal/index.html": {Data: []byte("<!doctype html>portal")}, "admin/index.html": {Data: []byte("<!doctype html>admin")}}
-	srv, err := portal.New(e.t.Context(), e.cfg, portal.Deps{Units: e.units, Imager: fakeImager{}, Prober: e.prober, Memory: e.memory, Clock: e.clock, Web: web, HTTP: httpx.Client(5 * time.Second)})
+	srv, err := portal.New(e.t.Context(), e.cfg, portal.Deps{Units: e.units, Imager: fakeImager{}, Prober: e.prober, Memory: e.memory, Clock: e.clock, Web: web, HTTP: httpx.Client(5 * time.Second), SlotGIDs: fakeSlotGIDs{gid: os.Getegid()}})
 	if err != nil {
 		e.t.Fatal(err)
 	}
@@ -630,8 +645,8 @@ func TestSlotsQueueIdleAndPersist(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(e.stateDir, "tenants", string(e.tenantID("alice")), "state.img")); err != nil {
 		t.Fatal("alice's volume did not survive the slot handoff")
 	}
-	if target, _ := os.Readlink(filepath.Join(e.stateDir, "slots", "0", "config")); !strings.Contains(target, string(e.tenantID("bob"))) {
-		t.Fatalf("slot 0 config points at %s", target)
+	if target, _ := os.ReadFile(filepath.Join(e.stateDir, "slots", "0", "policy.json")); !strings.Contains(string(target), string(e.tenantID("bob"))) {
+		t.Fatalf("slot 0 policy names %s", target)
 	}
 }
 
@@ -653,8 +668,8 @@ func TestReadyTimeoutFailsAndReleases(t *testing.T) {
 	if active, _ := e.units.Active(t.Context(), "microvm@slot-0"); active {
 		t.Fatal("failed VM's unit still active")
 	}
-	if _, err := os.Lstat(filepath.Join(e.stateDir, "slots", "0", "config")); !os.IsNotExist(err) {
-		t.Fatal("failed VM's slot still bound")
+	if entries, err := os.ReadDir(filepath.Join(e.stateDir, "slots", "0", "config")); err != nil || len(entries) != 0 {
+		t.Fatalf("failed VM's slot still holds %v: %v", entries, err)
 	}
 }
 
@@ -836,7 +851,7 @@ func TestRebuildAfterRestart(t *testing.T) {
 	b.enterWorkspace("alice")
 	e.running(b, "alice")
 	stale := filepath.Join(e.stateDir, "slots", "1")
-	if err := os.MkdirAll(stale, 0o750); err != nil {
+	if err := os.Remove(filepath.Join(stale, "config")); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.Symlink("../../tenants/t_aaaaaaaaaaaaaaaa/config", filepath.Join(stale, "config")); err != nil {
@@ -873,7 +888,6 @@ func TestAgentPolicyAdminAndPersistence(t *testing.T) {
 	admin.enterWorkspace("alice")
 	user.enterWorkspace("bob")
 	aliceID := e.tenantID("alice")
-	bobID := e.tenantID("bob")
 
 	if resp, _ := user.get("http://loft.test/api/admin/agents"); resp.StatusCode != http.StatusForbidden {
 		t.Fatalf("non-admin listed agents: %d", resp.StatusCode)
@@ -905,14 +919,14 @@ func TestAgentPolicyAdminAndPersistence(t *testing.T) {
 	e.running(admin2, "alice")
 	e.running(user2, "bob")
 
-	aliceAgents, err := os.ReadFile(filepath.Join(e.stateDir, "tenants", string(aliceID), "config", "agents.json"))
+	aliceAgents, err := os.ReadFile(filepath.Join(e.stateDir, "slots", "0", "config", "agents.json"))
 	if err != nil {
 		t.Fatal(err)
 	}
 	if !strings.Contains(string(aliceAgents), `"name":"loft"`) || !strings.Contains(string(aliceAgents), `"name":"byok"`) || !strings.Contains(string(aliceAgents), `"signIn":"user"`) {
 		t.Fatalf("alice agents.json after restart: %s", aliceAgents)
 	}
-	bobAgents, err := os.ReadFile(filepath.Join(e.stateDir, "tenants", string(bobID), "config", "agents.json"))
+	bobAgents, err := os.ReadFile(filepath.Join(e.stateDir, "slots", "1", "config", "agents.json"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -924,15 +938,46 @@ func TestAgentPolicyAdminAndPersistence(t *testing.T) {
 	}
 }
 
-func TestStoppedTenantKeepsNoCredentials(t *testing.T) {
+func TestTenantDirectoryHoldsNoCredential(t *testing.T) {
+	e := newEnv(t, 1)
+	b := e.browser()
+	b.enterWorkspace("alice")
+	e.running(b, "alice")
+	root := filepath.Join(e.stateDir, "tenants", string(e.tenantID("alice")))
+	err := filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if d.IsDir() {
+			return nil
+		}
+		if d.Name() == "gateway.env" || d.Name() == "loftd.key" {
+			t.Fatalf("%s holds %s: a credential belongs to the slot, not to the tenant", path, d.Name())
+		}
+		data, err := os.ReadFile(path)
+		if err != nil {
+			return err
+		}
+		if bytes.Contains(data, []byte("LOFT_GATEWAY_KEY=")) {
+			t.Fatalf("%s holds the tenant's gateway key", path)
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestStoppedTenantClearsTheSlotShare(t *testing.T) {
 	e := newEnv(t, 1)
 	b := e.browser()
 	b.enterWorkspace("alice")
 	e.running(b, "alice")
 	id := e.tenantID("alice")
-	config := filepath.Join(e.stateDir, "tenants", string(id), "config")
+	share := filepath.Join(e.stateDir, "slots", "0", "config")
+	policy := filepath.Join(e.stateDir, "slots", "0", "policy.json")
 	read := func(name string) string {
-		data, err := os.ReadFile(filepath.Join(config, name))
+		data, err := os.ReadFile(filepath.Join(share, name))
 		if err != nil {
 			t.Fatalf("%s: %v", name, err)
 		}
@@ -943,27 +988,28 @@ func TestStoppedTenantKeepsNoCredentials(t *testing.T) {
 		t.Fatal("gateway.env is empty")
 	}
 	for _, name := range []string{"loftd.key", "gateway.env"} {
-		info, err := os.Stat(filepath.Join(config, name))
+		info, err := os.Stat(filepath.Join(share, name))
 		if err != nil {
 			t.Fatal(err)
 		}
 		if perm := info.Mode().Perm(); perm != 0o640 {
-			t.Fatalf("%s is %o: group loftbox-vm reads it only while it is 0640", name, perm)
+			t.Fatalf("%s is %o: the setgid share gives it to the slot's group at 0640", name, perm)
 		}
 	}
-	if info, err := os.Stat(config); err != nil || info.Mode().Perm() != 0o750 {
-		t.Fatalf("config directory: %v, %o", err, info.Mode().Perm())
+	if info, err := os.Stat(share); err != nil || info.Mode().Perm() != 0o770 || info.Mode()&os.ModeSetgid == 0 {
+		t.Fatalf("share directory is not 2770: %v", err)
+	}
+	if data, err := os.ReadFile(policy); err != nil || !strings.Contains(string(data), string(id)) {
+		t.Fatalf("slot policy: %v %s", err, data)
 	}
 	if resp, body := b.post("/api/admin/tenants/" + string(id) + "/stop"); resp.StatusCode != http.StatusOK {
 		t.Fatalf("stop: %d %s", resp.StatusCode, body)
 	}
-	for _, name := range []string{"gateway.env", "loftd.key"} {
-		if _, err := os.Stat(filepath.Join(config, name)); !os.IsNotExist(err) {
-			t.Fatalf("%s survived the stop: %v", name, err)
-		}
+	if entries, err := os.ReadDir(share); err != nil || len(entries) != 0 {
+		t.Fatalf("slot share after the stop holds %v: %v", entries, err)
 	}
-	for _, name := range []string{"identity.json", "models.json", "agents.json"} {
-		read(name)
+	if _, err := os.Stat(policy); !os.IsNotExist(err) {
+		t.Fatalf("policy.json survived the stop: %v", err)
 	}
 	e.running(b, "alice")
 	if read("loftd.key") == firstKey {
@@ -971,6 +1017,27 @@ func TestStoppedTenantKeepsNoCredentials(t *testing.T) {
 	}
 	if read("gateway.env") == "" {
 		t.Fatal("gateway.env was not written again")
+	}
+}
+
+func TestBindRefusesAShareDirectoryItDoesNotOwn(t *testing.T) {
+	e := newEnv(t, 1)
+	b := e.browser()
+	b.enterWorkspace("alice")
+	share := filepath.Join(e.stateDir, "slots", "0", "config")
+	if err := os.Chmod(share, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	e.prober.set(e.tenantID("alice"), true, false)
+	if resp, body := b.post("/api/wake"); resp.StatusCode != http.StatusAccepted {
+		t.Fatalf("wake: %d %s", resp.StatusCode, body)
+	}
+	eventually(t, "a refused bind", func() bool { return e.vmState(b).State == portal.Failed })
+	if reason := e.vmState(b).Reason; !strings.Contains(reason, "2770") {
+		t.Fatalf("refusal reason: %q", reason)
+	}
+	if entries, err := os.ReadDir(share); err != nil || len(entries) != 0 {
+		t.Fatalf("a refused bind wrote %v into the share: %v", entries, err)
 	}
 }
 
