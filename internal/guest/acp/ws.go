@@ -89,10 +89,17 @@ type wsServerMsg struct {
 	Code          string             `json:"code,omitempty"`
 }
 
+const (
+	maxQueuedMessages = 2048
+	maxQueuedBytes    = 8 << 20
+	maxWSMessage      = 1 << 20
+)
+
 type wsSubscriber struct {
 	attachedSession string
 	mu              sync.Mutex
 	queue           []wsServerMsg
+	queued          int
 	notify          chan struct{}
 	closeOnce       sync.Once
 	closed          chan struct{}
@@ -105,7 +112,32 @@ func newSubscriber() *wsSubscriber {
 	}
 }
 
+func (m wsServerMsg) sizeBytes() int {
+	n := 128 + len(m.ID) + len(m.Message) + len(m.Error) + len(m.URL) + len(m.Code)
+	n += len(m.Status) + len(m.StopReason) + len(m.Update) + len(m.ToolCall) + len(m.Modes) + len(m.Models)
+	for _, block := range m.ConfigOptions {
+		n += len(block)
+	}
+	for _, session := range m.Sessions {
+		n += 96 + len(session.ID) + len(session.Agent) + len(session.Title)
+	}
+	for _, option := range m.Options {
+		n += 48 + len(option.OptionID) + len(option.Name) + len(option.Kind)
+	}
+	for _, agent := range m.Agents {
+		n += 96 + len(agent.Name) + len(agent.Label) + len(agent.SignIn)
+		for _, method := range agent.AuthMethods {
+			n += 64 + len(method.ID) + len(method.Name) + len(method.Description) + len(method.Type)
+		}
+	}
+	if m.Session != nil {
+		n += 128 + len(m.Session.ID) + len(m.Session.Agent) + len(m.Session.Title)
+	}
+	return n
+}
+
 func (s *wsSubscriber) enqueue(msg wsServerMsg) {
+	size := msg.sizeBytes()
 	s.mu.Lock()
 	select {
 	case <-s.closed:
@@ -113,7 +145,13 @@ func (s *wsSubscriber) enqueue(msg wsServerMsg) {
 		return
 	default:
 	}
+	if len(s.queue) >= maxQueuedMessages || s.queued+size > maxQueuedBytes {
+		s.mu.Unlock()
+		s.close()
+		return
+	}
 	s.queue = append(s.queue, msg)
+	s.queued += size
 	s.mu.Unlock()
 	select {
 	case s.notify <- struct{}{}:
@@ -129,6 +167,7 @@ func (s *wsSubscriber) popAll() []wsServerMsg {
 	}
 	msgs := s.queue
 	s.queue = nil
+	s.queued = 0
 	return msgs
 }
 
@@ -143,6 +182,7 @@ func (m *Manager) ServeWS(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		return
 	}
+	conn.SetReadLimit(maxWSMessage)
 	defer conn.CloseNow()
 
 	sub := newSubscriber()
@@ -189,6 +229,7 @@ func (m *Manager) ServeWS(w http.ResponseWriter, r *http.Request) {
 			case <-ctx.Done():
 				return
 			case <-sub.closed:
+				_ = conn.Close(websocket.StatusTryAgainLater, "too many queued messages; reattach the session")
 				return
 			}
 		}
