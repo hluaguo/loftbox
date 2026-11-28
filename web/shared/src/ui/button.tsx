@@ -46,6 +46,7 @@ export type ButtonProps = {
   disabled?: boolean
   class?: string
   "aria-label"?: string
+  ref?: (element: HTMLButtonElement) => void
   onClick?: () => unknown
   children?: JSX.Element
 }
@@ -64,6 +65,7 @@ export function Button(props: ButtonProps) {
       )}
       disabled={props.disabled}
       aria-label={props["aria-label"]}
+      ref={props.ref}
       onClick={() => props.onClick?.()}
     >
       <Show when={props.icon}>{(name) => <Icon name={name()} />}</Show>
@@ -80,6 +82,7 @@ export function IconButton(props: {
   shape?: ButtonShape
   disabled?: boolean
   class?: string
+  ref?: (element: HTMLButtonElement) => void
   onClick?: () => unknown
 }) {
   return (
@@ -95,6 +98,7 @@ export function IconButton(props: {
         )}
         aria-disabled={props.disabled ? "true" : undefined}
         aria-label={props.label}
+        ref={props.ref}
         onClick={() => {
           if (!props.disabled) props.onClick?.()
         }}

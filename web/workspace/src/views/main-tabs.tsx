@@ -58,9 +58,8 @@ export function MainTabs(props: {
                 </TabsTab>
                 <BaseButton
                   aria-label={`Close ${fileName(path)}`}
-                  tabindex={-1}
                   onClick={() => props.onClose(path)}
-                  class="ms-1 me-1 grid size-5 place-items-center rounded-full text-ink-subtle opacity-0 transition hover:bg-hover hover:text-ink group-hover/tab:opacity-100 group-has-data-selected/tab:opacity-100 [@media(hover:none)]:opacity-100 motion-reduce:transition-none"
+                  class="ms-1 me-1 grid size-6 place-items-center rounded-full text-ink-muted opacity-0 transition hover:bg-hover hover:text-ink group-hover/tab:opacity-100 group-has-data-selected/tab:opacity-100 focus-visible:opacity-100 [@media(hover:none)]:opacity-100 motion-reduce:transition-none"
                 >
                   <Icon name="close" class="size-3" />
                 </BaseButton>

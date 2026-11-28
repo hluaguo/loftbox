@@ -9,6 +9,7 @@ import { Icon, Spinner } from "@loftbox/shared/ui/icon"
 import { Button as BaseButton } from "@ui-sdk/solid/button"
 import { Collapsible, CollapsiblePanel, CollapsibleTrigger } from "@ui-sdk/solid/collapsible"
 import { Popover, PopoverContent, PopoverTitle, PopoverTrigger } from "@ui-sdk/solid/popover"
+import { Radio, RadioGroup } from "@ui-sdk/solid/radio"
 import { Textarea } from "@ui-sdk/solid/textarea"
 import type { JSX } from "@solidjs/web"
 import { createSignal, For, Match, Show, Switch } from "solid-js"
@@ -223,6 +224,8 @@ export function QuestionCard(props: {
   const [minimized, setMinimized] = createSignal(false)
   const [submittedAnswer, setSubmittedAnswer] = createSignal<string | null>(null)
   const [skipped, setSkipped] = createSignal(false)
+  let minimizeControl: HTMLButtonElement | undefined
+  let expandControl: HTMLButtonElement | undefined
   const questions = () => props.data.questions
   const total = () => questions().length
   const current = (): QuestionSpec | undefined => questions()[step()]
@@ -309,7 +312,20 @@ export function QuestionCard(props: {
           <span class="min-w-0 truncate text-[13px] text-ink">
             Question pending{total() > 1 ? ` · ${step() + 1} / ${total()}` : ""}
           </span>
-          <IconButton class="ms-auto" icon="chevronDown" label="Expand question" size="xs" onClick={() => setMinimized(false)} />
+          <IconButton
+            class="ms-auto"
+            icon="chevronDown"
+            label="Expand question"
+            size="xs"
+            ref={(element) => {
+              expandControl = element
+              queueMicrotask(() => element.focus())
+            }}
+            onClick={() => {
+              setMinimized(false)
+              queueMicrotask(() => minimizeControl?.focus())
+            }}
+          />
         </div>
       </Show>
       <div class={cls(minimized() && "hidden")}>
@@ -329,6 +345,9 @@ export function QuestionCard(props: {
               icon="chevronDown"
               label="Minimize question"
               size="xs"
+              ref={(element) => {
+                minimizeControl = element
+              }}
               onClick={() => setMinimized(true)}
             />
           </div>
@@ -337,38 +356,39 @@ export function QuestionCard(props: {
               <>
                 <p class="text-[13px]/5 text-ink">{question().prompt}</p>
                 <div class="flex flex-col rounded-xl border border-line p-1">
-                  <ul aria-label="Answer choices" class="flex flex-col">
+                  <RadioGroup
+                    aria-label="Answer choices"
+                    value={chosen() ?? null}
+                    onValueChange={(next) => {
+                      if (typeof next === "string") pick(next)
+                    }}
+                    class="flex flex-col"
+                  >
                     <For each={question().options}>
                       {(option, index) => (
-                        <li>
-                          <BaseButton
-                            aria-pressed={chosen() === option.label ? "true" : "false"}
-                            onClick={() => pick(option.label)}
-                            onKeyDown={shortcut}
-                            class={cls(
-                              "flex w-full items-start gap-2.5 rounded-lg px-2 py-1.5 text-start transition-colors hover:bg-hover motion-reduce:transition-none",
-                              chosen() === option.label && "bg-hover",
-                            )}
-                          >
-                            <span class="grid size-5 shrink-0 place-items-center rounded-full bg-chip text-xs font-medium text-ink-muted">
-                              {index() + 1}
+                        <Radio
+                          value={option.label}
+                          onKeyDown={shortcut}
+                          class="flex w-full items-start gap-2.5 rounded-lg px-2 py-1.5 text-start transition-colors hover:bg-hover data-checked:bg-hover motion-reduce:transition-none"
+                        >
+                          <span class="grid size-5 shrink-0 place-items-center rounded-full bg-chip text-xs font-medium text-ink-muted">
+                            {index() + 1}
+                          </span>
+                          <span class="flex min-w-0 flex-col">
+                            <span class="flex min-w-0 items-center gap-1.5 text-[13px]/5 text-ink">
+                              <span class="min-w-0 break-words">{option.label}</span>
+                              <Show when={option.recommended}>
+                                <Badge tone="accent" size="xs">
+                                  Suggested
+                                </Badge>
+                              </Show>
                             </span>
-                            <span class="flex min-w-0 flex-col">
-                              <span class="flex min-w-0 items-center gap-1.5 text-[13px]/5 text-ink">
-                                <span class="min-w-0 break-words">{option.label}</span>
-                                <Show when={option.recommended}>
-                                  <Badge tone="accent" size="xs">
-                                    Suggested
-                                  </Badge>
-                                </Show>
-                              </span>
-                              <Show when={option.description}>{(description) => <span class="text-xs text-ink-muted">{description()}</span>}</Show>
-                            </span>
-                          </BaseButton>
-                        </li>
+                            <Show when={option.description}>{(description) => <span class="text-xs text-ink-muted">{description()}</span>}</Show>
+                          </span>
+                        </Radio>
                       )}
                     </For>
-                  </ul>
+                  </RadioGroup>
                   <Show
                     when={freeText()}
                     fallback={

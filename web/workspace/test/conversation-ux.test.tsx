@@ -109,11 +109,11 @@ test("a question card walks through each question and sends every answer", async
   expect(screen.getByText("1 / 2")).toBeTruthy()
   expect(screen.getByText("Suggested")).toBeTruthy()
   expect(screen.getByText("Type something else…")).toBeTruthy()
-  fireEvent.click(screen.getByRole("button", { name: /sales-q4\.csv/ }))
+  fireEvent.click(screen.getByRole("radio", { name: /sales-q4\.csv/ }))
   await waitFor(() => expect(screen.getByRole("button", { name: "Next" }).hasAttribute("disabled")).toBe(false))
   fireEvent.click(screen.getByRole("button", { name: "Next" }))
   expect(await screen.findByText("2 / 2")).toBeTruthy()
-  fireEvent.click(screen.getByRole("button", { name: /Line/ }))
+  fireEvent.click(screen.getByRole("radio", { name: /Line/ }))
   await waitFor(() => expect(screen.getByRole("button", { name: "Send answer" }).hasAttribute("disabled")).toBe(false))
   fireEvent.click(screen.getByRole("button", { name: "Send answer" }))
   await waitFor(() => expect(answers).toHaveLength(1))
@@ -125,7 +125,7 @@ test("a question card walks through each question and sends every answer", async
 
 test("minimising a question keeps the typed draft", async () => {
   render(() => <QuestionCard data={twoQuestions} agent="Loft" status="pending" onSubmit={noop} />)
-  fireEvent.click(screen.getByRole("button", { name: /sales-q4\.csv/ }))
+  fireEvent.click(screen.getByRole("radio", { name: /sales-q4\.csv/ }))
   await waitFor(() => expect(screen.getByRole("button", { name: "Next" }).hasAttribute("disabled")).toBe(false))
   fireEvent.click(screen.getByRole("button", { name: "Next" }))
   fireEvent.click(await screen.findByRole("button", { name: /Type something else/ }))
@@ -450,9 +450,9 @@ test("without a continue handler an early stop offers Send again", async () => {
 
 test("a number picks that answer while the card has focus", async () => {
   render(() => <QuestionCard data={twoQuestions} agent="Loft" status="pending" onSubmit={noop} />)
-  const first = screen.getByRole("button", { name: /sales-q3\.csv/ })
+  const first = screen.getByRole("radio", { name: /sales-q3\.csv/ })
   fireEvent.keyDown(first, { key: "2" })
-  await waitFor(() => expect(screen.getByRole("button", { name: /sales-q4\.csv/ }).getAttribute("aria-pressed")).toBe("true"))
+  await waitFor(() => expect(screen.getByRole("radio", { name: /sales-q4\.csv/ }).getAttribute("aria-checked")).toBe("true"))
 })
 
 test("the agent mark is decorative and does not repeat the agent name", async () => {

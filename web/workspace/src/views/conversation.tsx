@@ -291,6 +291,7 @@ export function PermissionCard(props: {
   onAnswer: (optionId: string) => void
 }) {
   const [collapsed, setCollapsed] = createSignal(false)
+  let reopening = false
   const answered = () => props.item.options.find((o) => o.optionId === props.item.answer)
   const settled = () => Boolean(answered()) || props.item.closed !== null
   const allowed = () => (answered() ? Boolean(answered()?.kind.startsWith("allow")) : props.item.closed === "allowed")
@@ -336,7 +337,16 @@ export function PermissionCard(props: {
           <div class="flex h-11 items-center gap-2 rounded-xl border border-line-strong bg-raised px-4">
             <Icon name="hand" class="size-3.5 text-accent" />
             <span class="min-w-0 truncate text-[13px] text-ink">Approval needed</span>
-            <Button size="xs" variant="ghost" class="ms-auto" onClick={() => setCollapsed(false)}>
+            <Button
+              size="xs"
+              variant="ghost"
+              class="ms-auto"
+              ref={(element) => queueMicrotask(() => element.focus())}
+              onClick={() => {
+                reopening = true
+                setCollapsed(false)
+              }}
+            >
               Show
             </Button>
           </div>
@@ -369,9 +379,14 @@ export function PermissionCard(props: {
           <Show when={diff()}>{(d) => <DiffPreview path={d().path} newText={d().newText} oldText={d().oldText} />}</Show>
           <div class="flex flex-wrap justify-end gap-2">
             <For each={inlineOptions()}>
-              {(option) => (
+              {(option, index) => (
                 <BaseButton
                   title={option.kind === "allow_always" ? "Allows this action for the rest of this task" : undefined}
+                  ref={(element) => {
+                    if (index() !== 0 || !reopening) return
+                    reopening = false
+                    queueMicrotask(() => element.focus())
+                  }}
                   onClick={() => props.onAnswer(option.optionId)}
                   onKeyDown={(event: KeyboardEvent) => {
                     if (event.key !== "Escape") return
