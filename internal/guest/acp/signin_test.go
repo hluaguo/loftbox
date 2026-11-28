@@ -213,3 +213,45 @@ func TestURLElicitationDuringAuthenticate(t *testing.T) {
 		t.Fatalf("user agent not offered url elicitation: %+v", mock.initParams.ClientCapabilities)
 	}
 }
+
+func TestAuthRequiredMarksAgentUntilSignIn(t *testing.T) {
+	dir := shortSockDir(t)
+	sock := filepath.Join(dir, "agent.sock")
+	mock := startFakeAgent(t, sock, true)
+	mock.mu.Lock()
+	mock.newErr = &acp.RPCError{Code: -32000, Message: "Authentication required"}
+	mock.mu.Unlock()
+
+	mgr, _ := newTestManager(t, []setup.RuntimeAgent{{Name: "claude", Label: "Claude Code", SignIn: "user", Socket: sock}}, nil, nil)
+	wsURL := startWSServer(t, mgr)
+	tab := dialWS(t, wsURL)
+	if m := readWS(t, tab); m["type"] != "agents" {
+		t.Fatalf("first frame %v", m)
+	}
+
+	if _, err := mgr.NewSession(t.Context(), "claude", ""); err == nil {
+		t.Fatal("session/new should fail before sign-in")
+	}
+	m := readWS(t, tab)
+	agent := m["agents"].([]any)[0].(map[string]any)
+	if m["type"] != "agents" || agent["needsSignIn"] != true || len(agent["authMethods"].([]any)) == 0 {
+		t.Fatalf("agents after auth_required %v", m)
+	}
+
+	mock.mu.Lock()
+	mock.newErr = nil
+	mock.mu.Unlock()
+	writeWS(t, tab, map[string]any{"type": "authenticate", "agent": "claude", "methodId": "oauth"})
+	for {
+		m := readWS(t, tab)
+		if m["type"] == "agents" {
+			if m["agents"].([]any)[0].(map[string]any)["needsSignIn"] == true {
+				t.Fatalf("still needs sign-in after authenticate: %v", m)
+			}
+			break
+		}
+	}
+	if _, err := mgr.NewSession(t.Context(), "claude", ""); err != nil {
+		t.Fatal(err)
+	}
+}

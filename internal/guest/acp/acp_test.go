@@ -53,6 +53,7 @@ type fakeMockAgent struct {
 
 	promptHook func(sendNotify func(any), callClient func(string, any, any) error, params acp.PromptParams) (acp.PromptResult, error)
 	authHook   func(callClient func(string, any, any) error, notify func(string, any)) error
+	newErr     *acp.RPCError
 	cancelHook func()
 
 	activeMu    sync.Mutex
@@ -256,7 +257,12 @@ func (m *fakeMockAgent) handleRPC(
 		_ = json.Unmarshal(msg.Params, &p)
 		m.mu.Lock()
 		m.newParams = &p
+		newErr := m.newErr
 		m.mu.Unlock()
+		if newErr != nil {
+			reply(nil, newErr)
+			return
+		}
 		opt, _ := json.Marshal(map[string]any{
 			"id":           "model",
 			"name":         "Model",

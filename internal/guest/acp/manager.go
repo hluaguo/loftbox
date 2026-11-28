@@ -38,6 +38,7 @@ type AgentStatus struct {
 	Connected   bool         `json:"connected"`
 	Default     bool         `json:"default,omitempty"`
 	AuthMethods []AuthMethod `json:"authMethods,omitempty"`
+	NeedsSignIn bool         `json:"needsSignIn,omitempty"`
 }
 
 type SessionSummary struct {
@@ -67,10 +68,11 @@ type PermissionPrompt struct {
 }
 
 type agentConn struct {
-	spec   setup.RuntimeAgent
-	dialMu sync.Mutex
-	conn   *Conn
-	init   InitializeResult
+	spec        setup.RuntimeAgent
+	dialMu      sync.Mutex
+	conn        *Conn
+	init        InitializeResult
+	needsSignIn bool
 }
 
 type agentSessKey struct {
@@ -173,6 +175,7 @@ func (m *Manager) Agents() []AgentStatus {
 			Connected:   ac.conn != nil,
 			Default:     ac.spec.Name == m.cfg.DefaultAgent,
 			AuthMethods: ac.init.AuthMethods,
+			NeedsSignIn: ac.needsSignIn,
 		})
 	}
 	return out
@@ -236,6 +239,7 @@ func (m *Manager) NewSession(ctx context.Context, agentName, title string) (Sess
 		Cwd:        m.cfg.WorkspaceDir,
 		McpServers: m.mcpServers(),
 	}, &res)
+	m.noteSignIn(agentName, err)
 	if err != nil {
 		return SessionSnapshot{}, fmt.Errorf("session/new %s: %w", agentName, err)
 	}
@@ -417,6 +421,7 @@ func (m *Manager) runPrompt(ls *liveSession, blocks []json.RawMessage) {
 			Prompt:    blocks,
 		}, &res)
 	}
+	m.noteSignIn(ls.meta.Agent, err)
 
 	now := m.cfg.Clock.Now()
 	m.mu.Lock()
@@ -596,6 +601,9 @@ func (m *Manager) Authenticate(ctx context.Context, agentName, methodID string) 
 	if err := conn.Call(ctx, "authenticate", AuthenticateParams{MethodID: methodID}, nil); err != nil {
 		return "", fmt.Errorf("authenticate %s: %w", agentName, err)
 	}
+	m.mu.Lock()
+	m.agentConns[agentName].needsSignIn = false
+	m.mu.Unlock()
 	return methodID, nil
 }
 

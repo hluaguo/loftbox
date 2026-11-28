@@ -73,10 +73,38 @@ func (m *Manager) authTerminal(ctx context.Context, agentName, methodID string) 
 	}, nil
 }
 
+const authRequiredCode = -32000
+
+func (m *Manager) noteSignIn(agentName string, err error) {
+	ac := m.agentConns[agentName]
+	if ac == nil || ac.spec.SignIn != "user" {
+		return
+	}
+	var rpcErr *RPCError
+	needs := errors.As(err, &rpcErr) && rpcErr.Code == authRequiredCode
+	if !needs && err != nil {
+		return
+	}
+	m.mu.Lock()
+	changed := ac.needsSignIn != needs
+	ac.needsSignIn = needs
+	m.mu.Unlock()
+	if !changed {
+		return
+	}
+	agents := m.Agents()
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.broadcastAllLocked(wsServerMsg{Type: "agents", DefaultAgent: m.cfg.DefaultAgent, Agents: agents})
+}
+
 func (m *Manager) finishSignIn(agentName, methodID string, ok bool) {
 	ac := m.agentConns[agentName]
 	m.mu.Lock()
 	conn := ac.conn
+	if ok {
+		ac.needsSignIn = false
+	}
 	m.mu.Unlock()
 	if conn != nil {
 		_ = conn.Close()
