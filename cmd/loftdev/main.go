@@ -27,7 +27,7 @@ var commands = map[string]command{
 	"status":   {"status", "Show the dev VM, its host units and portal health.", runStatus},
 	"ssh":      {"ssh [command...]", "Run a command in the dev host VM.", runSSH},
 	"init":     {"init -ssh root@host -domain loft.example.com [-name prod]", "Write deploy/<name>/ for a new SSH deployment target.", runInit},
-	"deploy":   {"deploy [-name prod]", "Install or switch a deployment over SSH.", runDeploy},
+	"deploy":   {"deploy [-name prod] [-force -reason <why>]", "Install or switch a deployment over SSH; -force reinstalls over a disk labelled loftbox-data.", runDeploy},
 	"rollback": {"rollback [-name prod]", "Switch a deployment to its previous generation.", runRollback},
 	"secrets":  {"secrets set <name> [-name prod]", "Write a secret to a deployment over stdin.", runSecrets},
 	"test":     {"test <go package|app>...", "Run Go package tests or an app test suite with per-step timing.", runTest},

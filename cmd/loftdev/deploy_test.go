@@ -3,7 +3,9 @@ package main
 import (
 	"context"
 	"errors"
+	"io"
 	"net/http"
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -36,7 +38,7 @@ func TestDeployHostRebuildExisting(t *testing.T) {
 			return nil, errors.New("unexpected remote call: " + strings.Join(cmd, " "))
 		},
 	}
-	if err := deployHost(t.Context(), f, "/repo", "/repo/deploy/prod#host", "root@host"); err != nil {
+	if err := deployHost(t.Context(), f, "/repo", "/repo/deploy/prod#host", "root@host", ""); err != nil {
 		t.Fatal(err)
 	}
 	if len(f.nixCalls) != 1 || f.nixCalls[0][3] != "nixpkgs#nixos-rebuild" {
@@ -57,7 +59,7 @@ func TestDeployHostFreshInstalls(t *testing.T) {
 			}
 		},
 	}
-	if err := deployHost(t.Context(), f, "/repo", "/repo/deploy/prod#host", "root@host"); err != nil {
+	if err := deployHost(t.Context(), f, "/repo", "/repo/deploy/prod#host", "root@host", ""); err != nil {
 		t.Fatal(err)
 	}
 	if len(f.nixCalls) != 1 || f.nixCalls[0][1] != nixosAnywhere {
@@ -78,7 +80,7 @@ func TestDeployHostRefusesExistingDataDisk(t *testing.T) {
 			}
 		},
 	}
-	err := deployHost(t.Context(), f, "/repo", "/repo/deploy/prod#host", "root@host")
+	err := deployHost(t.Context(), f, "/repo", "/repo/deploy/prod#host", "root@host", "")
 	if err == nil || !strings.Contains(err.Error(), dataDiskLabel) {
 		t.Fatalf("expected error mentioning %q, got %v", dataDiskLabel, err)
 	}
@@ -93,7 +95,7 @@ func TestDeployHostFailsClosedOnProbeError(t *testing.T) {
 			return nil, errors.New("ssh unreachable")
 		},
 	}
-	err := deployHost(t.Context(), f, "/repo", "/repo/deploy/prod#host", "root@host")
+	err := deployHost(t.Context(), f, "/repo", "/repo/deploy/prod#host", "root@host", "")
 	if err == nil || !strings.Contains(err.Error(), "probe disk labels") {
 		t.Fatalf("expected probe failure, got %v", err)
 	}
@@ -129,5 +131,67 @@ func TestOriginReadyRequiresHealthz(t *testing.T) {
 		if originReady(health.want, status) {
 			t.Fatalf("originReady(%d) = true, want false: only the portal's 200 proves it is up", status)
 		}
+	}
+}
+
+func TestRunDeployRefusesForceWithoutReason(t *testing.T) {
+	e := &env{root: filepath.Join(t.TempDir(), "absent"), stdout: io.Discard, stderr: io.Discard}
+	err := runDeploy(t.Context(), e, []string{"-force"})
+	if err == nil || !strings.Contains(err.Error(), "-reason") {
+		t.Fatalf("runDeploy(-force) = %v, want a refusal naming -reason before the deployment is read", err)
+	}
+}
+
+func TestPlanDeployRefusesForceWithoutReason(t *testing.T) {
+	for _, args := range [][]string{{"-force"}, {"-force", "-reason", "  "}} {
+		plan, err := planDeploy(args)
+		if err == nil {
+			t.Fatalf("planDeploy(%v) = %+v, want a refusal", args, plan)
+		}
+		for _, want := range []string{"-reason", dataDiskLabel, "Nothing was done"} {
+			if !strings.Contains(err.Error(), want) {
+				t.Fatalf("planDeploy(%v) = %v, want it to mention %q", args, err, want)
+			}
+		}
+	}
+}
+
+func TestPlanDeployRejectsReasonWithoutForce(t *testing.T) {
+	if _, err := planDeploy([]string{"-reason", "because"}); err == nil || !strings.Contains(err.Error(), "-force") {
+		t.Fatalf("planDeploy(-reason) = %v, want a refusal naming -force", err)
+	}
+}
+
+func TestPlanDeployCarriesTheReason(t *testing.T) {
+	plan, err := planDeploy([]string{"-name", "prod", "-force", "-reason", "half-finished first install, no tenant data"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if plan.name != "prod" || plan.reason != "half-finished first install, no tenant data" {
+		t.Fatalf("planDeploy = %+v", plan)
+	}
+}
+
+func TestDeployHostForcePrintsTheReasonAndInstalls(t *testing.T) {
+	f := &fakeDeployRunner{
+		remoteFn: func(cmd []string) ([]byte, error) {
+			switch strings.Join(cmd, " ") {
+			case "test -d /etc/loftbox":
+				return nil, errors.New("missing")
+			case "lsblk -nr -o LABEL":
+				return []byte("efi\nloftbox-data\n"), nil
+			default:
+				return nil, errors.New("unexpected command")
+			}
+		},
+	}
+	if err := deployHost(t.Context(), f, "/repo", "/repo/deploy/prod#host", "root@host", "half-finished first install"); err != nil {
+		t.Fatal(err)
+	}
+	if len(f.nixCalls) != 1 || f.nixCalls[0][1] != nixosAnywhere {
+		t.Fatalf("expected one nixos-anywhere call, got %v", f.nixCalls)
+	}
+	if !strings.Contains(strings.Join(f.steps, "\n"), "half-finished first install") {
+		t.Fatalf("the forced install never printed its reason: %v", f.steps)
 	}
 }

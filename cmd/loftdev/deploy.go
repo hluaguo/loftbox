@@ -251,7 +251,7 @@ func hasDiskLabel(lsblkOut []byte, target string) bool {
 	return false
 }
 
-func deployHost(ctx context.Context, r deployRunner, root, flakeRef, host string) error {
+func deployHost(ctx context.Context, r deployRunner, root, flakeRef, host, forceReason string) error {
 	if _, err := r.remote(ctx, host, nil, "test", "-d", "/etc/loftbox"); err == nil {
 		r.step("nixos-rebuild switch on " + host)
 		return r.nixRun(ctx, "run", "--inputs-from", root, "nixpkgs#nixos-rebuild", "--", "switch", "--flake", flakeRef, "--target-host", host, "--build-host", host)
@@ -261,7 +261,10 @@ func deployHost(ctx context.Context, r deployRunner, root, flakeRef, host string
 		return fmt.Errorf("probe disk labels on %s: %w", host, err)
 	}
 	if hasDiskLabel(labels, dataDiskLabel) {
-		return fmt.Errorf("refusing first install on %s: existing disk labelled %q would be reformatted", host, dataDiskLabel)
+		if forceReason == "" {
+			return fmt.Errorf("refusing first install on %s: existing disk labelled %q would be reformatted (pass -force -reason <why> to overrule this)", host, dataDiskLabel)
+		}
+		r.step("forcing first install over the disk labelled " + dataDiskLabel + " because " + forceReason)
 	}
 	r.step("first install: kexec into the NixOS installer, partition with disko, install")
 	return r.nixRun(ctx, "run", nixosAnywhere, "--", "--flake", flakeRef, "--target-host", host)
@@ -288,20 +291,45 @@ func originReady(want []int, status int) bool {
 	return false
 }
 
+type deployPlan struct {
+	name   string
+	reason string
+}
+
+func planDeploy(args []string) (deployPlan, error) {
+	fs := flag.NewFlagSet("deploy", flag.ContinueOnError)
+	name := fs.String("name", "prod", "deployment name")
+	force := fs.Bool("force", false, "install over a disk already labelled "+dataDiskLabel)
+	reason := fs.String("reason", "", "why the existing "+dataDiskLabel+" disk may be reformatted; required with -force and printed before the install")
+	if err := fs.Parse(args); err != nil {
+		return deployPlan{}, err
+	}
+	if len(fs.Args()) != 0 {
+		return deployPlan{}, errors.New("usage: loftdev deploy [-name prod] [-force -reason <why>]")
+	}
+	if !namePattern.MatchString(*name) {
+		return deployPlan{}, errors.New("-name must be lowercase letters, digits and dashes")
+	}
+	if !*force && *reason != "" {
+		return deployPlan{}, errors.New("-reason only says why -force may reformat a disk; drop it or add -force")
+	}
+	if *force && strings.TrimSpace(*reason) == "" {
+		return deployPlan{}, fmt.Errorf("deploy -force needs -reason: it reformats the disk labelled %s, which destroys every tenant volume on it, so the run has to print why. Nothing was done", dataDiskLabel)
+	}
+	return deployPlan{name: *name, reason: *reason}, nil
+}
+
 func runDeploy(ctx context.Context, e *env, args []string) error {
-	name, rest, err := nameFlag("deploy", args)
+	plan, err := planDeploy(args)
 	if err != nil {
 		return err
 	}
-	if len(rest) != 0 {
-		return errors.New("usage: loftdev deploy [-name prod]")
-	}
-	d, err := loadDeployment(e, name)
+	d, err := loadDeployment(e, plan.name)
 	if err != nil {
 		return err
 	}
-	flakeRef := e.deployDir(name) + "#host"
-	if err := deployHost(ctx, e, e.root, flakeRef, d.Host); err != nil {
+	flakeRef := e.deployDir(plan.name) + "#host"
+	if err := deployHost(ctx, e, e.root, flakeRef, d.Host, plan.reason); err != nil {
 		return err
 	}
 	e.step("wait for TLS on both origins")
