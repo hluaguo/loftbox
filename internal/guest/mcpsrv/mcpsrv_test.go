@@ -83,7 +83,10 @@ func TestComputerMCPToolsAndGateDenials(t *testing.T) {
 		t.Fatalf("click result = %+v", click)
 	}
 
-	release := control.Take()
+	release, taken := control.Take()
+	if !taken {
+		t.Fatal("the computer server test could not take control of a free desktop")
+	}
 	denied := runMCP(t, gateSrv.URL, `{"jsonrpc":"2.0","id":5,"method":"tools/call","params":{"name":"computer_type","arguments":{"text":"hi"}}}`)[0]["result"].(map[string]any)
 	release()
 	if denied["isError"] != true || denied["content"].([]any)[0].(map[string]any)["text"] != "human_has_control" {

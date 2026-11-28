@@ -61,29 +61,38 @@ func Classify(command string) (string, Kind, bool) {
 }
 
 type Control struct {
-	mu          sync.Mutex
-	controllers int
-	lastInput   time.Time
+	mu        sync.Mutex
+	held      *lease
+	lastInput time.Time
 }
 
-func (c *Control) Take() func() {
+type lease struct{}
+
+func (c *Control) Take() (func(), bool) {
 	c.mu.Lock()
-	c.controllers++
-	c.mu.Unlock()
+	defer c.mu.Unlock()
+	if c.held != nil {
+		return nil, false
+	}
+	taken := &lease{}
+	c.held = taken
 	var once sync.Once
-	return func() {
+	release := func() {
 		once.Do(func() {
 			c.mu.Lock()
-			c.controllers--
-			c.mu.Unlock()
+			defer c.mu.Unlock()
+			if c.held == taken {
+				c.held = nil
+			}
 		})
 	}
+	return release, true
 }
 
 func (c *Control) Held() bool {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	return c.controllers > 0
+	return c.held != nil
 }
 
 func (c *Control) Input(at time.Time) {

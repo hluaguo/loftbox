@@ -48,6 +48,12 @@ type fakeVNC struct {
 	shared   []byte
 }
 
+func (v *fakeVNC) sessions() int {
+	v.mu.Lock()
+	defer v.mu.Unlock()
+	return len(v.shared)
+}
+
 func shortSockDir(t *testing.T, prefix string) string {
 	t.Helper()
 	d, err := os.MkdirTemp("", prefix)
@@ -207,12 +213,28 @@ func startFakeTerminal(t *testing.T, sockPath string) {
 	}()
 }
 
+var placeholderViewer = fstest.MapFS{"index.html": {Data: []byte("novnc")}}
+
+var placeholderUI = fstest.MapFS{"index.html": {Data: []byte("loftbox workspace")}}
+
 func newEnv(t *testing.T) *env {
-	return newEnvWithUI(t, fstest.MapFS{"index.html": {Data: []byte("loftbox workspace")}})
+	return newEnvWith(t, placeholderUI, placeholderViewer, nil)
 }
 
 func newEnvWithUI(t *testing.T, ui fs.FS) *env {
+	return newEnvWith(t, ui, placeholderViewer, nil)
+}
+
+func newEnvWithClock(t *testing.T) (*env, *clock.Fake) {
+	fake := clock.NewFake(time.Now())
+	return newEnvWith(t, placeholderUI, placeholderViewer, fake), fake
+}
+
+func newEnvWith(t *testing.T, ui, viewer fs.FS, deskClock clock.Clock) *env {
 	t.Helper()
+	if deskClock == nil {
+		deskClock = clock.Real{}
+	}
 	cuaDown := &atomic.Bool{}
 	cua := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if cuaDown.Load() {
@@ -283,8 +305,8 @@ func newEnvWithUI(t *testing.T, ui fs.FS) *env {
 		ACP:         mgr,
 		Terminal:    &pty.Terminal{Socket: termSock, OnInput: control.Input, Clock: clock.Real{}},
 		WorkspaceUI: ui,
-		Desktop:     &loftd.Desktop{Socket: vnc.ln.Addr().String(), Control: control, Clock: clock.Real{}},
-		Viewer:      fstest.MapFS{"index.html": {Data: []byte("novnc")}},
+		Desktop:     &loftd.Desktop{Socket: vnc.ln.Addr().String(), Control: control, Clock: deskClock},
+		Viewer:      viewer,
 		Disk:        fixedDisk{},
 		Client:      httpx.Client(2 * time.Second),
 	})
@@ -676,7 +698,10 @@ func TestGate(t *testing.T) {
 			t.Errorf("%s: %s, want %s", cmd, got, want)
 		}
 	}
-	release := control.Take()
+	release, taken := control.Take()
+	if !taken {
+		t.Fatal("the gate test could not take control of a free desktop")
+	}
 	if got := run("type_text"); !strings.Contains(got, `"error":"human_has_control"`) || !strings.HasPrefix(got, "data: ") {
 		t.Fatalf("input during takeover: %s", got)
 	}

@@ -9,6 +9,7 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"time"
 
 	"github.com/coder/websocket"
 
@@ -185,6 +186,11 @@ type Desktop struct {
 	Clock   clock.Clock
 }
 
+const (
+	controlKeepalive = 20 * time.Second
+	controlPongWait  = 10 * time.Second
+)
+
 func (d *Desktop) Running(ctx context.Context) bool {
 	var dialer net.Dialer
 	conn, err := dialer.DialContext(ctx, "unix", d.Socket)
@@ -204,6 +210,15 @@ func (d *Desktop) ServeWS(w http.ResponseWriter, r *http.Request) {
 	defer ws.CloseNow()
 	ctx, cancel := context.WithCancel(r.Context())
 	defer cancel()
+	if control {
+		release, taken := d.Control.Take()
+		if !taken {
+			ws.Close(websocket.StatusTryAgainLater, "someone else is controlling this desktop")
+			return
+		}
+		defer release()
+		go d.watch(ctx, cancel, ws)
+	}
 	var dialer net.Dialer
 	vnc, err := dialer.DialContext(ctx, "unix", d.Socket)
 	if err != nil {
@@ -211,10 +226,6 @@ func (d *Desktop) ServeWS(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer vnc.Close()
-	if control {
-		release := d.Control.Take()
-		defer release()
-	}
 	browser := websocket.NetConn(ctx, ws, websocket.MessageBinary)
 	defer browser.Close()
 	f := rfbFilter{control: control, onInput: func() { d.Control.Input(d.Clock.Now()) }}
@@ -229,4 +240,26 @@ func (d *Desktop) ServeWS(w http.ResponseWriter, r *http.Request) {
 		cancel()
 	}()
 	_ = f.messages(clientR, vnc)
+}
+
+func (d *Desktop) watch(ctx context.Context, cancel context.CancelFunc, ws *websocket.Conn) {
+	for {
+		if err := clock.Wait(ctx, d.Clock, controlKeepalive); err != nil {
+			return
+		}
+		pinged := make(chan error, 1)
+		go func() { pinged <- ws.Ping(ctx) }()
+		select {
+		case <-ctx.Done():
+			return
+		case err := <-pinged:
+			if err != nil {
+				cancel()
+				return
+			}
+		case <-d.Clock.After(controlPongWait):
+			cancel()
+			return
+		}
+	}
 }
