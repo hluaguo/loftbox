@@ -32,9 +32,10 @@
           web-workspace = pkgs.callPackage ./nix/packages/web-workspace.nix { };
           web-portal = pkgs.callPackage ./nix/packages/web-portal.nix { };
           web-admin = pkgs.callPackage ./nix/packages/web-admin.nix { };
+          web-desktop = pkgs.callPackage ./nix/packages/web-desktop.nix { };
         in
         {
-          inherit loftbox-vet web-workspace web-portal web-admin;
+          inherit loftbox-vet web-workspace web-portal web-admin web-desktop;
           loftbox = goPackage {
             pname = "loftbox";
             dirs = [
@@ -77,6 +78,7 @@
             ];
             webDist = {
               "internal/guest/loftd/workspace" = web-workspace;
+              "internal/guest/loftd/viewer" = web-desktop;
             };
           };
           cua-computer-server = pkgs.callPackage ./nix/packages/cua-computer-server.nix { };
@@ -143,6 +145,7 @@
             web-workspace
             web-portal
             web-admin
+            web-desktop
             loft-agent
             loft-oxlint
             ;

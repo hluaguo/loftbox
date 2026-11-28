@@ -77,7 +77,7 @@ func lintOnly(args []string) (string, error) {
 
 func jsPackages(e *env) []string {
 	var out []string
-	for _, dir := range []string{"agent", "web/portal", "web/admin", "web/workspace"} {
+	for _, dir := range []string{"agent", "web/portal", "web/admin", "web/workspace", "web/desktop"} {
 		if _, err := os.Stat(filepath.Join(e.root, dir, "package.json")); err == nil {
 			out = append(out, dir)
 		}
