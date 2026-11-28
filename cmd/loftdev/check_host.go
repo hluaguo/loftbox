@@ -1571,15 +1571,23 @@ func (s *devSession) me(ctx context.Context) (struct {
 }
 
 func (s *devSession) wakeAndEnter(ctx context.Context) (addr.Slot, error) {
-	if _, code, err := s.doText(ctx, s.client, http.MethodPost, devPortalURL+"/api/wake", nil, nil); err != nil || code >= 300 {
-		return 0, fmt.Errorf("POST /api/wake: code=%d err=%w", code, err)
+	body, code, err := s.doText(ctx, s.client, http.MethodPost, devPortalURL+"/api/wake", nil, nil)
+	if err != nil {
+		return 0, fmt.Errorf("POST /api/wake: %w", err)
+	}
+	if code >= 300 {
+		return 0, fmt.Errorf("POST /api/wake status=%d body=%s", code, body)
 	}
 	slot, err := s.waitRunning(ctx, 180*time.Second)
 	if err != nil {
 		return 0, err
 	}
-	if _, code, err := s.doText(ctx, s.client, http.MethodGet, devPortalURL+"/", nil, nil); err != nil || code >= 400 {
-		return 0, fmt.Errorf("enter workspace: code=%d err=%w", code, err)
+	body, code, err = s.doText(ctx, s.client, http.MethodGet, devPortalURL+"/", nil, nil)
+	if err != nil {
+		return 0, fmt.Errorf("enter workspace: %w", err)
+	}
+	if code >= 400 {
+		return 0, fmt.Errorf("enter workspace status=%d body=%s", code, body)
 	}
 	if err := s.waitReady(ctx); err != nil {
 		return 0, err
@@ -1684,6 +1692,9 @@ func (s *devSession) doText(ctx context.Context, client *http.Client, method, ta
 	if err != nil {
 		return "", 0, err
 	}
+	if method != http.MethodGet && method != http.MethodHead && strings.HasPrefix(target, devPortalURL) {
+		req.Header.Set("Origin", devPortalURL)
+	}
 	for k, vals := range hdr {
 		for _, v := range vals {
 			req.Header.Add(k, v)
@@ -1725,6 +1736,9 @@ func (s *devSession) sendJSON(ctx context.Context, method, target string, in, ou
 		return err
 	}
 	req.Header.Set("Content-Type", "application/json")
+	if method != http.MethodGet && method != http.MethodHead && strings.HasPrefix(target, devPortalURL) {
+		req.Header.Set("Origin", devPortalURL)
+	}
 	resp, err := s.client.Do(req)
 	if err != nil {
 		return err
@@ -1754,9 +1768,12 @@ func (s *devSession) postExpect(ctx context.Context, target string, in any) erro
 		raw, _ := json.Marshal(in)
 		body = bytes.NewReader(raw)
 	}
-	_, code, err := s.doText(ctx, s.client, http.MethodPost, target, body, nil)
-	if err != nil || code >= 300 {
-		return fmt.Errorf("POST %s code=%d err=%w", target, code, err)
+	bodyStr, code, err := s.doText(ctx, s.client, http.MethodPost, target, body, nil)
+	if err != nil {
+		return fmt.Errorf("POST %s: %w", target, err)
+	}
+	if code >= 300 {
+		return fmt.Errorf("POST %s status=%d body=%s", target, code, bodyStr)
 	}
 	return nil
 }
