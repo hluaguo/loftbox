@@ -294,8 +294,16 @@ func (s *store) event(ctx context.Context, e Event) error {
 	return nil
 }
 
-func (s *store) events(ctx context.Context, limit int) ([]Event, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT ts, tenant, kind, detail FROM events ORDER BY ts DESC LIMIT ?`, limit)
+func (s *store) events(ctx context.Context, since time.Time, limit int) ([]Event, error) {
+	query := `SELECT ts, tenant, kind, detail FROM events`
+	args := []any{}
+	if !since.IsZero() {
+		query += ` WHERE ts >= ?`
+		args = append(args, since.UnixMilli())
+	}
+	query += ` ORDER BY ts DESC LIMIT ?`
+	args = append(args, limit)
+	rows, err := s.db.QueryContext(ctx, query, args...)
 	if err != nil {
 		return nil, fmt.Errorf("list events: %w", err)
 	}

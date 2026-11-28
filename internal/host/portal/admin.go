@@ -12,6 +12,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 
 	"loftbox/internal/shared/httpx"
 	"loftbox/internal/shared/tenant"
@@ -283,7 +284,12 @@ func (s *Server) adminDeleteAgentOverride(w http.ResponseWriter, r *http.Request
 }
 
 func (s *Server) adminEvents(w http.ResponseWriter, r *http.Request, _ Session) {
-	events, err := s.store.events(r.Context(), 500)
+	since, _, err := querySince(r)
+	if err != nil {
+		httpx.Error(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	events, err := s.store.events(r.Context(), since, 500)
 	if err != nil {
 		httpx.Error(w, http.StatusInternalServerError, "list failed")
 		return
@@ -301,6 +307,11 @@ func (s *Server) adminEgressAudit(w http.ResponseWriter, r *http.Request, _ Sess
 		}
 		limit = n
 	}
+	since, hasSince, err := querySince(r)
+	if err != nil {
+		httpx.Error(w, http.StatusBadRequest, err.Error())
+		return
+	}
 	lines, err := tail(s.cfg.EgressAudit, limit)
 	if err != nil && !errors.Is(err, os.ErrNotExist) {
 		httpx.Error(w, http.StatusInternalServerError, "audit unavailable")
@@ -308,11 +319,37 @@ func (s *Server) adminEgressAudit(w http.ResponseWriter, r *http.Request, _ Sess
 	}
 	out := make([]json.RawMessage, 0, len(lines))
 	for i := len(lines) - 1; i >= 0; i-- {
-		if json.Valid(lines[i]) {
-			out = append(out, lines[i])
+		if !json.Valid(lines[i]) {
+			continue
 		}
+		if hasSince && !egressAtOrAfter(lines[i], since) {
+			continue
+		}
+		out = append(out, lines[i])
 	}
 	httpx.WriteJSON(w, http.StatusOK, out)
+}
+
+func querySince(r *http.Request) (time.Time, bool, error) {
+	raw := r.URL.Query().Get("since")
+	if raw == "" {
+		return time.Time{}, false, nil
+	}
+	seconds, err := strconv.ParseInt(raw, 10, 64)
+	if err != nil || seconds < 0 {
+		return time.Time{}, false, fmt.Errorf("since must be unix seconds")
+	}
+	return time.Unix(seconds, 0).UTC(), true, nil
+}
+
+func egressAtOrAfter(line []byte, since time.Time) bool {
+	var stamp struct {
+		TS time.Time `json:"ts"`
+	}
+	if err := json.Unmarshal(line, &stamp); err != nil || stamp.TS.IsZero() {
+		return false
+	}
+	return !stamp.TS.Before(since)
 }
 
 func tail(path string, n int) ([][]byte, error) {

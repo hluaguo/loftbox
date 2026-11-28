@@ -322,12 +322,19 @@ func (s *Store) HourlyRequests(ctx context.Context, id tenant.ID, since time.Tim
 	return out, rows.Err()
 }
 
-func (s *Store) Requests(ctx context.Context, id tenant.ID, limit int) ([]Request, error) {
+func (s *Store) Requests(ctx context.Context, id tenant.ID, since time.Time, limit int) ([]Request, error) {
 	query := `SELECT id, ts, tenant, model, provider, tokens_in, tokens_out, tokens_cache_read, tokens_cache_write, cost_usd, latency_ms, status FROM requests`
 	args := []any{}
-	if id != "" {
+	switch {
+	case id != "" && !since.IsZero():
+		query += ` WHERE tenant = ? AND ts >= ?`
+		args = append(args, id, since.UnixMilli())
+	case id != "":
 		query += ` WHERE tenant = ?`
 		args = append(args, id)
+	case !since.IsZero():
+		query += ` WHERE ts >= ?`
+		args = append(args, since.UnixMilli())
 	}
 	query += ` ORDER BY ts DESC, id LIMIT ?`
 	args = append(args, limit)

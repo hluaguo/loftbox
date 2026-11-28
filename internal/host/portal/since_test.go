@@ -1,0 +1,75 @@
+package portal_test
+
+import (
+	"encoding/json"
+	"net/http"
+	"os"
+	"strconv"
+	"strings"
+	"testing"
+	"time"
+)
+
+func TestAdminEventsSince(t *testing.T) {
+	e := newEnv(t, 1)
+	admin, user := e.browser(), e.browser()
+	admin.enterWorkspace("alice")
+	user.enterWorkspace("bob")
+	e.running(user, "bob")
+	bob := e.tenantID("bob")
+	if resp, body := admin.post("/api/admin/tenants/" + string(bob) + "/suspend"); resp.StatusCode != http.StatusOK {
+		t.Fatalf("suspend: %d %s", resp.StatusCode, body)
+	}
+	since := e.clock.Now().Add(30 * time.Minute)
+	e.clock.Advance(time.Hour)
+	if resp, body := admin.post("/api/admin/tenants/" + string(bob) + "/resume"); resp.StatusCode != http.StatusOK {
+		t.Fatalf("resume: %d %s", resp.StatusCode, body)
+	}
+	resp, body := admin.get("http://loft.test/api/admin/events?since=" + strconv.FormatInt(since.Unix(), 10))
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("events since: %d %s", resp.StatusCode, body)
+	}
+	if strings.Contains(body, `"suspended"`) || !strings.Contains(body, `"resumed"`) {
+		t.Fatalf("events since kept the wrong rows: %s", body)
+	}
+	if _, all := admin.get("http://loft.test/api/admin/events"); !strings.Contains(all, `"suspended"`) || !strings.Contains(all, `"resumed"`) {
+		t.Fatalf("events without since: %s", all)
+	}
+	if resp, body := admin.get("http://loft.test/api/admin/events?since=abc"); resp.StatusCode != http.StatusBadRequest || !strings.Contains(body, "since must be unix seconds") {
+		t.Fatalf("events since=abc: %d %s", resp.StatusCode, body)
+	}
+}
+
+func TestAdminEgressAuditSince(t *testing.T) {
+	e := newEnv(t, 1)
+	admin := e.browser()
+	admin.enterWorkspace("alice")
+	now := e.clock.Now()
+	line := func(ts time.Time, host string) string {
+		raw, err := json.Marshal(map[string]any{
+			"ts": ts, "tenant": "acme", "identity": "loft", "method": "CONNECT", "host": host, "port": 443, "action": "allow",
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(raw)
+	}
+	content := line(now.Add(-2*time.Hour), "old.test") + "\n" + line(now.Add(-time.Hour), "new.test") + "\n"
+	if err := os.WriteFile(e.cfg.EgressAudit, []byte(content), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	since := now.Add(-90 * time.Minute).Unix()
+	resp, body := admin.get("http://loft.test/api/admin/egress-audit?since=" + strconv.FormatInt(since, 10))
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("audit since: %d %s", resp.StatusCode, body)
+	}
+	if strings.Contains(body, "old.test") || !strings.Contains(body, "new.test") {
+		t.Fatalf("audit since kept the wrong rows: %s", body)
+	}
+	if _, all := admin.get("http://loft.test/api/admin/egress-audit"); !strings.Contains(all, "old.test") || !strings.Contains(all, "new.test") {
+		t.Fatalf("audit without since: %s", all)
+	}
+	if resp, body := admin.get("http://loft.test/api/admin/egress-audit?since=abc"); resp.StatusCode != http.StatusBadRequest || !strings.Contains(body, "since must be unix seconds") {
+		t.Fatalf("audit since=abc: %d %s", resp.StatusCode, body)
+	}
+}

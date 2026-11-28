@@ -37,7 +37,7 @@ func TestPruneRequestsKeepsTheRecentRows(t *testing.T) {
 	if err != nil {
 		t.Fatalf("stat: %v", err)
 	}
-	kept, err := store.Requests(ctx, alice, 5000)
+	kept, err := store.Requests(ctx, alice, time.Time{}, 5000)
 	if err != nil {
 		t.Fatalf("requests: %v", err)
 	}
@@ -45,7 +45,7 @@ func TestPruneRequestsKeepsTheRecentRows(t *testing.T) {
 	if err != nil {
 		t.Fatalf("prune: %v", err)
 	}
-	after, err := store.Requests(ctx, alice, 5000)
+	after, err := store.Requests(ctx, alice, time.Time{}, 5000)
 	if err != nil {
 		t.Fatalf("requests: %v", err)
 	}

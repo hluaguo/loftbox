@@ -2,10 +2,12 @@ package gateway
 
 import (
 	"errors"
+	"fmt"
 	"net/http"
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 
 	"loftbox/internal/shared/httpx"
 	"loftbox/internal/shared/secret"
@@ -555,7 +557,12 @@ func (g *Gateway) listRequests(w http.ResponseWriter, r *http.Request) {
 		}
 		limit = n
 	}
-	reqs, err := g.store.Requests(r.Context(), id, limit)
+	since, err := sinceQuery(r)
+	if err != nil {
+		httpx.Error(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	reqs, err := g.store.Requests(r.Context(), id, since, limit)
 	if err != nil {
 		httpx.Error(w, http.StatusInternalServerError, "list failed")
 		return
@@ -564,4 +571,16 @@ func (g *Gateway) listRequests(w http.ResponseWriter, r *http.Request) {
 		reqs = []Request{}
 	}
 	httpx.WriteJSON(w, http.StatusOK, reqs)
+}
+
+func sinceQuery(r *http.Request) (time.Time, error) {
+	raw := r.URL.Query().Get("since")
+	if raw == "" {
+		return time.Time{}, nil
+	}
+	seconds, err := strconv.ParseInt(raw, 10, 64)
+	if err != nil || seconds < 0 {
+		return time.Time{}, fmt.Errorf("since must be unix seconds")
+	}
+	return time.Unix(seconds, 0).UTC(), nil
 }
