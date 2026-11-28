@@ -1,0 +1,397 @@
+import type {
+  AvailableCommand,
+  ContentBlock,
+  PermissionOption,
+  PlanEntry,
+  SessionConfigOption,
+  SessionUpdate,
+  ToolCall,
+  ToolCallUpdate,
+} from "@agentclientprotocol/sdk"
+import type { AcpChannel, AgentInfo, ServerMessage, SessionSummary } from "@loftbox/shared/api"
+import { useSubscription } from "@loftbox/shared/effects"
+import { createStore } from "solid-js"
+
+export type ToolCallState = ToolCall
+
+export type TimelineItem =
+  | { readonly kind: "user"; readonly key: string; readonly at: number; text: string; attachments: string[] }
+  | { readonly kind: "agent"; readonly key: string; readonly at: number; text: string }
+  | { readonly kind: "thought"; readonly key: string; readonly at: number; text: string }
+  | { readonly kind: "tool"; readonly key: string; readonly at: number; doneAt: number | null; call: ToolCallState }
+  | {
+      readonly kind: "permission"
+      readonly key: string
+      readonly at: number
+      readonly requestId: string
+      readonly toolCall: ToolCallUpdate
+      readonly options: readonly PermissionOption[]
+      answer: string | null
+      closed: "allowed" | "declined" | "unanswered" | null
+    }
+  | { readonly kind: "error"; readonly key: string; readonly at: number; readonly message: string }
+  | { readonly kind: "stopped"; readonly key: string; readonly at: number }
+
+export type SessionUsage = {
+  readonly used: number
+  readonly size: number
+  readonly cost?: { readonly amount: number; readonly currency: string }
+}
+
+export type Prompt = {
+  readonly text: string
+  readonly attachments: readonly string[]
+}
+
+export type QueuedPrompt = Prompt & { readonly key: string }
+
+export type SessionView = {
+  items: TimelineItem[]
+  plan: PlanEntry[] | null
+  config: SessionConfigOption[]
+  usage: SessionUsage | null
+  running: boolean
+  queue: QueuedPrompt[]
+  commands: AvailableCommand[]
+}
+
+export type WorkspaceState = {
+  agents: AgentInfo[]
+  sessions: SessionSummary[]
+  views: Record<string, SessionView>
+  unread: Record<string, boolean>
+  commands: Record<string, AvailableCommand[]>
+  activeId: string | null
+  pendingNew: { readonly agent: string; readonly prompt: Prompt | null } | null
+}
+
+export type Attention = "needs-you" | "working" | "unread" | null
+
+export const WORKSPACE_ROOT = "/var/lib/loft/workspace"
+
+export function emptyView(): SessionView {
+  return { items: [], plan: null, config: [], usage: null, running: false, queue: [], commands: [] }
+}
+
+let keySeq = 0
+function nextKey(prefix: string): string {
+  keySeq += 1
+  return `${prefix}-${keySeq}`
+}
+
+function attachmentOf(block: ContentBlock): string | null {
+  if (block.type !== "resource_link") return null
+  const prefix = `file://${WORKSPACE_ROOT}/`
+  return block.uri.startsWith(prefix) ? decodeURIComponent(block.uri.slice(prefix.length)) : block.name
+}
+
+export function contentOf(prompt: Prompt): ContentBlock[] {
+  return [
+    { type: "text", text: prompt.text },
+    ...prompt.attachments.map(
+      (path): ContentBlock => ({ type: "resource_link", name: path, uri: `file://${WORKSPACE_ROOT}/${encodeURI(path)}` }),
+    ),
+  ]
+}
+
+function appendChunk(view: SessionView, kind: "user" | "agent" | "thought", block: ContentBlock) {
+  const last = view.items.at(-1)
+  const attachment = kind === "user" ? attachmentOf(block) : null
+  const text = block.type === "text" ? block.text : ""
+  if (last && last.kind === kind) {
+    last.text += text
+    if (attachment && last.kind === "user" && !last.attachments.includes(attachment)) last.attachments.push(attachment)
+    return
+  }
+  const at = Date.now()
+  if (kind === "user") view.items.push({ kind, key: nextKey(kind), at, text, attachments: attachment ? [attachment] : [] })
+  else view.items.push({ kind, key: nextKey(kind), at, text })
+}
+
+function present<T>(value: T | null | undefined): value is T {
+  return value !== null && value !== undefined
+}
+
+function settled(status: ToolCallState["status"]): boolean {
+  return status === "completed" || status === "failed"
+}
+
+function mergeToolCall(target: Extract<TimelineItem, { kind: "tool" }>, update: ToolCallUpdate) {
+  const call = target.call
+  if (present(update.title)) call.title = update.title
+  if (present(update.kind)) call.kind = update.kind
+  if (present(update.status)) call.status = update.status
+  if (present(update.content)) call.content = update.content
+  if (present(update.locations)) call.locations = update.locations
+  if (update.rawOutput !== undefined) call.rawOutput = update.rawOutput
+  if (settled(call.status) && target.doneAt === null) target.doneAt = Date.now()
+}
+
+export function applyUpdate(view: SessionView, update: SessionUpdate) {
+  switch (update.sessionUpdate) {
+    case "user_message_chunk":
+      appendChunk(view, "user", update.content)
+      return
+    case "agent_message_chunk":
+      appendChunk(view, "agent", update.content)
+      return
+    case "agent_thought_chunk":
+      appendChunk(view, "thought", update.content)
+      return
+    case "tool_call": {
+      const existing = view.items.find((item) => item.kind === "tool" && item.call.toolCallId === update.toolCallId)
+      if (existing && existing.kind === "tool") mergeToolCall(existing, update)
+      else {
+        const at = Date.now()
+        view.items.push({ kind: "tool", key: nextKey("tool"), at, doneAt: settled(update.status) ? at : null, call: { ...update } })
+      }
+      return
+    }
+    case "tool_call_update": {
+      const existing = view.items.find((item) => item.kind === "tool" && item.call.toolCallId === update.toolCallId)
+      if (existing && existing.kind === "tool") mergeToolCall(existing, update)
+      return
+    }
+    case "plan":
+      view.plan = update.entries.map((entry) => ({ ...entry }))
+      return
+    case "plan_removed":
+      view.plan = null
+      return
+    case "config_option_update":
+      view.config = update.configOptions.map((option) => ({ ...option }))
+      return
+    case "available_commands_update":
+      view.commands = update.availableCommands.map((command) => ({ ...command }))
+      return
+    case "usage_update":
+      view.usage = {
+        used: update.used,
+        size: update.size,
+        cost: update.cost ? { amount: update.cost.amount, currency: update.cost.currency } : undefined,
+      }
+      return
+    default:
+      return
+  }
+}
+
+function closePermissions(view: SessionView) {
+  for (const item of view.items) {
+    if (item.kind !== "permission" || item.answer !== null || item.closed !== null) continue
+    const tool = view.items.find((t) => t.kind === "tool" && t.call.toolCallId === item.toolCall.toolCallId)
+    const status = tool && tool.kind === "tool" ? tool.call.status : null
+    item.closed = status === "completed" ? "allowed" : status === "failed" ? "declined" : "unanswered"
+  }
+}
+
+export function pendingPermission(view: SessionView | undefined): Extract<TimelineItem, { kind: "permission" }> | null {
+  const found = view?.items.findLast((item) => item.kind === "permission" && item.answer === null && item.closed === null)
+  return found && found.kind === "permission" ? found : null
+}
+
+export function waitingCard(view: SessionView | undefined): boolean {
+  return Boolean(
+    view?.running &&
+      view.items.some((item) => item.kind === "tool" && item.call["_meta"]?.["loftbox/card"] && (item.call.status === "pending" || item.call.status === "in_progress")),
+  )
+}
+
+export function attentionOf(state: WorkspaceState, session: SessionSummary): Attention {
+  const view = state.views[session.id]
+  if (pendingPermission(view) || waitingCard(view) || (view && !view.running && view.items.at(-1)?.kind === "error")) return "needs-you"
+  if (session.busy || view?.running) return "working"
+  if (state.unread[session.id]) return "unread"
+  return null
+}
+
+export function lastPrompt(view: SessionView): Prompt | null {
+  const found = view.items.findLast((item) => item.kind === "user")
+  return found && found.kind === "user" ? { text: found.text, attachments: [...found.attachments] } : null
+}
+
+export function createWorkspace(channel: AcpChannel) {
+  const [state, setState] = createStore<WorkspaceState>({
+    agents: [],
+    sessions: [],
+    views: {},
+    unread: {},
+    commands: {},
+    activeId: null,
+    pendingNew: null,
+  })
+
+  const view = (id: string, draft: WorkspaceState): SessionView => {
+    draft.views[id] ??= emptyView()
+    return draft.views[id]
+  }
+
+  const dispatch = (id: string, prompt: Prompt) => channel.send({ type: "prompt", id, content: contentOf(prompt) })
+
+  const receive = (message: ServerMessage) => {
+    let attach = null as { id: string; prompt: Prompt | null } | null
+    let next = null as { id: string; prompt: Prompt } | null
+    setState((draft) => {
+      switch (message.type) {
+        case "agents":
+          draft.agents = [...message.agents]
+          return
+        case "sessions": {
+          const known = new Set(draft.sessions.map((s) => s.id))
+          const wasBusy = new Set(draft.sessions.filter((s) => s.busy).map((s) => s.id))
+          for (const s of message.sessions) if (wasBusy.has(s.id) && !s.busy && s.id !== draft.activeId) draft.unread[s.id] = true
+          draft.sessions = [...message.sessions]
+          if (draft.pendingNew) {
+            const pending = draft.pendingNew
+            const created = message.sessions.find((s) => !known.has(s.id) && s.agent === pending.agent)
+            if (created) {
+              draft.pendingNew = null
+              draft.activeId = created.id
+              draft.views[created.id] = { ...emptyView(), running: pending.prompt !== null }
+              attach = { id: created.id, prompt: pending.prompt }
+            }
+          }
+          return
+        }
+        case "update": {
+          const v = draft.views[message.id]
+          if (v) applyUpdate(v, message.update)
+          const owner = draft.sessions.find((s) => s.id === message.id)?.agent
+          if (owner && message.update.sessionUpdate === "available_commands_update") {
+            draft.commands[owner] = message.update.availableCommands.map((command) => ({ ...command }))
+          }
+          return
+        }
+        case "permission":
+          draft.views[message.id]?.items.push({
+            kind: "permission",
+            key: nextKey("permission"),
+            at: Date.now(),
+            requestId: message.requestId,
+            toolCall: message.toolCall,
+            options: message.options,
+            answer: null,
+            closed: null,
+          })
+          return
+        case "turn": {
+          const v = draft.views[message.id]
+          if (!v) return
+          v.running = false
+          closePermissions(v)
+          if (message.stopReason === "cancelled") v.items.push({ kind: "stopped", key: nextKey("stopped"), at: Date.now() })
+          const queued = message.stopReason === "cancelled" ? undefined : v.queue.shift()
+          if (queued) {
+            v.running = true
+            next = { id: message.id, prompt: queued }
+          }
+          return
+        }
+        case "error":
+          if (message.id && draft.views[message.id]) {
+            const v = view(message.id, draft)
+            v.running = false
+            v.items.push({ kind: "error", key: nextKey("error"), at: Date.now(), message: message.message })
+          }
+          return
+      }
+    })
+    if (attach) {
+      channel.send({ type: "session.attach", id: attach.id })
+      if (attach.prompt) dispatch(attach.id, attach.prompt)
+    }
+    if (next) dispatch(next.id, next.prompt)
+  }
+
+  useSubscription(() => channel.subscribe(receive))
+  channel.send({ type: "sessions.list" })
+
+  const answer = (id: string, requestId: string, optionId: string) => {
+    setState((draft) => {
+      for (const item of view(id, draft).items) {
+        if (item.kind === "permission" && item.requestId === requestId) item.answer = optionId
+      }
+    })
+    channel.send({ type: "permission", id, requestId, optionId })
+  }
+
+  const prompt = (id: string, value: Prompt, first = false) => {
+    let queued = false
+    setState((draft) => {
+      const v = view(id, draft)
+      if (v.running) {
+        const entry = { ...value, attachments: [...value.attachments], key: nextKey("queued") }
+        if (first) v.queue.unshift(entry)
+        else v.queue.push(entry)
+        queued = true
+      } else v.running = true
+    })
+    if (!queued) dispatch(id, value)
+  }
+
+  return {
+    state,
+    open(id: string) {
+      const attach = !state.views[id]
+      setState((draft) => {
+        draft.activeId = id
+        draft.views[id] ??= emptyView()
+        delete draft.unread[id]
+      })
+      if (attach) channel.send({ type: "session.attach", id })
+    },
+    clear() {
+      setState((draft) => {
+        draft.activeId = null
+        draft.pendingNew = null
+      })
+    },
+    start(agent: string, value: Prompt | null = null) {
+      setState((draft) => {
+        draft.pendingNew = { agent, prompt: value }
+        draft.activeId = null
+      })
+      channel.send({ type: "session.new", agent })
+    },
+    prompt,
+    redirect(id: string, value: Prompt) {
+      const pending = pendingPermission(state.views[id])
+      const decline = pending?.options.find((o) => o.kind === "reject_once") ?? pending?.options.find((o) => o.kind === "reject_always")
+      if (pending && decline) answer(id, pending.requestId, decline.optionId)
+      prompt(id, value, true)
+    },
+    unqueue(id: string, key: string) {
+      setState((draft) => {
+        const v = view(id, draft)
+        v.queue = v.queue.filter((q) => q.key !== key)
+      })
+    },
+    sendQueued(id: string, key: string) {
+      const queued = state.views[id]?.queue.find((q) => q.key === key)
+      if (!queued || state.views[id]?.running) return
+      setState((draft) => {
+        const v = view(id, draft)
+        v.queue = v.queue.filter((q) => q.key !== key)
+      })
+      prompt(id, { text: queued.text, attachments: [...queued.attachments] })
+    },
+    retry(id: string) {
+      const v = state.views[id]
+      const last = v ? lastPrompt(v) : null
+      if (last) prompt(id, last)
+    },
+    cancel(id: string) {
+      channel.send({ type: "cancel", id })
+    },
+    answer,
+    configure(id: string, configId: string, value: string) {
+      setState((draft) => {
+        const option = view(id, draft).config.find((o) => o.id === configId)
+        if (option && option.type === "select") option.currentValue = value
+      })
+      channel.send({ type: "config", id, configId, value })
+    },
+  }
+}
+
+export type Workspace = ReturnType<typeof createWorkspace>

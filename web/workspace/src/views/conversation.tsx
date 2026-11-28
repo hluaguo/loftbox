@@ -1,0 +1,812 @@
+import type { AvailableCommand, PermissionOption, PlanEntry, SessionConfigOption, ToolCallContent } from "@agentclientprotocol/sdk"
+import { useStickToBottom, useTimeout } from "@loftbox/shared/effects"
+import { Button, type ButtonVariant, IconButton } from "@loftbox/shared/ui/button"
+import { cls } from "@loftbox/shared/ui/cls"
+import { ErrorNotice } from "@loftbox/shared/ui/error-notice"
+import { Icon } from "@loftbox/shared/ui/icon"
+import { type Choice, ChoiceSelect } from "@loftbox/shared/ui/select"
+import { Button as BaseButton } from "@ui-sdk/solid/button"
+import { Collapsible, CollapsiblePanel, CollapsibleTrigger } from "@ui-sdk/solid/collapsible"
+import { FileInput, FileInputDropzone, FileInputTrigger } from "@ui-sdk/solid/file-input"
+import { Textarea } from "@ui-sdk/solid/textarea"
+import { createMemo, createSignal, For, Match, Show, Switch } from "solid-js"
+import { useLoftd } from "../loftd-context.ts"
+import type { Prompt, QueuedPrompt, SessionUsage, SessionView, TimelineItem } from "../state/workspace.ts"
+import { DiffPreview, savedFiles, type WorkItem, WorkBlock } from "./activity.tsx"
+import { fileFormat, fileName } from "./format.ts"
+import { BlockedNotice, blockedBy, cardOf, ConnectCard, connectorOf, HandoffCard, handoffOf } from "./cards.tsx"
+import { RichText } from "./rich-text.tsx"
+import { SKILL_PREFIX, skillIn, skillName, skillTitle, ToolsMenu, withoutSkill } from "./tools-menu.tsx"
+
+type Block =
+  | { readonly kind: "item"; readonly key: string; readonly item: TimelineItem }
+  | { readonly kind: "work"; readonly key: string; readonly items: WorkItem[]; readonly startedAt: number }
+  | { readonly kind: "files"; readonly key: string; readonly paths: string[] }
+
+type Segment =
+  | { readonly kind: "user"; readonly key: string; readonly item: Extract<TimelineItem, { kind: "user" }> }
+  | { readonly kind: "turn"; readonly key: string; readonly blocks: Block[] }
+
+export type Draft = { readonly text: string; readonly attachments: readonly string[] }
+
+export const emptyDraft: Draft = { text: "", attachments: [] }
+
+export function toBlocks(items: readonly TimelineItem[]): Block[] {
+  const blocks: Block[] = []
+  let turnWork: WorkItem[] = []
+  let boundary: number | null = null
+  const closeTurn = (key: string) => {
+    const paths = savedFiles(turnWork)
+    if (paths.length > 0) blocks.push({ kind: "files", key: `files-${key}`, paths })
+    turnWork = []
+  }
+  for (const item of items) {
+    if (item.kind === "user") closeTurn(item.key)
+    if ((item.kind === "tool" && !cardOf(item.call)) || item.kind === "thought") {
+      turnWork.push(item)
+      const last = blocks.at(-1)
+      if (last && last.kind === "work") last.items.push(item)
+      else blocks.push({ kind: "work", key: item.key, items: [item], startedAt: boundary ?? item.at })
+    } else {
+      blocks.push({ kind: "item", key: item.key, item })
+      boundary = item.at
+    }
+  }
+  closeTurn("end")
+  return blocks
+}
+
+export function toSegments(blocks: readonly Block[]): Segment[] {
+  const segments: Segment[] = []
+  for (const block of blocks) {
+    if (block.kind === "item" && block.item.kind === "user") {
+      segments.push({ kind: "user", key: block.key, item: block.item })
+      continue
+    }
+    const last = segments.at(-1)
+    if (last && last.kind === "turn") last.blocks.push(block)
+    else segments.push({ kind: "turn", key: `turn-${block.key}`, blocks: [block] })
+  }
+  return segments
+}
+
+function errorText(item: TimelineItem): string {
+  return item.kind === "error" ? item.message : ""
+}
+
+function only<K extends TimelineItem["kind"]>(item: TimelineItem, kind: K): Extract<TimelineItem, { kind: K }> | false {
+  return item.kind === kind ? (item as Extract<TimelineItem, { kind: K }>) : false
+}
+
+function replyText(blocks: readonly Block[]): string {
+  return blocks
+    .flatMap((block) => (block.kind === "item" && block.item.kind === "agent" ? [block.item.text.trim()] : []))
+    .join("\n\n")
+}
+
+function AgentMark(props: { agent: string }) {
+  return (
+    <span class="grid size-7 shrink-0 place-items-center rounded-full bg-accent-soft text-accent-ink select-none">
+      <Icon name="spark" class="size-3.5" />
+      <span class="sr-only">{props.agent}</span>
+    </span>
+  )
+}
+
+function FileChip(props: { path: string; onRemove?: () => void }) {
+  return (
+    <li class="inline-flex h-7 max-w-full items-center gap-1.5 rounded-lg border border-line bg-sunken ps-2 pe-0.5 text-xs text-ink">
+      <Icon name="file" class="size-3.5 text-ink-subtle" />
+      <span class="min-w-0 truncate">{fileName(props.path)}</span>
+      <Show when={props.onRemove} fallback={<span class="w-1.5" />}>
+        {(remove) => <IconButton icon="close" label={`Remove ${fileName(props.path)}`} size="xs" onClick={() => remove()()} />}
+      </Show>
+    </li>
+  )
+}
+
+function UserMessage(props: { item: Extract<TimelineItem, { kind: "user" }> }) {
+  return (
+    <div class="ms-auto flex max-w-xl flex-col items-end gap-1.5">
+      <Show when={props.item.attachments.length > 0}>
+        <ul aria-label="Attached files" class="flex flex-wrap justify-end gap-1.5">
+          <For each={props.item.attachments}>{(path) => <FileChip path={path} />}</For>
+        </ul>
+      </Show>
+      <Show when={props.item.text.trim()}>
+        <div class="rounded-xl border border-line bg-raised px-3.5 py-2 text-sm/6 whitespace-pre-wrap text-ink">
+          <Show when={skillName(props.item.text)}>
+            {(name) => (
+              <span class="me-1.5 inline-flex items-center gap-1 rounded-full bg-accent-soft px-2 align-[1px] text-xs font-medium text-accent">
+                <Icon name="book" class="size-3" />
+                {skillTitle(name())}
+              </span>
+            )}
+          </Show>
+          {skillName(props.item.text) ? props.item.text.replace(SKILL_PREFIX, "") : props.item.text}
+        </div>
+      </Show>
+    </div>
+  )
+}
+
+function Deliverables(props: { paths: readonly string[]; onOpen: (path: string) => void }) {
+  const { files } = useLoftd()
+  const [all, setAll] = createSignal(false)
+  const shown = () => (all() ? props.paths : props.paths.slice(0, 3))
+  const heading = () => (props.paths.length === 1 ? "File from this reply" : `${props.paths.length} files from this reply`)
+  return (
+    <section aria-label={heading()} class="flex flex-col rounded-xl border border-line bg-raised p-1">
+      <h3 class="px-2.5 pt-1.5 pb-1 text-xs font-medium text-ink-subtle">{heading()}</h3>
+      <ul class="flex flex-col">
+        <For each={shown()}>
+          {(path) => (
+            <li class="group flex items-center gap-1 rounded-lg pe-1.5 transition-colors hover:bg-hover motion-reduce:transition-none">
+              <BaseButton
+                aria-label={`Open ${path}`}
+                onClick={() => props.onOpen(path)}
+                class="flex min-w-0 flex-1 items-center gap-3 rounded-lg px-2 py-1.5 text-start"
+              >
+                <span class="grid size-9 shrink-0 place-items-center rounded-lg bg-accent-soft text-[10px] font-semibold tracking-wide text-accent-ink">
+                  {fileFormat(path).tag}
+                </span>
+                <span class="flex min-w-0 flex-col">
+                  <span class="truncate text-sm font-medium text-ink">{fileName(path)}</span>
+                  <span class="truncate text-xs text-ink-subtle">
+                    {fileFormat(path).kind} · {path.includes("/") ? path.slice(0, path.lastIndexOf("/")) : "Saved to your files"}
+                  </span>
+                </span>
+              </BaseButton>
+              <a
+                href={files.downloadUrl(path)}
+                download={fileName(path)}
+                aria-label={`Download ${path}`}
+                class="ui-button-frame ui-btn-ghost grid size-7 shrink-0 place-items-center rounded-full opacity-0 group-hover:opacity-100 focus-visible:opacity-100"
+              >
+                <Icon name="download" />
+              </a>
+            </li>
+          )}
+        </For>
+      </ul>
+      <Show when={props.paths.length > 3}>
+        <Button size="xs" variant="ghost" class="ms-1.5 mt-0.5 mb-1 w-fit" onClick={() => setAll(!all())}>
+          {all() ? "Show less" : `Show ${props.paths.length - 3} more`}
+        </Button>
+      </Show>
+    </section>
+  )
+}
+
+const optionVariant: Record<PermissionOption["kind"], ButtonVariant> = {
+  allow_once: "primary",
+  allow_always: "secondary",
+  reject_once: "ghost",
+  reject_always: "ghost",
+}
+
+function PermissionCard(props: {
+  item: Extract<TimelineItem, { kind: "permission" }>
+  agent: string
+  onAnswer: (optionId: string) => void
+}) {
+  const answered = () => props.item.options.find((o) => o.optionId === props.item.answer)
+  const settled = () => Boolean(answered()) || props.item.closed !== null
+  const allowed = () => (answered() ? Boolean(answered()?.kind.startsWith("allow")) : props.item.closed === "allowed")
+  const outcome = () => {
+    if (answered()) return allowed() ? "You allowed" : "You declined"
+    if (props.item.closed === "allowed") return "Allowed"
+    if (props.item.closed === "declined") return "Not allowed"
+    return "No answer needed anymore"
+  }
+  const diff = () =>
+    props.item.toolCall.content?.find((c): c is Extract<ToolCallContent, { type: "diff" }> => c.type === "diff")
+  return (
+    <Show
+      when={!settled()}
+      fallback={
+        <div class="flex items-center gap-2 px-0.5 text-[13px] text-ink-muted">
+          <Icon name={allowed() ? "check" : "close"} class={cls("size-3.5", allowed() ? "text-success" : "text-ink-subtle")} />
+          <span class="min-w-0 truncate">
+            {outcome()}: {props.item.toolCall.title}
+          </span>
+        </div>
+      }
+    >
+      <section aria-label="Approval needed" class="flex flex-col gap-3 rounded-xl border border-line-strong bg-raised p-4">
+        <div class="flex items-start gap-3">
+          <span class="grid size-8 shrink-0 place-items-center rounded-lg bg-accent-soft text-accent-ink">
+            <Icon name="hand" />
+          </span>
+          <div class="flex min-w-0 flex-col">
+            <span class="text-sm font-medium text-ink">
+              {props.agent} would like to {props.item.toolCall.title?.replace(/^./, (c) => c.toLowerCase())}
+            </span>
+            <span class="text-xs text-ink-muted">Nothing changes until you choose. You can also type below to say what to do instead.</span>
+          </div>
+        </div>
+        <Show when={diff()}>{(d) => <DiffPreview path={d().path} newText={d().newText} oldText={d().oldText} />}</Show>
+        <div class="flex flex-wrap justify-end gap-2">
+          <For each={props.item.options}>
+            {(option) => (
+              <Button size="sm" variant={optionVariant[option.kind]} onClick={() => props.onAnswer(option.optionId)}>
+                {option.name}
+              </Button>
+            )}
+          </For>
+        </div>
+      </section>
+    </Show>
+  )
+}
+
+function ReplyActions(props: { text: string }) {
+  const [copied, setCopied] = createSignal(false)
+  const later = useTimeout()
+  const copy = async () => {
+    await navigator.clipboard?.writeText(props.text)
+    setCopied(true)
+    later(() => setCopied(false), 1500)
+  }
+  return (
+    <div class="flex items-center gap-0.5">
+      <IconButton
+        icon={copied() ? "check" : "copy"}
+        label={copied() ? "Copied" : "Copy reply"}
+        size="xs"
+        onClick={() => void copy()}
+      />
+    </div>
+  )
+}
+
+function Turn(props: {
+  blocks: readonly Block[]
+  agent: string
+  live: boolean
+  last: boolean
+  onAnswer: (requestId: string, optionId: string) => void
+  onOpenFile: (path: string) => void
+  onRetry: () => void
+  onWatch: () => void
+  control: boolean
+  onTakeControl: () => void
+}) {
+  const text = () => replyText(props.blocks)
+  return (
+    <div class="group/turn flex gap-3">
+      <AgentMark agent={props.agent} />
+      <div class="flex min-w-0 flex-1 flex-col gap-3 pt-0.5">
+        <For each={props.blocks}>
+          {(block, index) => (
+            <Switch>
+              <Match when={block.kind === "work" && block}>
+                {(work) => (
+                  <WorkBlock
+                    items={work().items}
+                    agent={props.agent}
+                    startedAt={work().startedAt}
+                    live={props.live && index() === props.blocks.length - 1}
+                    onWatch={props.onWatch}
+                  />
+                )}
+              </Match>
+              <Match when={block.kind === "files" && block}>
+                {(files) => <Deliverables paths={files().paths} onOpen={props.onOpenFile} />}
+              </Match>
+              <Match when={block.kind === "item" && block.item}>
+                {(item) => (
+                  <Switch>
+                    <Match when={only(item(), "agent")}>{(agent) => <RichText source={agent().text} />}</Match>
+                    <Match when={only(item(), "permission")}>
+                      {(permission) => (
+                        <PermissionCard
+                          item={permission()}
+                          agent={props.agent}
+                          onAnswer={(optionId) => props.onAnswer(permission().requestId, optionId)}
+                        />
+                      )}
+                    </Match>
+                    <Match when={item().kind === "stopped"}>
+                      <div class="px-0.5 text-xs text-ink-subtle">You stopped this reply.</div>
+                    </Match>
+                    <Match when={only(item(), "tool")}>
+                      {(tool) => (
+                        <Switch>
+                          <Match when={connectorOf(tool().call)}>
+                            {(connector) => <ConnectCard connector={connector()} agent={props.agent} status={tool().call.status} />}
+                          </Match>
+                          <Match when={handoffOf(tool().call)}>
+                            {(reason) => (
+                              <HandoffCard
+                                reason={reason()}
+                                agent={props.agent}
+                                status={tool().call.status}
+                                control={props.control}
+                                onTakeControl={props.onTakeControl}
+                              />
+                            )}
+                          </Match>
+                        </Switch>
+                      )}
+                    </Match>
+                    <Match when={blockedBy(errorText(item()))}>
+                      {(blocked) => <BlockedNotice blocked={blocked()} details={errorText(item())} />}
+                    </Match>
+                    <Match when={only(item(), "error")}>
+                      {(error) => (
+                        <ErrorNotice
+                          message={error().message}
+                          actions={
+                            <Show when={props.last && !props.live}>
+                              <Button size="sm" variant="secondary" icon="refresh" onClick={() => props.onRetry()}>
+                                Send again
+                              </Button>
+                            </Show>
+                          }
+                        />
+                      )}
+                    </Match>
+                  </Switch>
+                )}
+              </Match>
+            </Switch>
+          )}
+        </For>
+        <Show when={!props.live && text()}>
+          <div
+            class={cls(
+              "-mt-1 -ms-1 transition-opacity duration-150 motion-reduce:transition-none",
+              props.last ? "opacity-100" : "opacity-0 group-hover/turn:opacity-100 focus-within:opacity-100",
+            )}
+          >
+            <ReplyActions text={text()} />
+          </div>
+        </Show>
+      </div>
+    </div>
+  )
+}
+
+function PlanPill(props: { entries: readonly PlanEntry[] }) {
+  const current = () => {
+    const active = props.entries.findIndex((e) => e.status === "in_progress")
+    return active >= 0 ? active : props.entries.findIndex((e) => e.status === "pending")
+  }
+  return (
+    <Collapsible class="group/plan rounded-xl border border-line bg-raised">
+      <CollapsibleTrigger class="flex h-9 w-full items-center gap-2 rounded-xl px-3 text-start text-[13px] transition-colors hover:bg-hover motion-reduce:transition-none">
+        <Icon name="listChecks" class="size-3.5 text-ink-subtle" />
+        <Show when={current() >= 0} fallback={<span class="font-medium text-ink">All {props.entries.length} steps done</span>}>
+          <span class="shrink-0 font-medium text-ink">
+            Step {current() + 1} of {props.entries.length}
+          </span>
+          <span class="min-w-0 truncate text-ink-muted">{props.entries[current()]?.content}</span>
+        </Show>
+        <Icon
+          name="chevronDown"
+          class="ms-auto size-3.5 rotate-180 text-ink-subtle transition-transform duration-150 group-data-open/plan:rotate-0 motion-reduce:transition-none"
+        />
+      </CollapsibleTrigger>
+      <CollapsiblePanel>
+        <ol class="flex flex-col gap-1.5 px-3 pt-0.5 pb-2.5">
+          <For each={props.entries}>
+            {(entry) => (
+              <li class="flex items-center gap-2 text-[13px]">
+                <Switch fallback={<Icon name="circle" class="size-3.5 text-ink-subtle" />}>
+                  <Match when={entry.status === "completed"}>
+                    <Icon name="check" class="size-3.5 text-success" />
+                  </Match>
+                  <Match when={entry.status === "in_progress"}>
+                    <span class="grid size-3.5 place-items-center">
+                      <span class="size-2 animate-pulse rounded-full bg-accent motion-reduce:animate-none" />
+                    </span>
+                  </Match>
+                </Switch>
+                <span class={cls(entry.status === "completed" ? "text-ink-subtle line-through" : "text-ink")}>{entry.content}</span>
+              </li>
+            )}
+          </For>
+        </ol>
+      </CollapsiblePanel>
+    </Collapsible>
+  )
+}
+
+function QueuePanel(props: {
+  queue: readonly QueuedPrompt[]
+  agent: string
+  running: boolean
+  onRemove: (key: string) => void
+  onSendNow: (key: string) => void
+}) {
+  return (
+    <section aria-label="Queued messages" class="flex flex-col rounded-xl border border-line bg-raised p-1">
+      <p class="px-2.5 pt-1 pb-0.5 text-xs text-ink-subtle">
+        {props.running ? `Sends when ${props.agent} finishes` : "Not sent yet"}
+      </p>
+      <ul class="flex flex-col">
+        <For each={props.queue}>
+          {(queued, index) => (
+            <li class="flex min-w-0 items-center gap-2 rounded-lg py-0.5 ps-2.5 pe-0.5 text-[13px]">
+              <Icon name="send" class="size-3.5 text-ink-subtle" />
+              <span class="min-w-0 flex-1 truncate text-ink">{queued.text || `${queued.attachments.length} attached files`}</span>
+              <Show when={!props.running && index() === 0}>
+                <Button size="xs" variant="secondary" onClick={() => props.onSendNow(queued.key)}>
+                  Send now
+                </Button>
+              </Show>
+              <IconButton
+                icon="close"
+                label={`Remove queued message ${index() + 1}`}
+                size="xs"
+                onClick={() => props.onRemove(queued.key)}
+              />
+            </li>
+          )}
+        </For>
+      </ul>
+    </section>
+  )
+}
+
+function selectChoices(option: SessionConfigOption): Choice[] {
+  if (option.type !== "select") return []
+  const out: Choice[] = []
+  for (const entry of option.options) {
+    if ("value" in entry) out.push({ value: entry.value, label: entry.name, description: entry.description ?? undefined })
+    else for (const nested of entry.options) out.push({ value: nested.value, label: nested.name, description: nested.description ?? undefined })
+  }
+  return out
+}
+
+function currentValue(option: SessionConfigOption): string {
+  return option.type === "select" ? String(option.currentValue) : ""
+}
+
+function contextWarning(usage: SessionUsage | null): string | null {
+  if (!usage || usage.size <= 0) return null
+  const pct = Math.round((usage.used / usage.size) * 100)
+  return pct >= 70 ? `Memory ${pct}% full` : null
+}
+
+export function Composer(props: {
+  agent: string
+  running: boolean
+  config: readonly SessionConfigOption[]
+  usage: SessionUsage | null
+  draft: Draft
+  onDraft: (draft: Draft) => void
+  onSend: (prompt: Prompt) => void
+  onCancel: () => void
+  onConfigure: (configId: string, value: string) => void
+  commands: readonly AvailableCommand[]
+  placeholder?: string
+  autofocus?: boolean
+  textareaRef?: (element: HTMLTextAreaElement) => void
+}) {
+  const { files } = useLoftd()
+  const [textarea, setTextarea] = createSignal<HTMLTextAreaElement>()
+  const ready = () => Boolean(props.draft.text.trim() || props.draft.attachments.length)
+  const send = () => {
+    if (!ready()) return
+    props.onSend({ text: props.draft.text.trim(), attachments: [...props.draft.attachments] })
+    props.onDraft(emptyDraft)
+  }
+  const attachOne = async (file: File) => {
+    await files.put(file.name, file)
+    if (!props.draft.attachments.includes(file.name)) {
+      props.onDraft({ text: props.draft.text, attachments: [...props.draft.attachments, file.name] })
+    }
+  }
+  const attach = (picked: readonly File[]) => {
+    for (const file of picked) void attachOne(file)
+  }
+  const skill = () => skillIn(props.draft.text, props.commands)
+  const useSkill = (command: AvailableCommand) => {
+    const rest = skill() ? withoutSkill(props.draft.text) : props.draft.text
+    props.onDraft({ text: `/${command.name} ${rest}`, attachments: props.draft.attachments })
+    textarea()?.focus()
+  }
+  const model = () => props.config.find((o) => o.category === "model" && o.type === "select")
+  const mode = () => props.config.find((o) => o.category === "mode" && o.type === "select")
+  return (
+    <FileInput aria-label="Attach files" multiple value={[]} onValueChange={(picked) => attach(picked)}>
+      <FileInputDropzone
+        pasteTarget={() => textarea()}
+        class="block rounded-xl border border-line-strong bg-raised transition-colors focus-within:border-line-focus data-dragging:border-accent motion-reduce:transition-none"
+      >
+        <Show when={skill()}>
+          {(command) => (
+            <div class="flex items-center gap-1.5 px-3 pt-3">
+              <span class="inline-flex h-7 items-center gap-1.5 rounded-full bg-accent-soft ps-2.5 pe-1 text-xs font-medium text-accent">
+                <Icon name="book" class="size-3.5" />
+                {skillTitle(command().name)}
+                <IconButton
+                  icon="close"
+                  size="xs"
+                  label={`Don't use ${skillTitle(command().name)}`}
+                  onClick={() => props.onDraft({ text: withoutSkill(props.draft.text), attachments: props.draft.attachments })}
+                />
+              </span>
+              <Show when={command().input?.hint}>{(hint) => <span class="truncate text-xs text-ink-subtle">Add {hint()}</span>}</Show>
+            </div>
+          )}
+        </Show>
+        <Show when={props.draft.attachments.length > 0}>
+          <ul aria-label="Files to send" class="flex flex-wrap gap-1.5 px-3 pt-3">
+            <For each={props.draft.attachments}>
+              {(path) => (
+                <FileChip
+                  path={path}
+                  onRemove={() => props.onDraft({ text: props.draft.text, attachments: props.draft.attachments.filter((p) => p !== path) })}
+                />
+              )}
+            </For>
+          </ul>
+        </Show>
+        <Textarea
+          ref={(element: HTMLTextAreaElement) => {
+            setTextarea(element)
+            props.textareaRef?.(element)
+          }}
+          aria-label={`Message ${props.agent}`}
+          placeholder={props.placeholder ?? `Ask ${props.agent} to research, write, or organize something…`}
+          autoResize
+          autofocus={props.autofocus}
+          rows={1}
+          value={props.draft.text}
+          onValueChange={(value) => props.onDraft({ text: value, attachments: props.draft.attachments })}
+          onKeyDown={(event: KeyboardEvent) => {
+            if (event.key === "Enter" && !event.shiftKey && !event.isComposing) {
+              event.preventDefault()
+              send()
+            }
+          }}
+          class="block max-h-60 min-h-12 w-full resize-none bg-transparent px-4 pt-3.5 pb-1 text-sm/6 text-ink caret-accent outline-none placeholder:text-ink-subtle"
+        />
+        <div class="flex items-center gap-1 px-2 pb-2">
+          <FileInputTrigger
+            aria-label="Attach files"
+            class="ui-button-frame ui-btn-ghost inline-flex size-7 items-center justify-center rounded-full select-none"
+          >
+            <Icon name="plus" />
+          </FileInputTrigger>
+          <ToolsMenu commands={props.commands} onSkill={useSkill} />
+          <Show when={mode()}>
+            {(option) => (
+              <ChoiceSelect
+                label={option().name}
+                items={selectChoices(option())}
+                value={currentValue(option())}
+                onValueChange={(value) => props.onConfigure(option().id, value)}
+              />
+            )}
+          </Show>
+          <div class="ms-auto flex items-center gap-1.5">
+            <Show when={contextWarning(props.usage)}>{(warning) => <span class="text-xs text-warning">{warning()}</span>}</Show>
+            <Show when={model()}>
+              {(option) => (
+                <ChoiceSelect
+                  label={option().name}
+                  items={selectChoices(option())}
+                  value={currentValue(option())}
+                  onValueChange={(value) => props.onConfigure(option().id, value)}
+                />
+              )}
+            </Show>
+            <Show when={props.running}>
+              <IconButton icon="stop" label="Stop" variant="secondary" size="sm" onClick={() => props.onCancel()} />
+            </Show>
+            <Show when={!props.running || ready()}>
+              <IconButton
+                icon="send"
+                label={props.running ? "Queue message" : "Send"}
+                variant="primary"
+                size="sm"
+                disabled={!ready()}
+                onClick={send}
+              />
+            </Show>
+          </div>
+        </div>
+      </FileInputDropzone>
+    </FileInput>
+  )
+}
+
+function TakeoverBanner(props: { agent: string; onHandBack: () => void }) {
+  return (
+    <section aria-label="Desktop control" class="flex items-center gap-3 rounded-xl border border-line bg-warning-soft px-3 py-2">
+      <span class="grid size-7 shrink-0 place-items-center rounded-full bg-raised text-warning">
+        <Icon name="hand" class="size-3.5" />
+      </span>
+      <span class="flex min-w-0 flex-1 flex-col">
+        <span class="text-[13px] font-medium text-ink">You're using the desktop</span>
+        <span class="text-xs text-ink-muted">{props.agent} can look but won't click or type until you hand it back.</span>
+      </span>
+      <Button size="sm" variant="secondary" icon="check" onClick={() => props.onHandBack()}>
+        Hand back
+      </Button>
+    </section>
+  )
+}
+
+export function Conversation(props: {
+  view: SessionView
+  agent: string
+  running: boolean
+  draft: Draft
+  onDraft: (draft: Draft) => void
+  onSend: (prompt: Prompt) => void
+  onCancel: () => void
+  onAnswer: (requestId: string, optionId: string) => void
+  onConfigure: (configId: string, value: string) => void
+  onUnqueue: (key: string) => void
+  onSendQueued: (key: string) => void
+  onRetry: () => void
+  onOpenFile: (path: string) => void
+  onWatch: () => void
+  awaitingApproval: boolean
+  commands: readonly AvailableCommand[]
+  takeover: boolean
+  onHandBack: () => void
+  onTakeControl: () => void
+}) {
+  const [scroller, setScroller] = createSignal<HTMLDivElement>()
+  const segments = createMemo(() => toSegments(toBlocks(props.view.items)))
+  const stick = useStickToBottom(scroller, () => JSON.stringify(props.view.items.at(-1) ?? null) + props.view.items.length)
+  return (
+    <div class="flex min-h-0 flex-1 flex-col">
+      <div class="relative flex min-h-0 flex-1 flex-col">
+        <div ref={setScroller} class="min-h-0 flex-1 overflow-y-auto">
+          <div class="mx-auto flex max-w-3xl flex-col gap-6 px-6 py-8">
+            <For each={segments()}>
+              {(segment, index) => (
+                <Switch>
+                  <Match when={segment.kind === "user" && segment}>{(user) => <UserMessage item={user().item} />}</Match>
+                  <Match when={segment.kind === "turn" && segment}>
+                    {(turn) => (
+                      <Turn
+                        blocks={turn().blocks}
+                        agent={props.agent}
+                        live={props.running && index() === segments().length - 1}
+                        last={index() === segments().length - 1}
+                        onAnswer={props.onAnswer}
+                        onOpenFile={props.onOpenFile}
+                        onRetry={props.onRetry}
+                        onWatch={props.onWatch}
+                        control={props.takeover}
+                        onTakeControl={props.onTakeControl}
+                      />
+                    )}
+                  </Match>
+                </Switch>
+              )}
+            </For>
+          </div>
+        </div>
+        <Show when={!stick.pinned()}>
+          <div class="pointer-events-none absolute inset-x-0 bottom-3 flex justify-center">
+            <Button size="sm" variant="secondary" icon="arrowDown" class="pointer-events-auto" onClick={() => stick.toBottom()}>
+              Jump to latest
+            </Button>
+          </div>
+        </Show>
+      </div>
+      <div class="mx-auto flex w-full max-w-3xl flex-col gap-2 px-6 pb-5">
+        <Show when={props.view.queue.length > 0}>
+          <QueuePanel
+            queue={props.view.queue}
+            agent={props.agent}
+            running={props.running}
+            onRemove={props.onUnqueue}
+            onSendNow={props.onSendQueued}
+          />
+        </Show>
+        <Show when={props.running && props.view.plan}>{(entries) => <PlanPill entries={entries()} />}</Show>
+        <Show when={props.takeover}>
+          <TakeoverBanner agent={props.agent} onHandBack={props.onHandBack} />
+        </Show>
+        <Composer
+          commands={props.commands}
+          agent={props.agent}
+          running={props.running}
+          config={props.view.config}
+          usage={props.view.usage}
+          draft={props.draft}
+          onDraft={props.onDraft}
+          onSend={props.onSend}
+          onCancel={props.onCancel}
+          onConfigure={props.onConfigure}
+          placeholder={props.awaitingApproval ? `Or tell ${props.agent} what to do instead…` : undefined}
+          autofocus
+        />
+      </div>
+    </div>
+  )
+}
+
+type Suggestion = { readonly id: string; readonly icon: Parameters<typeof Icon>[0]["name"]; readonly label: string; readonly prompt: string }
+
+const SUGGESTIONS: readonly Suggestion[] = [
+  { id: "files", icon: "folder", label: "Summarize what's in my files", prompt: "Look through my workspace files and give me a short summary of what's there and what each file is for." },
+  { id: "brief", icon: "search", label: "Research competitors and write a one-page brief", prompt: "Research our three main competitors and write a one-page brief comparing their pricing, positioning, and recent news. Save it to my files." },
+  { id: "chart", icon: "table", label: "Turn a spreadsheet into a chart and summary", prompt: "Turn sales-q3.csv into a chart and a short written summary of the main trends." },
+  { id: "email", icon: "mail", label: "Draft a follow-up email from my notes", prompt: "Draft a short, friendly follow-up email based on my latest meeting notes. Show me the draft before saving it." },
+  { id: "actions", icon: "clipboard", label: "Pull action items out of meeting notes", prompt: "Read my meeting notes and list every action item with an owner and a due date where one was mentioned." },
+  { id: "deals", icon: "plug", label: "Check which deals need attention this week", prompt: "Look at my open deals in HubSpot and tell me which ones need attention this week." },
+  { id: "invoice", icon: "download", label: "Get this month's invoice from a supplier portal", prompt: "Open our supplier portal, let me sign in, then download this month's invoice and save it to my files." },
+  { id: "pricing", icon: "globe", label: "Check a website's pricing for me", prompt: "Visit a company's pricing page in the browser and summarize their plans in a small table. Ask me which company first." },
+]
+
+const BATCH = 3
+
+export function Welcome(props: {
+  agent: string
+  commands: readonly AvailableCommand[]
+  draft: Draft
+  onDraft: (draft: Draft) => void
+  onSend: (prompt: Prompt) => void
+}) {
+  const [offset, setOffset] = createSignal(0)
+  const [preview, setPreview] = createSignal<string | null>(null)
+  let textarea: HTMLTextAreaElement | undefined
+  const batch = () => Array.from({ length: BATCH }, (_, i) => SUGGESTIONS[(offset() + i) % SUGGESTIONS.length]).filter((s): s is Suggestion => s !== undefined)
+  return (
+    <div class="flex min-h-0 flex-1 flex-col items-center overflow-y-auto px-6 pt-[18vh] pb-16">
+      <div class="flex w-full max-w-2xl flex-col gap-6">
+        <h1 class="text-center text-2xl font-medium tracking-tight text-ink">What should we work on?</h1>
+        <Composer
+          commands={props.commands}
+          agent={props.agent}
+          running={false}
+          config={[]}
+          usage={null}
+          draft={props.draft}
+          onDraft={props.onDraft}
+          onSend={props.onSend}
+          onCancel={() => undefined}
+          onConfigure={() => undefined}
+          placeholder={preview() ?? undefined}
+          autofocus
+          textareaRef={(element) => {
+            textarea = element
+          }}
+        />
+        <div class="group/sug -mt-2 flex flex-col items-start gap-px">
+          <ul aria-label="Suggestions" class="flex w-full flex-col items-start gap-px">
+            <For each={batch()}>
+              {(suggestion) => (
+                <li class="max-w-full">
+                  <BaseButton
+                    onClick={() => {
+                      setPreview(null)
+                      props.onDraft({ text: suggestion.prompt, attachments: props.draft.attachments })
+                      textarea?.focus()
+                    }}
+                    onPointerEnter={() => setPreview(suggestion.prompt)}
+                    onPointerLeave={() => setPreview(null)}
+                    class="inline-flex h-9 max-w-full items-center gap-2.5 rounded-full px-3 text-sm text-ink-muted transition-colors hover:bg-hover hover:text-ink motion-reduce:transition-none"
+                  >
+                    <Icon name={suggestion.icon} class="text-current" />
+                    <span class="min-w-0 truncate">{suggestion.label}</span>
+                  </BaseButton>
+                </li>
+              )}
+            </For>
+          </ul>
+          <Button
+            size="xs"
+            variant="ghost"
+            icon="shuffle"
+            class="ms-1.5 opacity-0 group-hover/sug:opacity-100 focus-visible:opacity-100"
+            onClick={() => setOffset((offset() + BATCH) % SUGGESTIONS.length)}
+          >
+            Show other ideas
+          </Button>
+        </div>
+      </div>
+    </div>
+  )
+}
