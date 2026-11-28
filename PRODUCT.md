@@ -264,7 +264,7 @@ The admin UI (`web/admin`) is embedded in and served by the portal at `/admin/*`
 | Egress | mode and rules, served to the egress proxy on loopback |
 | Activity | request log, egress audit, VM events |
 
-Policies edited in the admin UI are runtime state in `gateway.db` (keys, models, hosted tools, egress) and `portal.db` (agents). Nix options set their initial values only. Agent and model changes apply on the tenant's next bind.
+The request log, egress audit and VM events endpoints take an optional `since` in unix seconds and return the rows at or after it, which is how Activity's time range filters; **All time** omits it. Policies edited in the admin UI are runtime state in `gateway.db` (keys, models, hosted tools, egress) and `portal.db` (agents). Nix options set their initial values only. Agent and model changes apply on the tenant's next bind.
 
 ### 6.1 Egress proxy
 

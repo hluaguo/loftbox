@@ -1,4 +1,4 @@
-import { InlineAmount } from "../edit.tsx"
+import { InlineAmount, InlineRemove } from "../edit.tsx"
 import { budget, spend, tenantLabel, tokens } from "../format.ts"
 import { gatewayHostedTools, hostedToolLabel } from "../hosted-tools.ts"
 import type { AdminApi, GatewayDefaults, GatewayKey, GatewayModel, HostedToolPrices, ModelPrice, TenantRow } from "../http.ts"
@@ -100,6 +100,16 @@ export function ModelsPage(props: { api: AdminApi }) {
     replaceModel(saved)
   }
 
+  const removePrice = async (model: GatewayModel) => {
+    await api.deletePrice(model.id)
+    setModels(await api.gatewayModels())
+  }
+
+  const removeTool = async (tool: string) => {
+    await api.deleteHostedTool(tool)
+    setPrices(await api.hostedTools())
+  }
+
   const replaceKey = (saved: GatewayKey) => {
     setKeys((current) => current.map((key) => (key.tenant === saved.tenant ? saved : key)))
   }
@@ -172,12 +182,27 @@ export function ModelsPage(props: { api: AdminApi }) {
         />
       ),
     },
+    {
+      key: "remove",
+      header: "",
+      align: "end",
+      cell: (model) => (
+        <Show when={model.cost !== undefined}>
+          <InlineRemove
+            label={`Remove the price for ${model.id}`}
+            question={`Remove the price for ${model.id}?`}
+            errorLabel={`Couldn't remove the price for ${model.id}.`}
+            onRemove={() => removePrice(model)}
+          />
+        </Show>
+      ),
+    },
   ]
 
   return (
     <Page title="Models & budgets">
       <Show when={!loadError()} fallback={<LoadFailure message="Couldn't load models and budgets." onRetry={() => void load()} />}>
-        <Show when={models() && defaults()} fallback={<TableSkeleton label="Loading models…" columns={5} />}>
+        <Show when={models() && defaults()} fallback={<TableSkeleton label="Loading models…" columns={6} />}>
           <section
             aria-label="Defaults"
             class="mb-6 grid grid-cols-2 gap-px overflow-hidden rounded-xl border border-line bg-line sm:grid-cols-3"
@@ -195,15 +220,25 @@ export function ModelsPage(props: { api: AdminApi }) {
             <For each={tools()}>
               {(tool) => (
                 <Fact label={hostedToolLabel(tool)}>
-                  <InlineAmount
-                    label={`Price of ${hostedToolLabel(tool)}`}
-                    value={prices()[tool] ?? null}
-                    unset="No price"
-                    format={budget}
-                    errorLabel={`Couldn't save the price of ${hostedToolLabel(tool)}.`}
-                    size="sm"
-                    onSave={(value) => saveTool(tool, value)}
-                  />
+                  <div class="flex flex-wrap items-center gap-2">
+                    <InlineAmount
+                      label={`Price of ${hostedToolLabel(tool)}`}
+                      value={prices()[tool] ?? null}
+                      unset="No price"
+                      format={budget}
+                      errorLabel={`Couldn't save the price of ${hostedToolLabel(tool)}.`}
+                      size="sm"
+                      onSave={(value) => saveTool(tool, value)}
+                    />
+                    <Show when={prices()[tool] !== undefined}>
+                      <InlineRemove
+                        label={`Remove the price for ${hostedToolLabel(tool)}`}
+                        question={`Remove the price for ${hostedToolLabel(tool)}?`}
+                        errorLabel={`Couldn't remove the price for ${hostedToolLabel(tool)}.`}
+                        onRemove={() => removeTool(tool)}
+                      />
+                    </Show>
+                  </div>
                 </Fact>
               )}
             </For>

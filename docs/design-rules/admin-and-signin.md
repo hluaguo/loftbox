@@ -29,9 +29,9 @@ Five pages, fixed, in this order: **Tenants**, **Agents**, **Models & budgets**,
 
 - **Tenants:** the table is name, provider, state dot with a word, slot, last seen, spend of budget. Suspend, resume, stop and delete live in the row's sheet, with delete confirmed in place. Opening a tenant shows a fact strip (VM, slot, spend, budget, last seen) and its actions; an agent's per-tenant overrides are listed on the Agents sheet.
 - **Agents:** a row per installed agent, with its sign-in mode as one segmented control and its tenant policy as the row's sheet. An agent's own policy is the default; a tenant row only appears once it differs.
-- **Models & budgets:** entitled models, prices, hosted tools with prices, default budget and per-tenant overrides. A table with an inline edit per row, not a form per model. Every hosted tool the gateway knows is listed, so one without a price still has a row; the table is `web/admin/src/hosted-tools.ts`, mirroring `AllHostedTools` in `gateway/settings.go`.
+- **Models & budgets:** entitled models, prices, hosted tools with prices, default budget and per-tenant overrides. A table with an inline edit per row, not a form per model. Every hosted tool the gateway knows is listed, so one without a price still has a row; the table is `web/admin/src/hosted-tools.ts`, mirroring `AllHostedTools` in `gateway/settings.go`. A price is removed in place under the row's confirmation, which names the model or tool and offers **Keep** then **Remove**; the page then renders whatever the gateway reports, so a built-in price keeps its row and a hosted tool returns to `No price`.
 - **Egress:** the mode as one segmented control at the top, then the rule table. A new rule is one row added in place, not a dialog.
-- **Activity:** one table with a kind filter (requests, egress, VM events) and a time range. Rows open a sheet with the raw record.
+- **Activity:** one table with a kind filter (requests, egress, VM events) and a time range. Rows open a sheet with the raw record. The range is sent as `since` to the request log, egress audit and VM events endpoints and filtered there; **All time** sends no `since`.
 
 Presentation, in the voice of [DESIGN.md §7](DESIGN.md#7-voice--microcopy):
 
@@ -87,11 +87,12 @@ The rule: show the provider's own sign-in step, not a form of ours.
 | `web/workspace/src/views/sign-in.tsx` | the provider-shaped card above |
 | `PRODUCT.md` §2.1, §6, §7.5 | what each surface does once it exists |
 | `DESIGN.md` §5 | the admin and sign-in shells beside the workspace one |
-| `web/admin/src/pages/models.tsx` (new) | Models & budgets: one table of the catalog with a price per million input and output edited in the cell, a defaults strip for the default budget and every hosted tool's price, and a row's sheet of per-tenant entitlements, budgets and limits saved with `PATCH /keys/{tenant}` |
+| `web/admin/src/pages/models.tsx` (new) | Models & budgets: one table of the catalog with a price per million input and output edited in the cell, a defaults strip for the default budget and every hosted tool's price, a price removed in place under its confirmation, and a row's sheet of per-tenant entitlements, budgets and limits saved with `PATCH /keys/{tenant}` |
 | `web/admin/src/pages/egress.tsx` (new) | Egress: the mode as one segmented control with one sentence below it, the rule table, a new rule added as a row in the table's foot, and removal asked in place with the host named |
-| `web/admin/src/pages/activity.tsx` (new) | Activity: one table for the chosen kind (requests, egress, VM events) behind a kind filter and a time range, each row opening its raw record in a sheet |
-| `web/admin/src/edit.tsx` (new) | `InlineAmount`: the value is a button, activation swaps in an input, Enter saves, Escape cancels, and a failed save keeps the old value with one line |
+| `web/admin/src/pages/activity.tsx` (new) | Activity: one table for the chosen kind (requests, egress, VM events) behind a kind filter and a time range sent as `since`, each row opening its raw record in a sheet |
+| `web/admin/src/edit.tsx` (new) | `InlineAmount`: the value is a button, activation swaps in an input, Enter saves, Escape cancels, and a failed save keeps the old value with one line. `InlineRemove`: Keep then Remove under a question that names the price |
 | `web/admin/src/hosted-tools.ts` (new) | the gateway's hosted-tool enum and labels in one table, so the defaults strip lists every tool with a price or `No price` |
 | `web/admin/src/table.tsx` | an optional foot row for the in-place egress rule, and an open button only on the pages where a row opens a sheet |
-| `web/admin/src/shell.tsx`, `app.tsx`, `http.ts` | the three rail rows route, and the gateway and activity APIs behind them |
+| `web/admin/src/shell.tsx`, `app.tsx`, `http.ts` | the three rail rows route, and the gateway and activity APIs behind them, including price removal and the activity `since` |
+| `gateway/control.go`, `gateway/store.go`, `internal/host/portal/admin.go`, `internal/host/portal/store.go` | an optional `since` in unix seconds on the request log, egress audit and VM events, so Activity's range filters at the source |
 | `PRODUCT.md` §2.1, §6 | the five pages that are built |

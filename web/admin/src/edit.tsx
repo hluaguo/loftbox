@@ -105,3 +105,63 @@ export function InlineAmount(props: {
     </span>
   )
 }
+
+export function InlineRemove(props: {
+  label: string
+  question: string
+  errorLabel: string
+  onRemove: () => Promise<void>
+}) {
+  const [confirming, setConfirming] = createSignal(false)
+  const [pending, setPending] = createSignal(false)
+  const [failed, setFailed] = createSignal(false)
+
+  const remove = async () => {
+    setPending(true)
+    setFailed(false)
+    try {
+      await props.onRemove()
+      setConfirming(false)
+    } catch {
+      setFailed(true)
+    } finally {
+      setPending(false)
+    }
+  }
+
+  return (
+    <span class="inline-flex flex-col gap-0.5">
+      <Show
+        when={confirming()}
+        fallback={
+          <Button
+            size="xs"
+            variant="ghost"
+            aria-label={props.label}
+            onClick={() => {
+              setFailed(false)
+              setConfirming(true)
+            }}
+          >
+            Remove
+          </Button>
+        }
+      >
+        <span class="inline-flex flex-wrap items-center gap-2">
+          <span class="text-xs text-ink">{props.question}</span>
+          <Button size="xs" variant="ghost" disabled={pending()} onClick={() => setConfirming(false)}>
+            Keep
+          </Button>
+          <Button size="xs" variant="danger" disabled={pending()} onClick={() => void remove()}>
+            Remove
+          </Button>
+        </span>
+      </Show>
+      <Show when={failed()}>
+        <span role="alert" class="text-xs text-danger">
+          {props.errorLabel}
+        </span>
+      </Show>
+    </span>
+  )
+}

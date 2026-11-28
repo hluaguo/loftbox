@@ -246,3 +246,107 @@ test("a failed entitlement change leaves the tenant off and says so once", async
   expect(within(sheet).getAllByText("Couldn't change the models for acme.").length).toBe(1)
   expect(within(sheet).getByRole("checkbox", { name: "acme may use claude-sonnet-4" }).getAttribute("aria-checked")).toBe("false")
 })
+
+test("removing a model price asks first and drops a row the override alone created", async () => {
+  const state = freshState()
+  state.models = [
+    gatewayModel(),
+    gatewayModel({
+      id: "gpt-4o",
+      provider: "OpenAI",
+      api: "openai-completions",
+      baseUrl: "https://api.openai.com/v1",
+    }),
+  ]
+  const server = modelsServer(state, (request) => {
+    if (request.url === "/api/admin/gateway/prices/claude-sonnet-4" && request.method === "DELETE") {
+      state.models = state.models.filter((model) => model.id !== "claude-sonnet-4")
+      return { status: 204 }
+    }
+    return undefined
+  })
+  render(() => <App api={server.api} />)
+  const table = await screen.findByRole("table", { name: "Models" })
+  expect(within(table).getByRole("button", { name: "Remove the price for claude-sonnet-4" })).toBeTruthy()
+  const removes = () => server.calls.filter((call) => call.method === "DELETE").length
+
+  screen.getByRole("button", { name: "Remove the price for claude-sonnet-4" }).click()
+  expect(await screen.findByText("Remove the price for claude-sonnet-4?")).toBeTruthy()
+  expect(removes()).toBe(0)
+  screen.getByRole("button", { name: "Keep" }).click()
+  await waitFor(() => expect(screen.queryByText("Remove the price for claude-sonnet-4?")).toBeNull())
+  expect(removes()).toBe(0)
+
+  screen.getByRole("button", { name: "Remove the price for claude-sonnet-4" }).click()
+  expect(await screen.findByText("Remove the price for claude-sonnet-4?")).toBeTruthy()
+  screen.getByRole("button", { name: "Remove" }).click()
+  await waitFor(() => {
+    expect(server.calls.some((call) => call.method === "DELETE" && call.url === "/api/admin/gateway/prices/claude-sonnet-4")).toBe(true)
+  })
+  await waitFor(() => expect(screen.queryByRole("button", { name: "Open claude-sonnet-4" })).toBeNull())
+  expect(screen.getByRole("button", { name: "Open gpt-4o" })).toBeTruthy()
+  expect(server.calls.filter((call) => call.method === "GET" && call.url === "/api/admin/gateway/models").length).toBeGreaterThan(1)
+})
+
+test("a model with a built-in price keeps its row at the price the gateway reports", async () => {
+  const state = freshState()
+  state.models = [gatewayModel({ cost: { input: 5, output: 20, cacheRead: 0.5, cacheWrite: 5 } })]
+  const server = modelsServer(state, (request) => {
+    if (request.url === "/api/admin/gateway/prices/claude-sonnet-4" && request.method === "DELETE") {
+      state.models = [gatewayModel({ cost: { input: 2.5, output: 10, cacheRead: 0.25, cacheWrite: 2.5 } })]
+      return { status: 204 }
+    }
+    return undefined
+  })
+  render(() => <App api={server.api} />)
+  const table = await screen.findByRole("table", { name: "Models" })
+  expect(within(table).getByText("$5")).toBeTruthy()
+
+  screen.getByRole("button", { name: "Remove the price for claude-sonnet-4" }).click()
+  expect(await screen.findByText("Remove the price for claude-sonnet-4?")).toBeTruthy()
+  screen.getByRole("button", { name: "Remove" }).click()
+  await waitFor(() => {
+    expect(server.calls.some((call) => call.method === "DELETE" && call.url === "/api/admin/gateway/prices/claude-sonnet-4")).toBe(true)
+  })
+  await waitFor(() => expect(within(table).getByText("$2.5")).toBeTruthy())
+  expect(within(table).getByRole("button", { name: "Remove the price for claude-sonnet-4" })).toBeTruthy()
+  expect(screen.getByRole("button", { name: "Open claude-sonnet-4" })).toBeTruthy()
+  expect(screen.queryByText("Remove the price for claude-sonnet-4?")).toBeNull()
+})
+
+test("removing a hosted tool price asks first and leaves the tool with No price", async () => {
+  const state = freshState()
+  const server = modelsServer(state, (request) => {
+    if (request.url === "/api/admin/gateway/hosted-tools/web_search" && request.method === "DELETE") {
+      state.tools = {}
+      return { status: 204 }
+    }
+    return undefined
+  })
+  render(() => <App api={server.api} />)
+  await screen.findByRole("table", { name: "Models" })
+  const defaults = screen.getByRole("region", { name: "Defaults" })
+  expect(within(defaults).getByText("$0.01")).toBeTruthy()
+  expect(within(defaults).getAllByText("No price").length).toBe(4)
+  const removes = () => server.calls.filter((call) => call.method === "DELETE").length
+
+  screen.getByRole("button", { name: "Remove the price for Web search" }).click()
+  expect(await screen.findByText("Remove the price for Web search?")).toBeTruthy()
+  expect(removes()).toBe(0)
+  screen.getByRole("button", { name: "Keep" }).click()
+  await waitFor(() => expect(screen.queryByText("Remove the price for Web search?")).toBeNull())
+  expect(removes()).toBe(0)
+
+  screen.getByRole("button", { name: "Remove the price for Web search" }).click()
+  expect(await screen.findByText("Remove the price for Web search?")).toBeTruthy()
+  screen.getByRole("button", { name: "Remove" }).click()
+  await waitFor(() => {
+    expect(
+      server.calls.some((call) => call.method === "DELETE" && call.url === "/api/admin/gateway/hosted-tools/web_search"),
+    ).toBe(true)
+  })
+  await waitFor(() => expect(within(defaults).getAllByText("No price").length).toBe(5))
+  expect(within(defaults).getByText("Web search")).toBeTruthy()
+  expect(within(defaults).queryByText("$0.01")).toBeNull()
+  expect(server.calls.filter((call) => call.method === "GET" && call.url === "/api/admin/gateway/hosted-tools").length).toBeGreaterThan(1)
+})

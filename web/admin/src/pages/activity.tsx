@@ -57,34 +57,39 @@ export function ActivityPage(props: { api: AdminApi }) {
   const [range, setRange] = createSignal("24h")
   const [selected, setSelected] = createSignal<Entry | null>(null)
 
-  const load = async () => {
+  const sinceFor = (value: string): number | undefined => {
+    const span = rangeMs[value]
+    return span === undefined ? undefined : Math.floor((Date.now() - span) / 1000)
+  }
+
+  let generation = 0
+
+  const load = async (value: string) => {
+    const current = ++generation
+    const since = sinceFor(value)
     try {
       const [requestList, auditList, eventList] = await Promise.all([
-        api.requests(),
-        api.egressAudit(),
-        api.events(),
+        api.requests(since),
+        api.egressAudit(since),
+        api.events(since),
       ])
+      if (current !== generation) return
       setRequests(requestList)
       setAudit(auditList)
       setEvents(eventList)
       setLoaded(true)
       setLoadError(false)
     } catch {
+      if (current !== generation) return
       setLoadError(true)
     }
   }
-  void load()
+  void load(range())
 
-  const within = (ts: string) => {
-    const span = rangeMs[range()]
-    if (span === undefined) return true
-    const at = Date.parse(ts)
-    return Number.isFinite(at) && Date.now() - at <= span
+  const chooseRange = (value: string) => {
+    setRange(value)
+    void load(value)
   }
-
-  const visibleRequests = () => requests().filter((request) => within(request.ts))
-  const visibleAudit = () => audit().filter((line) => within(line.ts))
-  const visibleEvents = () => events().filter((event) => within(event.ts))
 
   const emptyMessage = () => {
     const subject = kind() === "requests" ? "No requests" : kind() === "egress" ? "No egress decisions" : "No VM events"
@@ -137,7 +142,7 @@ export function ActivityPage(props: { api: AdminApi }) {
 
   return (
     <Page title="Activity">
-      <Show when={!loadError()} fallback={<LoadFailure message="Couldn't load activity." onRetry={() => void load()} />}>
+      <Show when={!loadError()} fallback={<LoadFailure message="Couldn't load activity." onRetry={() => void load(range())} />}>
         <Show when={loaded()} fallback={<TableSkeleton label="Loading activity…" columns={5} />}>
           <div class="mb-4 flex flex-wrap items-center gap-2">
             <Segmented
@@ -149,15 +154,15 @@ export function ActivityPage(props: { api: AdminApi }) {
                 if (value === "requests" || value === "egress" || value === "events") setKind(value)
               }}
             />
-            <ChoiceSelect label="Time range" items={ranges} value={range()} onValueChange={setRange} />
+            <ChoiceSelect label="Time range" items={ranges} value={range()} onValueChange={chooseRange} />
           </div>
           <Show
             when={
               kind() === "requests"
-                ? visibleRequests().length > 0
+                ? requests().length > 0
                 : kind() === "egress"
-                  ? visibleAudit().length > 0
-                  : visibleEvents().length > 0
+                  ? audit().length > 0
+                  : events().length > 0
             }
             fallback={<Empty icon="listChecks" message={emptyMessage()} />}
           >
@@ -165,7 +170,7 @@ export function ActivityPage(props: { api: AdminApi }) {
               <DataTable
                 label="Requests"
                 columns={requestColumns}
-                rows={visibleRequests()}
+                rows={requests()}
                 rowKey={(row) => row.id}
                 openLabel={(row) => `Open ${row.model}`}
                 onOpen={(row) => open({ kind: "requests", record: row })}
@@ -176,7 +181,7 @@ export function ActivityPage(props: { api: AdminApi }) {
               <DataTable
                 label="Egress decisions"
                 columns={auditColumns}
-                rows={visibleAudit()}
+                rows={audit()}
                 rowKey={(row) => `${row.ts} ${row.host} ${row.port}`}
                 openLabel={(row) => `Open ${row.host}`}
                 onOpen={(row) => open({ kind: "egress", record: row })}
@@ -187,7 +192,7 @@ export function ActivityPage(props: { api: AdminApi }) {
               <DataTable
                 label="VM events"
                 columns={eventColumns}
-                rows={visibleEvents()}
+                rows={events()}
                 rowKey={(row) => `${row.ts} ${row.kind} ${row.detail}`}
                 openLabel={(row) => `Open ${row.kind}`}
                 onOpen={(row) => open({ kind: "events", record: row })}

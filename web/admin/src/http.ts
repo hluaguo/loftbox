@@ -170,6 +170,10 @@ function encoded(value: string): string {
   return encodeURIComponent(value)
 }
 
+function sinceQuery(since?: number): string {
+  return since === undefined ? "" : `?since=${since}`
+}
+
 export function createAdminApi(options?: ApiOptions) {
   return {
     me: () => requestJson<AdminMe>("/api/me", {}, options),
@@ -230,9 +234,17 @@ export function createAdminApi(options?: ApiOptions) {
         { method: "PUT", body: JSON.stringify(policy) },
         options,
       ),
-    requests: () => requestJson<GatewayRequest[]>("/api/admin/gateway/requests", {}, options),
-    egressAudit: () => requestJson<EgressAuditLine[]>("/api/admin/egress-audit", {}, options),
-    events: () => requestJson<VmEvent[]>("/api/admin/events", {}, options),
+    requests: (since?: number) =>
+      requestJson<GatewayRequest[]>(`/api/admin/gateway/requests${sinceQuery(since)}`, {}, options),
+    egressAudit: (since?: number) =>
+      requestJson<EgressAuditLine[]>(`/api/admin/egress-audit${sinceQuery(since)}`, {}, options),
+    events: (since?: number) => requestJson<VmEvent[]>(`/api/admin/events${sinceQuery(since)}`, {}, options),
+    deletePrice: async (model: string) => {
+      await request(`/api/admin/gateway/prices/${encoded(model)}`, { method: "DELETE" }, options)
+    },
+    deleteHostedTool: async (tool: string) => {
+      await request(`/api/admin/gateway/hosted-tools/${encoded(tool)}`, { method: "DELETE" }, options)
+    },
   }
 }
 
