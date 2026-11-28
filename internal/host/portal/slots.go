@@ -131,8 +131,24 @@ func (l layout) checkSlotShare(s addr.Slot, gid int) error {
 	if !ok {
 		return fmt.Errorf("slot %d share %s: no ownership to check", int(s), path)
 	}
-	if !info.IsDir() || info.Mode().Perm() != 0o770 || info.Mode()&os.ModeSetgid == 0 || int(st.Gid) != gid {
-		return fmt.Errorf("slot %d share %s is %v with gid %d, but it must be a directory 2770 owned by group %s, which systemd-tmpfiles creates for every slot in services.loftbox.capacity", int(s), path, info.Mode(), st.Gid, slotGroup(s))
+	if !info.IsDir() || info.Mode().Perm() != 0o770 || int(st.Gid) != gid {
+		return fmt.Errorf("slot %d share %s is %v with gid %d, but it must be a directory 0770 owned by group %s, which systemd-tmpfiles creates for every slot in services.loftbox.capacity", int(s), path, info.Mode(), st.Gid, slotGroup(s))
+	}
+	return nil
+}
+
+func (l layout) checkShareFiles(s addr.Slot, gid int) error {
+	dir := l.slotConfig(s)
+	for _, name := range []string{"identity.json", "models.json", "agents.json", "gateway.env", "loftd.key"} {
+		path := filepath.Join(dir, name)
+		info, err := os.Lstat(path)
+		if err != nil {
+			return fmt.Errorf("slot %d share file: %w", int(s), err)
+		}
+		st, ok := info.Sys().(*syscall.Stat_t)
+		if !ok || int(st.Gid) != gid {
+			return fmt.Errorf("slot %d share file %s is not in group %s: the share lost its setgid bit, so systemd-tmpfiles has not recreated %s since the last NixOS switch", int(s), path, slotGroup(s), dir)
+		}
 	}
 	return nil
 }

@@ -385,6 +385,9 @@ func (m *manager) bindLocked(ctx context.Context, t Tenant, s addr.Slot, v *vm) 
 	if err := m.layout.writeConfig(t, s, gatewayKey, loftdKey, terminalToken, models, defaultAgent, agents); err != nil {
 		return err
 	}
+	if err := m.layout.checkShareFiles(s, gid); err != nil {
+		return err
+	}
 	if err := m.layout.link(s, t.ID); err != nil {
 		return err
 	}

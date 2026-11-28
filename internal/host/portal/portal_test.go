@@ -293,7 +293,7 @@ func newEnv(t *testing.T, capacity int, mutate ...func(*portal.ProviderConfig)) 
 		if err := os.MkdirAll(share, 0o770); err != nil {
 			t.Fatal(err)
 		}
-		if err := os.Chmod(share, 0o770|os.ModeSetgid); err != nil {
+		if err := os.Chmod(share, 0o770); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -996,8 +996,8 @@ func TestStoppedTenantClearsTheSlotShare(t *testing.T) {
 			t.Fatalf("%s is %o: the setgid share gives it to the slot's group at 0640", name, perm)
 		}
 	}
-	if info, err := os.Stat(share); err != nil || info.Mode().Perm() != 0o770 || info.Mode()&os.ModeSetgid == 0 {
-		t.Fatalf("share directory is not 2770: %v", err)
+	if info, err := os.Stat(share); err != nil || info.Mode().Perm() != 0o770 {
+		t.Fatalf("share directory is not 0770: %v", err)
 	}
 	if data, err := os.ReadFile(policy); err != nil || !strings.Contains(string(data), string(id)) {
 		t.Fatalf("slot policy: %v %s", err, data)
@@ -1033,7 +1033,7 @@ func TestBindRefusesAShareDirectoryItDoesNotOwn(t *testing.T) {
 		t.Fatalf("wake: %d %s", resp.StatusCode, body)
 	}
 	eventually(t, "a refused bind", func() bool { return e.vmState(b).State == portal.Failed })
-	if reason := e.vmState(b).Reason; !strings.Contains(reason, "2770") {
+	if reason := e.vmState(b).Reason; !strings.Contains(reason, "0770") {
 		t.Fatalf("refusal reason: %q", reason)
 	}
 	if entries, err := os.ReadDir(share); err != nil || len(entries) != 0 {
