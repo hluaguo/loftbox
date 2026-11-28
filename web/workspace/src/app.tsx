@@ -9,6 +9,7 @@ import { useWorkspaceLayout } from "@loftbox/shared/ui/layout"
 import { SplitView } from "@loftbox/shared/ui/split"
 import { StubNotice } from "@loftbox/shared/ui/stub-notice"
 import { Button as BaseButton } from "@ui-sdk/solid/button"
+import { Dialog, DialogBackdrop, DialogContent, DialogTitle } from "@ui-sdk/solid/dialog"
 import { createMemo, createSignal, createStore, Show } from "solid-js"
 import { useLoftd } from "./loftd-context.ts"
 import { needsYouReason, statusOf, vaultNeedsYou } from "./state/workspace.ts"
@@ -107,10 +108,7 @@ export function App() {
 
   const delayedPhase = useDelayedValue(() => state.phase, (phase) => phase === "live" || phase === "connecting", 3000, 400)
 
-  const closeDrawer = () => {
-    setDrawerOpen(false)
-    tasksButton?.focus()
-  }
+  const closeDrawer = () => setDrawerOpen(false)
   const closeSide = () => toggleSide(false)
   const closeView = (restoreFocus: boolean) => {
     if (!view()) return
@@ -136,10 +134,10 @@ export function App() {
   }
 
   useDocumentEvent("keydown", (event) => {
-    if (event.key !== "Escape") return
-    if (drawerOpen()) closeDrawer()
-    else if (sideOpen() && layout().sideMode === "sheet") closeSide()
-    else if (view()) queueMicrotask(() => {
+    if (event.key !== "Escape" || event.defaultPrevented) return
+    if (drawerOpen() || (sideOpen() && layout().sideMode === "sheet")) return
+    if (!view()) return
+    queueMicrotask(() => {
       if (!event.defaultPrevented) closeView(true)
     })
   })
@@ -402,9 +400,12 @@ export function App() {
               <Badge>{agentLabel()}</Badge>
             </Show>
             <StubNotice stubs={stubsOf(loftd)} />
-            <Show when={!sideOpen()}>
-              <IconButton icon="panelRight" label="Show desktop and files" size="sm" onClick={() => toggleSide(true)} />
-            </Show>
+            <IconButton
+              icon="panelRight"
+              label={sideOpen() ? "Hide desktop and files" : "Show desktop and files"}
+              size="sm"
+              onClick={() => toggleSide(!sideOpen())}
+            />
           </>
         }
       />
@@ -452,39 +453,35 @@ export function App() {
   )
 
   const sheet = (
-    <>
-      <Show when={sideOpen()}>
-        <button
-          type="button"
-          aria-label="Close workspace panel"
-          class="fixed inset-0 z-30 bg-scrim"
-          onClick={() => closeSide()}
-        />
-      </Show>
-      <div
-        class={cls(
-          "fixed inset-y-0 end-0 z-40 flex w-[min(92vw,28rem)] flex-col border-s border-line bg-surface",
-          !sideOpen() && "hidden",
-        )}
-        inert={!sideOpen()}
+    <Dialog open={sideOpen()} onOpenChange={(open) => toggleSide(open)}>
+      <DialogBackdrop class="fixed inset-0 z-30 bg-scrim" />
+      <DialogContent
+        keepMounted
+        class="fixed inset-y-0 end-0 start-auto z-40 m-0 flex w-[min(92vw,28rem)] flex-col border-s border-line bg-surface"
       >
+        <DialogTitle class="sr-only">Workspace panel</DialogTitle>
         {sidePane()}
-      </div>
-    </>
+      </DialogContent>
+    </Dialog>
+  )
+
+  const tasksDrawer = (
+    <Dialog open={drawerOpen()} onOpenChange={(open) => setDrawerOpen(open)}>
+      <DialogBackdrop class="fixed inset-0 z-30 bg-scrim" />
+      <DialogContent class="fixed inset-y-0 start-0 end-auto z-40 m-0 flex w-64 flex-col border-e border-line bg-sunken">
+        <DialogTitle class="sr-only">Tasks</DialogTitle>
+        {sidebar((id) => {
+          openTask(id)
+          setDrawerOpen(false)
+        })}
+      </DialogContent>
+    </Dialog>
   )
 
   return (
     <div class="flex h-full bg-canvas">
       <Show when={layout().railMode === "inline"}>{sidebar(openTask)}</Show>
-      <Show when={layout().railMode === "drawer" && drawerOpen()}>
-        <button type="button" aria-label="Close tasks" class="fixed inset-0 z-30 bg-scrim" onClick={() => closeDrawer()} />
-        <div class="fixed inset-y-0 start-0 z-40 flex w-64 flex-col border-e border-line bg-sunken">
-          {sidebar((id) => {
-            openTask(id)
-            closeDrawer()
-          })}
-        </div>
-      </Show>
+      <Show when={layout().railMode === "drawer"}>{tasksDrawer}</Show>
       <Show
         when={layout().sideMode === "inline"}
         fallback={
