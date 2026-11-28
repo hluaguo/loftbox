@@ -7,7 +7,7 @@
 | Command | Does |
 |---|---|
 | `lint [--only go\|web]` | `loftbox-vet`, `loft-oxlint`, typecheck of `agent/`, `web/portal`, `web/admin` and `web/workspace`; `--only go` is vet only, `--only web` is oxlint and typechecks ([lint.md](lint.md)) |
-| `check [--fast] [host [-real]]` | Everything in [verification.md](verification.md); `--fast` stops before the pi-ai pin, gateway e2e and Nix checks |
+| `check [--fast] [host [-real]]` | Everything in [verification.md](verification.md); `--fast` stops before the pi-ai pin and gateway e2e, builds `.#loftbox-vet` when Nix is present, and skips the rest of the Nix checks |
 | `test <go package\|app>...` | run `go test -p 1` for a Go package, or `pnpm test` for `agent`, `portal`, `admin` or `workspace`; each target prints its own timing |
 | `gen prices -from <pi-ai dir> [-check]` | regenerate `gateway/prices.json`, or verify it matches the pinned pi-ai |
 | `slots [-n N]` | print the slot table (TAP name, host and guest IP, MAC, hostfwd) for N slots |

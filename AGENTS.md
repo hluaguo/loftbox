@@ -41,7 +41,7 @@ This file is the entry point: the project in one screen, the rules that bite, an
 go build -o .lab/bin/loftdev ./cmd/loftdev
 .lab/bin/loftdev lint                 # loftbox-vet, loft-oxlint, typecheck agent/, web/portal, web/admin, web/workspace; --only go|web for one half
 .lab/bin/loftdev check                # lint, rule self-tests, go test -p 1, agent and web tests, pi-ai pin, gateway e2e, nix checks
-.lab/bin/loftdev check --fast         # same through the app tests; skips pi-ai pin, gateway e2e and nix checks
+.lab/bin/loftdev check --fast         # same through the app tests, plus .#loftbox-vet when nix is on PATH; skips pi-ai pin, gateway e2e and full nix checks
 .lab/bin/loftdev test <go pkg|app>... # go test -p 1 or pnpm test for agent, portal, admin or workspace
 .lab/bin/loftdev up | status | ssh <cmd> | down   # dev host VM (nixos qemu-vm, examples/dev.nix)
 .lab/bin/loftdev gen prices -from <pi-ai dir> [-check]

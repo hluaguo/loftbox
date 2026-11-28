@@ -10,7 +10,7 @@ Run it before finishing any change. It does not touch KVM. CI runs the two lint 
 
 ## `loftdev check --fast`
 
-Runs `lint --only go`, `lint --only web`, the lint rule self-tests, `go test -p 1 ./...` and the four app test suites, then stops. It prints the steps it skipped and why: the pi-ai pin, the gateway end-to-end test and the Nix checks. Use it while iterating; the full `loftdev check` is still the one that proves a change is ready.
+Runs `lint --only go`, `lint --only web`, the lint rule self-tests, `go test -p 1 ./...` and the four app test suites, then stops. When Nix is on `PATH` it also runs `nix build .#loftbox-vet --no-link`, which proves the vet `vendorHash` and the lint module's dependency set ([nix.md](nix.md)). It prints the steps it skipped and why: the pi-ai pin, the gateway end-to-end test and the rest of the Nix checks. Use it while iterating; the full `loftdev check` is still the one that proves a change is ready.
 
 ## `loftdev check host`
 

@@ -16,9 +16,10 @@ The incident behind it: several agents ran `loftdev lint` at once, `loftbox-vet`
 | 6 | Help was a usage dump. `--help` was an error, and flag commands ended with `flag: help requested`. | Before: `loftdev --help` printed the 12 usage lines and exited 2; `lint --help` exited 1 with one line; `deploy --help` printed flag defaults then `loftdev: flag: help requested`. | Landed: `loftdev help`, `--help` and `-h` exit 0; every command has a purpose line, and `loftdev help <command>` shows one. | M | `cmd/loftdev/main.go` |
 | 7 | `status` and `ssh` said what was wrong, not what to do. | A stopped VM printed `dev VM: stopped` and exited 0; `ssh` said `dev VM is not running`; an unhealthy portal returned a bare `portal: dial tcp … connection refused`. None named `loftdev up` or `.lab/dev/vm.log`. | Landed: `dev VM: stopped (run loftdev up)`, `dev VM is not running (run loftdev up)`, and a dead portal points at the log and `loftdev down && loftdev up`. | S | `cmd/loftdev/devvm.go` |
 | 8 | A fresh checkout has no toolchain on `PATH`, and the docs start at `go build`. | `which go` fails outside the dev shell; `nix develop -c true` costs 0.45 s and 287 MB, so re-entry is not the problem. Fresh worktree has no `node_modules`; `pnpmInstalled` probes each package, so the first lint can run an install in `agent/`, `lint/oxlint/` and each `web/` app. One `pnpm --dir web install` would serve all web apps because they are one workspace. | Say `nix develop` first, then build once into `.lab/bin/loftdev`. Use `lint --only` inside the shell. Key the web install on `web/node_modules` once instead of probing each app. | S | `docs/infra/devex.md`, `README.md` (next round), `cmd/loftdev/lint.go` |
-| 9 | No package-scoped Go test verb; `check --fast` did not exist. | `loftdev check` was all or nothing; a Go package change still needed the full Nix and gateway tail. `loftdev test gateway` now runs in 0.14 s and prints `== go test ./gateway` / `go test ./gateway: 140ms` / `== test total: 140ms`. | Landed: `loftdev test <go package|app>...` runs each target alone with `go test -p 1` or `pnpm test`; `loftdev check --fast` runs lint both halves, the lint self-tests, `go test -p 1 ./...` and the four app suites, and prints the three skipped steps. | S | `cmd/loftdev/test.go`, `cmd/loftdev/check.go`, `cmd/loftdev/main.go` |
+| 9 | No package-scoped Go test verb; `check --fast` did not exist. | `loftdev check` was all or nothing; a Go package change still needed the full Nix and gateway tail. `loftdev test gateway` now runs in 0.14 s and prints `== go test ./gateway` / `go test ./gateway: 140ms` / `== test total: 140ms`. | Landed: `loftdev test <go package|app>...` runs each target alone with `go test -p 1` or `pnpm test`; `loftdev check --fast` runs lint both halves, the lint self-tests, `go test -p 1 ./...`, the four app suites, and `nix build .#loftbox-vet --no-link` when Nix is on `PATH`, then prints the three skipped steps. | S | `cmd/loftdev/test.go`, `cmd/loftdev/check.go`, `cmd/loftdev/main.go` |
 | 10 | No hard memory ceiling for one step; GOMEMLIMIT is soft. | 512 MiB GOMEMLIMIT still peaked at 1.14 GB on seven packages. A per-step timeout would not have prevented the OOM; it would only have killed a slow run. | Run the check in a cgroup with `MemoryMax`, or cap the runner, once CI exists. Keep one full run per host until then. | L | `cmd/loftdev` plus CI |
 | 11 | `web/` docs and `AGENTS.md` claim lint covers less than it does. | The code typechecks and tests `agent`, `web/portal`, `web/admin`, `web/workspace`; three docs said `agent` plus `web/workspace` only, and `tooling.md` said lint skips `web/`. | Corrected this round. | S | `AGENTS.md`, `docs/infra/{tooling,lint,verification}.md` |
+| 12 | A new import under `lint/` can leave `loftbox-vet`'s `vendorHash` stale, breaking every Go derivation. | `e129e8a` added `honnef.co/go/tools/lintcmd/*`; `nix build .#loftd` then failed at base with `cannot find module providing package honnef.co/go/tools/lintcmd/cache: import lookup disabled by -mod=vendor`. | Fixed the hash; `check --fast` now builds `.#loftbox-vet` when Nix is on `PATH`, and `docs/infra/nix.md` names that derivation as the proof. | S | `nix/packages/loftbox-vet.nix`, `cmd/loftdev/check.go`, `docs/infra/nix.md` |
 
 ## What one full run costs
 
@@ -37,6 +38,9 @@ Measured on this checkout, one process at a time, with a warm Go build cache:
 | `loftbox-vet -sandbox -C` on the main module | 11.7 s | 810 MB | batch 4 |
 | `loftbox-vet -sandbox -C` on the lint module | 8.6 s | 238 MB | batch 4 |
 | full `loftdev lint --only go` | 15.2 s | 938 MB | batch 4, final run, exit 0 |
+| `nix build .#loftbox-vet --no-link` | 20.2 s | 280 MB | proves the vet `vendorHash` and imports |
+| `nix build .#loftd --no-link` | 33.9 s | 306 MB | includes the vet derivation |
+| `nix build .#loftbox --no-link` | 34.2 s | 312 MB | includes the vet derivation |
 
 The full run is the useful number: one vet process now peaks at about 938 MB over both modules and finishes in 15 s with a warm build cache. The runner loads one package's syntax at a time and reads dependencies from export data and cached facts, so package count no longer drives peak RSS; the heaviest single package (here `gateway`, which imports sqlite) does. The batch size changes how many roots each graph load carries, not how many packages are analysed at once.
 
@@ -47,10 +51,10 @@ The full run is the useful number: one vet process now peaks at about 938 MB ove
 ```bash
 loftdev test ./gateway internal/shared/addr   # two Go packages, one after another
 loftdev test workspace                        # web/workspace pnpm test
-loftdev check --fast                          # lint, self-tests, Go tests, app tests
+loftdev check --fast                          # lint, self-tests, Go tests, app tests, vet derivation
 ```
 
-`check --fast` prints the three skipped steps with their reasons: the pi-ai pin, the gateway end-to-end test and the Nix checks. It is for iteration; the full `loftdev check` is still the pre-finish gate.
+`check --fast` builds `.#loftbox-vet` when Nix is on `PATH`, which proves the vet dependency set and its `vendorHash`, then prints the skipped steps: the pi-ai pin, the gateway end-to-end test, and the rest of the Nix checks. Without Nix it says so and continues. It is for iteration; the full `loftdev check` is still the pre-finish gate.
 
 ## What one worker may safely run at once
 
@@ -73,4 +77,4 @@ This host has 15 GB, with 8 GB already used by agents and 7 GB available at audi
 
 ## Measurements skipped
 
-This round did not run `loftdev check`, `loftdev check --fast` (its parser and skip lines are unit-tested), `go test ./...`, `go test -race ./...`, any `nix build`, a guest boot, a real provider, full oxlint, full typecheck, `pnpm install`, or the gateway e2e. The workflow was not run, only parsed. The checks that were run: the final `loftdev lint --only go` above, `loftdev test ./gateway internal/shared/addr`, the `-sandbox` module measurements, `go test ./cmd/loftdev/...`, `go test ./cmd/loftbox-vet/`, `go vet` on the changed packages, and `go build`. GNU `time` reports the largest process, not the sum; the runner is serial, so that is the number that matters.
+The Nix builds above were run one at a time and are the proof that every Go derivation accepts the vet dependency set. `loftdev check`, `loftdev check --fast` (its parser and skip lines are unit-tested), `go test ./...`, `go test -race ./...`, a guest boot, a real provider, full oxlint, full typecheck, `pnpm install`, and the gateway e2e were not run. The workflow was not run, only parsed. The other checks that were run: the final `loftdev lint --only go` above, `loftdev test ./gateway internal/shared/addr`, the `-sandbox` module measurements, `go test ./cmd/loftdev/...`, `go test ./cmd/loftbox-vet/`, `go vet` on the changed packages, and `go build`. GNU `time` reports the largest process, not the sum; the runner is serial, so that is the number that matters.

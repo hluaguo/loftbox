@@ -29,7 +29,7 @@ The other derivations:
 - `loft-agent.nix` fetches pnpm deps (`fetcherVersion = 5`), runs `pnpm typecheck` in `buildPhase`, `pnpm test` in `checkPhase`, and installs with `pnpm install --prod --offline`, wrapped around Node with `--disable-warning=ExperimentalWarning` and `NODE_ENV=production`.
 - `loft-oxlint.nix` carries the oxlint JS plugins, pinned so its hash is platform independent (`supportedArchitectures`).
 - `cua-computer-server.nix` pins the Python service the guest runs on loopback.
-- `loftbox-vet.nix` builds the analyzer binary used by `loftdev lint` and by every Go derivation's `checkPhase`.
+- `loftbox-vet.nix` builds the analyzer binary used by `loftdev lint` and by every Go derivation's `checkPhase`. `.#loftbox-vet` (the same derivation as `checks.<system>.loftbox-vet`) is the one that proves the vet dependency set: its `vendorHash` covers every import under `lint/`, including `honnef.co/go/tools/lintcmd/*`, and every Go derivation depends on it. `loftdev check --fast` builds it with `nix build .#loftbox-vet --no-link` when Nix is on `PATH`; the full check reaches it through `checks.<system>`.
 
 pnpm is pinned to 12.9.0 in each `packageManager`, matching nixpkgs `pnpm_12`; a newer global pnpm switches to the pinned one by itself. Lockfiles record pnpm itself under `packageManagerDependencies`.
 
