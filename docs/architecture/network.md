@@ -21,7 +21,7 @@ Both sites strip `X-Loftbox-*` from client requests first. The portal site proxi
 
 ## Egress proxy
 
-`internal/host/egressproxy`. Per request it resolves the tenant from the local TAP address and `slots/<n>/config/identity.json`, and the identity from `Proxy-Authorization`: `Basic <identity>:<HMAC(egress-identity.key, tenant + "\0" + identity)>`, which the proxy verifies without storing anything. Anything without valid credentials, such as Chromium, is identity `guest`.
+`internal/host/egressproxy`. Per request it resolves the tenant from the local TAP address and `slots/<n>/policy.json`, and the identity from `Proxy-Authorization`: `Basic <identity>:<HMAC(egress-identity.key, tenant + "\0" + identity)>`, which the proxy verifies without storing anything. Anything without valid credentials, such as Chromium, is identity `guest`.
 
 Policy decides in this order: deny `localhost` and single-label hosts, deny internal suffixes, allow an agent's `signInHosts` when that agent is on `user` sign-in, deny the model provider hosts, apply the admin rules (exact host or `*.` wildcard, optionally scoped to one identity), deny IP literals, then fall back to the mode (`denylist` allows, `allowlist` denies). The upstream is resolved by the proxy and refused if it lands in RFC 1918, `100.64.0.0/10`, link-local, loopback or one of the host's own addresses; only ports 80 and 443 are dialled. A `CONNECT` is tunnelled only after the TLS ClientHello's SNI equals the host that policy approved. Every decision, and every tunnel's byte counts, is one JSONL line in `/var/lib/loftbox/egress/audit.jsonl`.
 
@@ -43,5 +43,6 @@ Nothing prunes the rest:
 - Policy is polled from the gateway control API and fails closed: no policy, no traffic.
 - `Proxy-Authorization` is stripped before forwarding.
 - `*.example.com` matches subdomains, not `example.com`; add the bare host as its own rule.
-- The proxy re-reads `identity.json` and `agents.json` per request, so slot state is always current and always a file read.
+- The proxy re-reads `policy.json` per request, so slot state is always current and always a file read.
+- `policy.json` sits in `slots/<n>` rather than in the config share because the share belongs to one slot's uid and the proxy, which runs as `loftbox-egress`, has no business opening a tenant's credentials. The file carries the tenant id, the default agent and the agents' `signIn`/`signInHosts`, never an egress token: the tokens stay in the share's `agents.json`, and a leaked one is useless against another slot because the proxy recomputes `HMAC(tenant, identity)` for the tenant of the slot it was called on.
 - Tunnels have no idle deadline after the handshake.

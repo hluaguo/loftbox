@@ -142,17 +142,20 @@ microvm.nix declares VMs at build time, and users appear at runtime. Loftbox dec
 | TAP | `loft-s<n>`, created by networkd at host boot, host address `10.77.<n+1>.1/24` |
 | guest address | `10.77.<n+1>.2/24`, static, derived from `loft.slot=<n>` on the kernel cmdline |
 | hostfwd | `127.0.0.1:<13080+n>` → `10.0.2.15:3080` |
+| slot user | `loftbox-slot-<n>`, QEMU's `User=`/`Group=` and the owner of TAP `loft-s<n>`; a system user in groups `kvm` and `loftbox-vm` |
 | volume | `/var/lib/loftbox/slots/<n>/state.img` → symlink to the tenant's image |
-| config share | `/var/lib/loftbox/slots/<n>/config` → symlink, 9p read-only at `/etc/loft` |
+| config share | `/var/lib/loftbox/slots/<n>/config`, a real directory `2770 loftbox-portal:loftbox-slot-<n>`, 9p read-only at `/etc/loft` |
+| slot policy | `/var/lib/loftbox/slots/<n>/policy.json`, read by the egress proxy (§6.1) |
 
 **Bind** (under one portal-wide lock, so a tenant is never bound twice):
 
 1. Pick a free slot whose unit is inactive.
-2. Point `state.img` at `/var/lib/loftbox/tenants/<T>/state.img` (sparse ext4, created on first bind) and `config` at `tenants/<T>/config`.
-3. Write `identity.json`, `gateway.env`, `loftd.key`, `models.json` and `agents.json` into the config share. `agents.json` lists the agents this tenant may use, each with its sign-in mode and egress token (§6.1). The share is readable only by root in the guest.
-4. Record the binding and start the unit.
+2. Refuse the slot unless `slots/<n>/config` is `2770` owned by group `loftbox-slot-<n>`, which is what `systemd-tmpfiles` creates for every slot in `capacity`. This is the fail-closed guard on a host whose `capacity` grew after the last boot.
+3. Point `state.img` at `/var/lib/loftbox/tenants/<T>/state.img` (sparse ext4, created on first bind).
+4. Write `identity.json`, `gateway.env`, `loftd.key`, `models.json` and `agents.json` into the config share. `agents.json` lists the agents this tenant may use, each with its sign-in mode and egress token (§6.1). The setgid directory gives every file group `loftbox-slot-<n>`, so the slot's own QEMU is the only process outside `loftbox-portal` that can open them: no other slot's QEMU, and not the egress proxy. Write the token-free `policy.json` beside the share for the proxy. The share is readable only by root in the guest.
+5. Record the binding and start the unit.
 
-**Release** happens after the unit stops: both symlinks are removed, the slot is freed, and `gateway.env` and `loftd.key` are deleted from the tenant's config directory, so a stopped tenant leaves no credential on the host; the next bind writes a freshly issued key pair. When the portal starts, it rebuilds slot state from the symlinks and the systemd unit states, and it releases any slot whose unit is inactive. The portal manages units through a polkit rule scoped to `microvm@slot-*`.
+**Release** happens after the unit stops: the `state.img` symlink and `policy.json` are removed, the share is emptied, the slot is freed, and `gateway.env` and `loftd.key` go with it, so a stopped tenant leaves no credential on the host; the next bind writes a freshly issued key pair. A tenant directory therefore never holds a credential at all, bound or not. When the portal starts, it rebuilds slot state from `policy.json` and the systemd unit states, and it releases any slot whose unit is inactive. The portal manages units through a polkit rule scoped to `microvm@slot-*`.
 
 When every slot is busy, the wake page polls until one frees up. Adding users never needs a rebuild. Changing the guest image or `capacity` does.
 
@@ -424,9 +427,10 @@ Each host service exposes Prometheus `/metrics` on loopback: gateway requests, t
   gateway/gateway.db           keys, budgets, pricing overrides, request log, policies
   egress/audit.jsonl*
   tenants/<T>/state.img        guest /var/lib/loft
-  tenants/<T>/config/          identity.json models.json agents.json, plus gateway.env and
-                               loftd.key only while the tenant's VM is bound
-  slots/<n>/                   symlinks bound by the portal
+  slots/<n>/config/            2770 loftbox-portal:loftbox-slot-<n>, empty while unbound
+                               identity.json models.json agents.json gateway.env loftd.key
+  slots/<n>/policy.json        tenant and agent policy for the egress proxy; no tokens
+  slots/<n>/state.img          symlink to the tenant's volume
 ```
 
 Operators supply secrets with `loftdev secrets set`. Generated secrets are created by `loftbox-secrets.service` only when they're missing, so deleting one rotates it. Every secret option also accepts a `*File` path for sops-nix or agenix.
