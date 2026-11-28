@@ -114,7 +114,9 @@ let
       };
     };
 
-  credentialed = lib.filterAttrs (_: p: p.preset != "dex") providers;
+  fromSecretsDir = p: lib.hasPrefix "${secretsDir}/" p.clientSecretFile;
+
+  credentialed = lib.filterAttrs (_: p: fromSecretsDir p) providers;
 
   portalProvider =
     name: p:
@@ -133,7 +135,7 @@ let
         adminGroups
         adminRole
         ;
-      clientSecretFile = if p.preset == "dex" then p.clientSecretFile else "${creds "loftbox-portal"}/oidc-${name}";
+      clientSecretFile = if fromSecretsDir p then "${creds "loftbox-portal"}/oidc-${name}" else p.clientSecretFile;
     };
 
   providerProblems = lib.concatLists (
