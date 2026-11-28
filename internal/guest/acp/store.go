@@ -208,12 +208,83 @@ func (s *SessionStore) Read(id string) (SessionLog, error) {
 	return log, nil
 }
 
+const (
+	summaryLines = 4
+	summaryTail  = 16 << 10
+)
+
+func (s *SessionStore) Summary(id string) (SessionMeta, error) {
+	if !validID(id) {
+		return SessionMeta{}, fmt.Errorf("invalid session id %q", id)
+	}
+	f, err := s.root.Open(id + ".jsonl")
+	if err != nil {
+		return SessionMeta{}, fmt.Errorf("open session %s: %w", id, err)
+	}
+	defer f.Close()
+	info, err := f.Stat()
+	if err != nil {
+		return SessionMeta{}, fmt.Errorf("stat session %s: %w", id, err)
+	}
+	meta := SessionMeta{ID: id, Updated: info.ModTime()}
+	reader := bufio.NewReaderSize(f, 4096)
+	seen := false
+	for range summaryLines {
+		raw, rerr := reader.ReadBytes('\n')
+		var line storeLine
+		if trimmed := bytes.TrimSpace(raw); len(trimmed) > 0 && json.Unmarshal(trimmed, &line) == nil {
+			switch {
+			case !seen:
+				if line.Type != "header" {
+					return SessionMeta{}, fmt.Errorf("session %s missing header", id)
+				}
+				if line.ID != "" {
+					meta.ID = line.ID
+				}
+				meta.Agent = line.Agent
+				meta.AgentSessionID = line.AgentSessionID
+				meta.Title = line.Title
+				meta.Created = line.Created
+				seen = true
+			case line.Type == "meta" && line.Title != "":
+				meta.Title = line.Title
+			}
+		}
+		if rerr != nil {
+			break
+		}
+	}
+	if !seen {
+		return SessionMeta{}, fmt.Errorf("session %s is empty", id)
+	}
+	tailStart := info.Size() - summaryTail
+	if tailStart < 0 {
+		tailStart = 0
+	}
+	tail := make([]byte, info.Size()-tailStart)
+	if _, rerr := f.ReadAt(tail, tailStart); rerr != nil && !errors.Is(rerr, io.EOF) {
+		return SessionMeta{}, fmt.Errorf("read session tail %s: %w", id, rerr)
+	}
+	for _, raw := range bytes.Split(tail, []byte("\n")) {
+		var line storeLine
+		if trimmed := bytes.TrimSpace(raw); len(trimmed) > 0 && json.Unmarshal(trimmed, &line) == nil {
+			if line.Type == "meta" && line.Title != "" {
+				meta.Title = line.Title
+			}
+			if line.At.After(meta.Updated) {
+				meta.Updated = line.At
+			}
+		}
+	}
+	return meta, nil
+}
+
 func (s *SessionStore) List() ([]SessionMeta, error) {
 	entries, err := s.root.ReadDir(".")
 	if err != nil {
 		return nil, fmt.Errorf("list sessions: %w", err)
 	}
-	var out []SessionMeta
+	out := make([]SessionMeta, 0, len(entries))
 	for _, entry := range entries {
 		if entry.IsDir() || !strings.HasSuffix(entry.Name, ".jsonl") {
 			continue
@@ -222,14 +293,14 @@ func (s *SessionStore) List() ([]SessionMeta, error) {
 		if !validID(id) {
 			continue
 		}
-		sl, err := s.Read(id)
+		meta, err := s.Summary(id)
 		if err != nil {
 			if errors.Is(err, os.ErrNotExist) {
 				continue
 			}
 			return nil, err
 		}
-		out = append(out, sl.Meta)
+		out = append(out, meta)
 	}
 	sort.Slice(out, func(i, j int) bool {
 		if !out[i].Updated.Equal(out[j].Updated) {

@@ -52,7 +52,9 @@ A subscriber's outgoing queue is capped at 2048 messages and 8 MiB (`maxQueuedMe
 
 ## Sessions
 
-One JSONL file per session in `/var/lib/loft/sessions`, one line per update, appended as the turn runs. Nothing prunes them: the volume fills until the upload or the session write fails, and there is no retention and no cap on a single file. Attaching a session replays its whole file through `/acp/ws`, and `SessionStore.List`, which `sessions.list` calls, reads and decodes every file in full to recover each session's `Updated` timestamp, so opening the session list costs the total bytes of every session ever written, once per tab that asks. A bound on session count or size, and a cheaper listing (header plus last-line scan, or an index), are open work rather than shipped behaviour.
+One JSONL file per session in `/var/lib/loft/sessions`, one line per update, appended as the turn runs. Nothing prunes them: the volume fills until the upload or the session write fails, and there is no retention and no cap on a single file. Attaching a session replays its whole file through `/acp/ws`, so a long session costs its own size in guest memory when a tab opens it.
+
+`sessions.list`, which every tab asks for on load, goes through `SessionStore.List` and `Summary`: the header line plus the next three lines for the derived title, then the last 16 KiB of the file for the newest timestamp, with the file's mtime as a floor. The cost per session is therefore a constant (about 50 KiB measured, mostly the tail window and the decoded lines in it) instead of the size of the conversation. It was 1094.7 KiB per session at 1000 updates before, against 8.4-12.9 KiB with 4 updates; the same 20x1000 case now measures 49.9 KiB per session, and `TestSessionListCostDoesNotGrowWithUpdates` fails if it goes back over 64 KiB. `Updated` is the later of the newest line's timestamp and the file's mtime, so the list order survives a guest clock that disagrees with the filesystem.
 
 ## Surface
 
