@@ -36,8 +36,18 @@ func runCheck(ctx context.Context, e *env, args []string) error {
 	start := time.Now()
 	defer e.total("check", start)
 	if fast {
-		for _, line := range fastSkips() {
+		nix := nixOnPath(e)
+		for _, line := range fastSkips(nix) {
 			fmt.Fprintln(e.stdout, "skipped "+line)
+		}
+		if nix {
+			if err := e.timed("nix: build loftbox-vet", func() error {
+				return e.nixRun(ctx, "build", "--no-link", ".#loftbox-vet")
+			}); err != nil {
+				return err
+			}
+		} else {
+			fmt.Fprintln(e.stdout, "skipped nix: build loftbox-vet: nix is not on PATH")
 		}
 		if err := runLint(ctx, e, []string{"--only", "go"}); err != nil {
 			return err
@@ -99,12 +109,24 @@ func checkFast(args []string) (bool, error) {
 	return fast, nil
 }
 
-func fastSkips() []string {
+func fastSkips(nix bool) []string {
+	nixLine := "nix checks: fast check does not evaluate or build the flake; nix is not on PATH"
+	if nix {
+		nixLine = "nix checks: fast check builds only .#loftbox-vet, not every check or host configuration"
+	}
 	return []string{
 		"pi-ai pin: fast check does not compare gateway/prices.json with agent/pnpm-lock.yaml",
 		"gateway end to end: fast check does not start the stub gateway or run agent/e2e",
-		"nix checks: fast check does not evaluate or build the flake",
+		nixLine,
 	}
+}
+
+func nixOnPath(e *env) bool {
+	if len(e.nix) == 0 {
+		return false
+	}
+	_, err := exec.LookPath(e.nix[0])
+	return err == nil
 }
 
 func checkPricesPin(e *env) error {

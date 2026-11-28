@@ -32,10 +32,24 @@ func TestCheckFastArgs(t *testing.T) {
 }
 
 func TestFastSkipsNameEverySkippedStep(t *testing.T) {
-	got := strings.Join(fastSkips(), "\n")
-	for _, step := range []string{"pi-ai pin", "gateway end to end", "nix checks"} {
-		if !strings.Contains(got, step) {
-			t.Fatalf("fastSkips is missing %s: %q", step, got)
+	for _, nix := range []bool{false, true} {
+		got := strings.Join(fastSkips(nix), "\n")
+		for _, step := range []string{"pi-ai pin", "gateway end to end", "nix checks"} {
+			if !strings.Contains(got, step) {
+				t.Fatalf("fastSkips(%v) is missing %s: %q", nix, step, got)
+			}
 		}
+		if nix != strings.Contains(got, "builds only .#loftbox-vet") {
+			t.Fatalf("fastSkips(%v) nix line: %q", nix, got)
+		}
+	}
+}
+
+func TestNixOnPath(t *testing.T) {
+	if nixOnPath(&env{nix: []string{"definitely-not-a-nix-command"}}) {
+		t.Fatal("missing command reported as nix")
+	}
+	if nixOnPath(&env{}) {
+		t.Fatal("empty nix command reported as available")
 	}
 }
