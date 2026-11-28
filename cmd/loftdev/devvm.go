@@ -147,7 +147,7 @@ func runStatus(ctx context.Context, e *env, args []string) error {
 	}
 	pid, ok := e.devPID()
 	if !ok {
-		fmt.Fprintln(e.stdout, "dev VM: stopped")
+		fmt.Fprintln(e.stdout, "dev VM: stopped (run loftdev up)")
 		return nil
 	}
 	fmt.Fprintf(e.stdout, "dev VM: running (pid %d)\n", pid)
@@ -155,7 +155,7 @@ func runStatus(ctx context.Context, e *env, args []string) error {
 	_ = e.run(ctx, e.root, "ssh", e.sshArgs(append([]string{"systemctl", "is-active"}, units...)...)...)
 	_ = e.run(ctx, e.root, "ssh", e.sshArgs("systemctl", "list-units", "--no-legend", "microvm@*")...)
 	if err := devHealthz(ctx); err != nil {
-		return err
+		return fmt.Errorf("%w (see %s; restart with loftdev down && loftdev up)", err, e.dev("vm.log"))
 	}
 	fmt.Fprintln(e.stdout, "portal /healthz: ok")
 	return nil
@@ -180,7 +180,7 @@ func devHealthz(ctx context.Context) error {
 
 func runSSH(ctx context.Context, e *env, args []string) error {
 	if _, ok := e.devPID(); !ok {
-		return errors.New("dev VM is not running")
+		return errors.New("dev VM is not running (run loftdev up)")
 	}
 	c := e.cmd(ctx, e.root, "ssh", e.sshArgs(args...)...)
 	c.Stdin = os.Stdin

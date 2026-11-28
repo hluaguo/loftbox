@@ -12,23 +12,24 @@ import (
 )
 
 type command struct {
-	usage string
-	run   func(ctx context.Context, env *env, args []string) error
+	usage   string
+	purpose string
+	run     func(ctx context.Context, env *env, args []string) error
 }
 
 var commands = map[string]command{
-	"lint":     {"lint [--only go|web]", runLint},
-	"check":    {"check [host [-real]]", runCheck},
-	"gen":      {"gen prices -from <pi-ai package dir> [-check]", runGen},
-	"slots":    {"slots [-n 254]", runSlots},
-	"up":       {"up", runUp},
-	"down":     {"down", runDown},
-	"status":   {"status", runStatus},
-	"ssh":      {"ssh [command...]", runSSH},
-	"init":     {"init -ssh root@host -domain loft.example.com [-name prod]", runInit},
-	"deploy":   {"deploy [-name prod]", runDeploy},
-	"rollback": {"rollback [-name prod]", runRollback},
-	"secrets":  {"secrets set <name> [-name prod]", runSecrets},
+	"lint":     {"lint [--only go|web]", "Run loftbox-vet, loft-oxlint and the web typechecks.", runLint},
+	"check":    {"check [host [-real]]", "Run every check that needs no host, or the live host assertions.", runCheck},
+	"gen":      {"gen prices -from <pi-ai package dir> [-check]", "Regenerate gateway/prices.json from the pinned pi-ai package, or check it.", runGen},
+	"slots":    {"slots [-n 254]", "Print the slot table: TAP name, host and guest IP, MAC and hostfwd.", runSlots},
+	"up":       {"up", "Boot the dev host VM from examples/dev.nix.", runUp},
+	"down":     {"down", "Power off the dev host VM.", runDown},
+	"status":   {"status", "Show the dev VM, its host units and portal health.", runStatus},
+	"ssh":      {"ssh [command...]", "Run a command in the dev host VM.", runSSH},
+	"init":     {"init -ssh root@host -domain loft.example.com [-name prod]", "Write deploy/<name>/ for a new SSH deployment target.", runInit},
+	"deploy":   {"deploy [-name prod]", "Install or switch a deployment over SSH.", runDeploy},
+	"rollback": {"rollback [-name prod]", "Switch a deployment to its previous generation.", runRollback},
+	"secrets":  {"secrets set <name> [-name prod]", "Write a secret to a deployment over stdin.", runSecrets},
 }
 
 func usage() string {
@@ -37,28 +38,57 @@ func usage() string {
 		names = append(names, name)
 	}
 	sort.Strings(names)
-	lines := []string{"usage: loftdev <command>"}
+	lines := []string{"usage: loftdev <command>", ""}
 	for _, name := range names {
-		lines = append(lines, "  loftdev "+commands[name].usage)
+		lines = append(lines, fmt.Sprintf("  loftdev %-56s  %s", commands[name].usage, commands[name].purpose))
 	}
+	lines = append(lines, "", "Run 'loftdev help <command>' for one command.")
 	return strings.Join(lines, "\n")
 }
 
+func helpFor(c command) string {
+	return fmt.Sprintf("usage: loftdev %s\n\n%s", c.usage, c.purpose)
+}
+
 func main() {
-	if len(os.Args) < 2 {
+	args := os.Args[1:]
+	if len(args) == 0 {
 		fmt.Fprintln(os.Stderr, usage())
 		os.Exit(2)
 	}
-	cmd, ok := commands[os.Args[1]]
+	if args[0] == "help" {
+		if len(args) == 1 {
+			fmt.Fprintln(os.Stdout, usage())
+			return
+		}
+		c, ok := commands[args[1]]
+		if !ok || len(args) > 2 {
+			fmt.Fprintf(os.Stderr, "loftdev: unknown command %q\n", args[1])
+			fmt.Fprintln(os.Stderr, usage())
+			os.Exit(2)
+		}
+		fmt.Fprintln(os.Stdout, helpFor(c))
+		return
+	}
+	if args[0] == "--help" || args[0] == "-h" {
+		fmt.Fprintln(os.Stdout, usage())
+		return
+	}
+	cmd, ok := commands[args[0]]
 	if !ok {
 		fmt.Fprintln(os.Stderr, usage())
+		fmt.Fprintf(os.Stderr, "loftdev: unknown command %q\n", args[0])
 		os.Exit(2)
+	}
+	if len(args) > 1 && (args[1] == "--help" || args[1] == "-h") {
+		fmt.Fprintln(os.Stdout, helpFor(cmd))
+		return
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
 	e, err := newEnv()
 	if err == nil {
-		err = cmd.run(ctx, e, os.Args[2:])
+		err = cmd.run(ctx, e, args[1:])
 	}
 	if err != nil {
 		if !errors.Is(err, context.Canceled) {
