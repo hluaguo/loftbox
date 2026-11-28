@@ -818,6 +818,7 @@ export function Composer(props: {
   }
   const model = () => props.config.find((o) => o.category === "model" && o.type === "select")
   const mode = () => props.config.find((o) => o.category === "mode" && o.type === "select")
+  const softKeyboard = () => typeof window.matchMedia === "function" && window.matchMedia("(hover: none)").matches
   const cycleMode = (): { readonly id: string; readonly value: string } | null => {
     const option = mode()
     if (!option) return null
@@ -896,7 +897,7 @@ export function Composer(props: {
               props.onConfigure(next.id, next.value)
               return
             }
-            if (event.key === "Enter" && !event.shiftKey && !event.isComposing) {
+            if (event.key === "Enter" && !event.shiftKey && !event.isComposing && !softKeyboard()) {
               event.preventDefault()
               send()
             }
