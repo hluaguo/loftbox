@@ -49,6 +49,10 @@ function composer(): HTMLTextAreaElement {
   return screen.getByRole("textbox", { name: "Message Loft" }) as HTMLTextAreaElement
 }
 
+function marked(): readonly (string | null)[] {
+  return [...document.querySelectorAll("[data-find-hit]")].map((element) => element.textContent)
+}
+
 function findInput(): HTMLInputElement {
   return screen.getByRole("textbox", { name: "Find in this task" }) as HTMLInputElement
 }
@@ -79,7 +83,6 @@ test("Enter steps forward and Shift+Enter steps back, wrapping at both ends", as
   conversation()
   const input = await openFind("needle")
   await waitFor(() => expect(screen.getByText("1 of 3")).toBeTruthy())
-  const marked = () => [...document.querySelectorAll("[data-find-hit]")].map((element) => element.textContent ?? "")
   expect(marked()).toEqual(["Find the needle"])
   expect(fireEvent.keyDown(input, { key: "Enter" })).toBe(false)
   await waitFor(() => expect(screen.getByText("2 of 3")).toBeTruthy())

@@ -225,7 +225,6 @@ export function QuestionCard(props: {
   const [submittedAnswer, setSubmittedAnswer] = createSignal<string | null>(null)
   const [skipped, setSkipped] = createSignal(false)
   let minimizeControl: HTMLButtonElement | undefined
-  let expandControl: HTMLButtonElement | undefined
   const questions = () => props.data.questions
   const total = () => questions().length
   const current = (): QuestionSpec | undefined => questions()[step()]
@@ -317,10 +316,7 @@ export function QuestionCard(props: {
             icon="chevronDown"
             label="Expand question"
             size="xs"
-            ref={(element) => {
-              expandControl = element
-              queueMicrotask(() => element.focus())
-            }}
+            ref={(element) => queueMicrotask(() => element.focus())}
             onClick={() => {
               setMinimized(false)
               queueMicrotask(() => minimizeControl?.focus())
@@ -544,7 +540,7 @@ export function BlockedNotice(props: { blocked: Blocked; details: string }) {
 export function LimitNotice(props: { line: string; details?: string; onTryAgain?: () => void }) {
   const [open, setOpen] = createSignal(false)
   return (
-    <section role="status" class="flex items-start gap-2.5 rounded-xl border border-line bg-warning-soft p-3">
+    <output class="flex items-start gap-2.5 rounded-xl border border-line bg-warning-soft p-3">
       <Icon name="info" class="mt-0.5 text-warning" />
       <div class="min-w-0 flex-1">
         <div class="text-[13px]/5 break-words text-ink">{props.line}</div>
@@ -575,6 +571,6 @@ export function LimitNotice(props: { line: string; details?: string; onTryAgain?
           </div>
         </Show>
       </div>
-    </section>
+    </output>
   )
 }

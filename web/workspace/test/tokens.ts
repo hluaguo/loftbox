@@ -1,10 +1,8 @@
-import { readFileSync } from "node:fs"
+import css from "@loftbox/shared/theme.css?raw"
 
 export type Oklch = readonly [number, number, number]
 export type Palette = Record<string, Oklch>
 export type Mode = "light" | "dark"
-
-const css = readFileSync("test/../../shared/src/theme/theme.css", "utf8")
 
 const [lightSource = "", darkSource = ""] = css.split("@media (prefers-color-scheme: dark)")
 
@@ -36,8 +34,8 @@ function linear([l, c, h]: Oklch): readonly [number, number, number] {
   ]
 }
 
-export function luminance(token: Oklch): number {
-  const [r, g, b] = linear(token)
+export function luminance(value: Oklch): number {
+  const [r, g, b] = linear(value)
   return 0.2126 * r + 0.7152 * g + 0.0722 * b
 }
 

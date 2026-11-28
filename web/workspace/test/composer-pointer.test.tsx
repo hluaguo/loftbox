@@ -1,30 +1,15 @@
 import { fireEvent, render, screen, waitFor } from "@solidjs/testing-library"
 import { createSignal } from "solid-js"
-import { afterEach, expect, test, vi } from "vitest"
+import { expect, test } from "vitest"
 import { LoftdContext } from "../src/loftd-context.ts"
 import type { Draft } from "../src/views/conversation.tsx"
 import { Composer, emptyDraft } from "../src/views/conversation.tsx"
 import type { Prompt } from "../src/state/workspace.ts"
 import { createTestLoftd } from "./fixtures/test-loftd.ts"
+import { setMaxTouchPoints } from "./viewport.ts"
 
 function noop(): void {
   return undefined
-}
-
-function stubPointer(hoverNone: boolean): void {
-  vi.spyOn(window, "matchMedia").mockImplementation(
-    (query: string) =>
-      ({
-        matches: query.includes("hover: none") ? hoverNone : false,
-        media: query,
-        onchange: null,
-        addListener: noop,
-        removeListener: noop,
-        addEventListener: noop,
-        removeEventListener: noop,
-        dispatchEvent: () => false,
-      }) as unknown as MediaQueryList,
-  )
 }
 
 function composerHarness() {
@@ -58,12 +43,9 @@ async function type(text: string): Promise<void> {
   await waitFor(() => expect(composer().value).toBe(text))
 }
 
-afterEach(() => {
-  vi.restoreAllMocks()
-})
 
 test("Enter sends where the pointer is fine", async () => {
-  stubPointer(false)
+  setMaxTouchPoints(0)
   const sent = composerHarness()
   await type("Send with Enter")
   expect(fireEvent.keyDown(composer(), { key: "Enter" })).toBe(false)
@@ -72,7 +54,7 @@ test("Enter sends where the pointer is fine", async () => {
 })
 
 test("Enter on a touch screen keeps the newline, and the button still sends", async () => {
-  stubPointer(true)
+  setMaxTouchPoints(5)
   const sent = composerHarness()
   await type("Two lines")
   expect(fireEvent.keyDown(composer(), { key: "Enter" })).toBe(true)

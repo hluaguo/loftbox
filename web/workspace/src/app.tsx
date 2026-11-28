@@ -3,7 +3,6 @@ import { useDelayedValue, useDocumentEvent, useInterval, useTimeout } from "@lof
 import { stubsOf } from "@loftbox/shared/stub"
 import { Badge } from "@loftbox/shared/ui/badge"
 import { Button, IconButton } from "@loftbox/shared/ui/button"
-import { cls } from "@loftbox/shared/ui/cls"
 import { Icon, Spinner } from "@loftbox/shared/ui/icon"
 import { useWorkspaceLayout } from "@loftbox/shared/ui/layout"
 import { SplitView } from "@loftbox/shared/ui/split"
@@ -108,8 +107,6 @@ export function App() {
 
   const delayedPhase = useDelayedValue(() => state.phase, (phase) => phase === "live" || phase === "connecting", 3000, 400)
 
-  const closeDrawer = () => setDrawerOpen(false)
-  const closeSide = () => toggleSide(false)
   const closeView = (restoreFocus: boolean) => {
     if (!view()) return
     setView(null)
@@ -168,8 +165,8 @@ export function App() {
     writeDrafts(next)
   }
   const taskFiles = () => {
-    const view = activeView()
-    return view ? savedFiles(workItems(view.items)) : []
+    const session = activeView()
+    return session ? savedFiles(workItems(session.items)) : []
   }
   const focusComposer = () => composerElement?.focus()
 
@@ -230,8 +227,8 @@ export function App() {
     focusComposer()
   }
   const commands = () => {
-    const view = activeView()
-    if (view && view.commands.length > 0) return view.commands
+    const session = activeView()
+    if (session && session.commands.length > 0) return session.commands
     const agent = activeAgent()
     return (agent && state.commands[agent.name]) || []
   }
@@ -288,14 +285,14 @@ export function App() {
           </Show>
         }
       >
-        {(view) => (
+        {(session) => (
           <Conversation
-            view={view()}
+            view={session()}
             agent={agentLabel()}
             running={running()}
             draft={draft()}
             onDraft={setDraft}
-            awaitingApproval={pendingPermission(view()) !== null}
+            awaitingApproval={pendingPermission(session()) !== null}
             onSend={send}
             onCancel={withActive((id) => workspace.cancel(id))}
             onAnswer={(requestId, optionId) => withActive((id) => workspace.answer(id, requestId, optionId))()}

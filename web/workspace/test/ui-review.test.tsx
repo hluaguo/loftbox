@@ -1,4 +1,4 @@
-import type { AcpChannel, Loftd, TerminalApi } from "@loftbox/shared/api"
+import type { Loftd, TerminalApi } from "@loftbox/shared/api"
 import { Badge } from "@loftbox/shared/ui/badge"
 import { Button } from "@loftbox/shared/ui/button"
 import { Segmented } from "@loftbox/shared/ui/segmented"
@@ -77,7 +77,7 @@ function offGrid(container: HTMLElement): readonly string[] {
       if (/^(?:p[xytrbl]?|m[xytrbl]?|gap|space-[xy])-[123]\.5$/.test(token)) found.add(token)
     }
   }
-  return [...found].sort()
+  return [...found].toSorted()
 }
 
 test("every radius named by the review resolves to a governed tier", async () => {
@@ -333,8 +333,14 @@ test("the touched surfaces keep their padding on the 4 px grid", async () => {
   collect()
   cleanup()
 
-  expect([...offenders].sort()).toEqual([])
+  expect([...offenders].toSorted()).toEqual([])
 })
+
+function underlines(element: Element): readonly string[] {
+  return classes(element)
+    .filter((token) => token.startsWith("after:") || token.startsWith("data-selected:after:"))
+    .toSorted()
+}
 
 test("the task and pane tabs share one underline implementation", async () => {
   render(() => (
@@ -352,10 +358,6 @@ test("the task and pane tabs share one underline implementation", async () => {
     </LoftdContext>
   ))
   const taskTab = screen.getByRole("tab", { name: /Q3 sales summary/ })
-  const underlines = (element: Element) =>
-    classes(element)
-      .filter((token) => token.startsWith("after:") || token.startsWith("data-selected:after:"))
-      .sort()
   const taskUnderline = underlines(taskTab)
   cleanup()
 

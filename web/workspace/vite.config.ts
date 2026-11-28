@@ -6,6 +6,7 @@ export default defineConfig({
   plugins: [solid(), tailwindcss()],
   optimizeDeps: { exclude: ["@ui-sdk/core"] },
   test: {
+    css: true,
     environment: "happy-dom",
     environmentOptions: {
       happyDOM: {

@@ -4,6 +4,7 @@ import { useDocumentEvent, useStickToBottom, useSubscription, useTimeout } from 
 import { Button } from "@loftbox/shared/ui/button"
 import { ErrorNotice } from "@loftbox/shared/ui/error-notice"
 import { Icon, Spinner } from "@loftbox/shared/ui/icon"
+import { useClipboard } from "@loftbox/shared/ui/clipboard"
 import { LiveStatus } from "@loftbox/shared/ui/status"
 import { Input } from "@ui-sdk/solid/input"
 import { createMemo, createSignal, For, Show } from "solid-js"
@@ -105,22 +106,25 @@ function SignInTerminal(props: { view: TerminalView }) {
 }
 
 function CopyButton(props: { value: string }) {
+  const clipboard = useClipboard()
   const [copied, setCopied] = createSignal(false)
+  const [failed, setFailed] = createSignal(false)
   const later = useTimeout()
-  const copy = () => {
-    const clipboard = navigator.clipboard
-    if (!clipboard) return
-    void clipboard.writeText(props.value).then(
-      () => {
-        setCopied(true)
-        later(() => setCopied(false), 2000)
-      },
-      () => undefined,
-    )
+  const copy = async () => {
+    try {
+      await clipboard.writeText(props.value)
+      setFailed(false)
+      setCopied(true)
+      later(() => setCopied(false), 2000)
+    } catch (error) {
+      void error
+      setCopied(false)
+      setFailed(true)
+    }
   }
   return (
-    <Button size="xs" variant="ghost" onClick={copy}>
-      {copied() ? "Copied" : "Copy"}
+    <Button size="xs" variant="ghost" onClick={() => void copy()}>
+      {copied() ? "Copied" : failed() ? "Couldn't copy" : "Copy"}
     </Button>
   )
 }
@@ -217,6 +221,12 @@ export type SignInCardProps = {
   onAnswer: (requestId: string, action: ElicitationAction) => void
 }
 
+function signInLine(label: string, status: string): string {
+  if (status.startsWith("Signing")) return `${label} is signing in.`
+  if (status.startsWith("Signed")) return `${label} is signed in.`
+  return `${label} isn't signed in.`
+}
+
 export function accountBlurb(label: string): string {
   return `${label} uses your own account, not your workspace's.`
 }
@@ -229,11 +239,6 @@ export function SignInCardBody(props: SignInCardProps) {
   const lost = () => props.vault?.lost === true
   const preparing = () => props.vault?.busy === true
   const busy = () => props.state?.busy === true || terminal() !== null || preparing()
-  const signInLine = (label: string, status: string): string => {
-    if (status.startsWith("Signing")) return `${label} is signing in.`
-    if (status.startsWith("Signed")) return `${label} is signed in.`
-    return `${label} isn't signed in.`
-  }
   const cancelReset = () => setConfirming(false)
   const resetVault = () => {
     setConfirming(false)

@@ -3,6 +3,7 @@ import { Button } from "@loftbox/shared/ui/button"
 import { cls } from "@loftbox/shared/ui/cls"
 import { EmptyState } from "@loftbox/shared/ui/empty-state"
 import { LiveStatus } from "@loftbox/shared/ui/status"
+import { useClipboard } from "@loftbox/shared/ui/clipboard"
 import { ErrorNotice } from "@loftbox/shared/ui/error-notice"
 import { Icon, Spinner } from "@loftbox/shared/ui/icon"
 import { Segmented } from "@loftbox/shared/ui/segmented"
@@ -108,6 +109,7 @@ type PreviewProps = {
 }
 
 function PreviewPanel(props: PreviewProps) {
+  const clipboard = useClipboard()
   const { files } = useLoftd()
   const [text, setText] = createSignal<string | null>(null)
   const [failed, setFailed] = createSignal(false)
@@ -147,12 +149,6 @@ function PreviewPanel(props: PreviewProps) {
   })
 
   const copy = () => {
-    const clipboard = navigator.clipboard
-    if (!clipboard) {
-      setCopyFailed(true)
-      setCopyNote("Couldn't copy.")
-      return
-    }
     clipboard.writeText(text() ?? "").then(
       () => {
         setCopyFailed(false)

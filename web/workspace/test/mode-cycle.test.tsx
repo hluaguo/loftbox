@@ -26,15 +26,15 @@ function modeOption(current: string): SessionConfigOption {
   }
 }
 
-function composerHarness(props: { current?: string; running?: boolean }) {
+function composerHarness(current: string, running = false) {
   const calls: { readonly id: string; readonly value: string }[] = []
-  const [config, setConfig] = createSignal<readonly SessionConfigOption[]>([modeOption(props.current ?? "ask")])
+  const [config, setConfig] = createSignal<readonly SessionConfigOption[]>([modeOption(current)])
   const [draft, setDraft] = createSignal<Draft>(emptyDraft)
   render(() => (
     <LoftdContext value={createTestLoftd({ delayScale: 0 })}>
       <Composer
         agent="Loft"
-        running={props.running ?? false}
+        running={running}
         config={config()}
         usage={null}
         draft={draft()}
@@ -57,7 +57,7 @@ function modeTrigger(): HTMLElement {
 }
 
 test("Shift+Tab cycles the approval mode and the select shows it", async () => {
-  const calls = composerHarness({ current: "ask" })
+  const calls = composerHarness("ask")
   const box = screen.getByRole("textbox", { name: "Message Loft" })
   expect(modeTrigger().textContent).toContain("Ask first")
   const notCancelled = fireEvent.keyDown(box, { key: "Tab", shiftKey: true })
@@ -67,7 +67,7 @@ test("Shift+Tab cycles the approval mode and the select shows it", async () => {
 })
 
 test("Shift+Tab at the last mode wraps to the first", async () => {
-  const calls = composerHarness({ current: "plan" })
+  const calls = composerHarness("plan")
   const box = screen.getByRole("textbox", { name: "Message Loft" })
   fireEvent.keyDown(box, { key: "Tab", shiftKey: true })
   await waitFor(() => expect(modeTrigger().textContent).toContain("Ask first"))
@@ -75,7 +75,7 @@ test("Shift+Tab at the last mode wraps to the first", async () => {
 })
 
 test("plain Tab still moves focus instead of cycling the mode", () => {
-  const calls = composerHarness({ current: "ask" })
+  const calls = composerHarness("ask")
   const box = screen.getByRole("textbox", { name: "Message Loft" })
   expect(fireEvent.keyDown(box, { key: "Tab" })).toBe(true)
   expect(calls).toEqual([])
@@ -83,7 +83,7 @@ test("plain Tab still moves focus instead of cycling the mode", () => {
 })
 
 test("Shift+Tab cycles the mode while a turn runs", async () => {
-  const calls = composerHarness({ current: "auto", running: true })
+  const calls = composerHarness("auto", true)
   const box = screen.getByRole("textbox", { name: "Message Loft" })
   fireEvent.keyDown(box, { key: "Tab", shiftKey: true })
   await waitFor(() => expect(modeTrigger().textContent).toContain("Plan first"))

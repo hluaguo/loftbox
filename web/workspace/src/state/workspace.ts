@@ -420,6 +420,12 @@ export function vaultNeedsYou(state: WorkspaceState, agent: string): boolean {
   return vault?.lost === true || vault?.resetting === true
 }
 
+function endTurnWithError(view: SessionView, message: string, stopReason?: string): void {
+  const limit = limitOf(stopReason, message)
+  if (limit) view.items.push({ kind: "limit", key: nextKey("limit"), at: Date.now(), line: limit.line, details: message })
+  else view.items.push({ kind: "error", key: nextKey("error"), at: Date.now(), message })
+}
+
 export function createWorkspace(channel: AcpChannel, keys: VaultKeys = createVaultKeys()) {
   const [state, setState] = createStore<WorkspaceState>({
     agents: [],
@@ -446,14 +452,8 @@ export function createWorkspace(channel: AcpChannel, keys: VaultKeys = createVau
   const attached = new Set<string>()
 
   const heard = (draft: WorkspaceState, id: string) => {
-    const view = draft.views[id]
-    if (view) view.outcomeUnknown = null
-  }
-
-  const endTurnWithError = (view: SessionView, message: string, stopReason?: string) => {
-    const limit = limitOf(stopReason, message)
-    if (limit) view.items.push({ kind: "limit", key: nextKey("limit"), at: Date.now(), line: limit.line, details: message })
-    else view.items.push({ kind: "error", key: nextKey("error"), at: Date.now(), message })
+    const open = draft.views[id]
+    if (open) open.outcomeUnknown = null
   }
 
   const vaultViews = new Map<string, VaultView>()
@@ -739,8 +739,8 @@ export function createWorkspace(channel: AcpChannel, keys: VaultKeys = createVau
             }
             return
           }
-          for (const view of Object.values(draft.views)) {
-            if (view.outcomeUnknown) view.outcomeUnknown = { reconnected: true }
+          for (const open of Object.values(draft.views)) {
+            if (open.outcomeUnknown) open.outcomeUnknown = { reconnected: true }
           }
         })
         if (!resumed) return

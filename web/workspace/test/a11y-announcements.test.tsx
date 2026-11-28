@@ -1,13 +1,15 @@
 import type { AgentInfo, Connector, ConnectorState, ConnectorsApi, Loftd } from "@loftbox/shared/api"
 import { fireEvent, render, screen, waitFor } from "@solidjs/testing-library"
 import { createSignal, createStore } from "solid-js"
-import { expect, test, vi } from "vitest"
+import { expect, test } from "vitest"
+import { ClipboardContext } from "@loftbox/shared/ui/clipboard"
 import { LoftdContext } from "../src/loftd-context.ts"
 import { emptyView, type SignInState, type TimelineItem } from "../src/state/workspace.ts"
 import { Composer, Conversation, type Draft, emptyDraft } from "../src/views/conversation.tsx"
 import { Connectors } from "../src/views/connectors.tsx"
 import { FilePreview } from "../src/views/file-preview.tsx"
 import { Settings } from "../src/views/settings.tsx"
+import { createFakeClipboard } from "./fixtures/fake-clipboard.ts"
 import { createTestLoftd } from "./fixtures/test-loftd.ts"
 
 function noop(): void {
@@ -152,17 +154,20 @@ test("copying a reply is announced, and the first paint is silent", async () => 
 })
 
 test("a file's Copied and Couldn't copy are announced, and the first paint is silent", async () => {
+  const clipboard = createFakeClipboard()
   render(() => (
-    <LoftdContext value={createTestLoftd({ delayScale: 0 })}>
-      <FilePreview path="q3-sales-summary.md" onShowInFiles={noop} />
-    </LoftdContext>
+    <ClipboardContext value={clipboard}>
+      <LoftdContext value={createTestLoftd({ delayScale: 0 })}>
+        <FilePreview path="q3-sales-summary.md" onShowInFiles={noop} />
+      </LoftdContext>
+    </ClipboardContext>
   ))
   await screen.findByRole("status")
   expectPolite()
   expect(announced()).toEqual([])
   fireEvent.click(await screen.findByRole("button", { name: "Copy" }))
   await waitFor(() => expect(announced()).toEqual(["Copied."]))
-  vi.spyOn(navigator.clipboard, "writeText").mockRejectedValueOnce(new Error("blocked"))
+  clipboard.refuse(new Error("blocked"))
   fireEvent.click(screen.getByRole("button", { name: "Copied" }))
   await waitFor(() => expect(announced()).toEqual(["Couldn't copy."]))
 })

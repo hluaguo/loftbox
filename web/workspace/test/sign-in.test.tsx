@@ -2,7 +2,7 @@ import type { AcpChannel, AgentInfo, ClientMessage, Loftd, ServerMessage, Termin
 import { signInTerminalPath } from "@loftbox/shared/api"
 import { fireEvent, render, screen, waitFor, within } from "@solidjs/testing-library"
 import { createRoot, flush } from "solid-js"
-import { afterEach, expect, test, vi } from "vitest"
+import { expect, test } from "vitest"
 import { App } from "../src/app.tsx"
 import { createWorkspace } from "../src/state/workspace.ts"
 import { LoftdContext } from "../src/loftd-context.ts"
@@ -10,10 +10,6 @@ import { deviceCode, plainTerminalText, signInMethods } from "../src/views/sign-
 import { createTestLoftd } from "./fixtures/test-loftd.ts"
 
 const ESC = String.fromCharCode(27)
-
-afterEach(() => {
-  vi.restoreAllMocks()
-})
 
 function channel() {
   const sent: ClientMessage[] = []
@@ -92,7 +88,6 @@ test("the code is read from the provider's device-code message", () => {
 })
 
 test("device-code sign-in shows numbered steps, the link, the code and two Copy buttons", async () => {
-  const writeText = vi.spyOn(navigator.clipboard, "writeText").mockResolvedValue(undefined)
   const { api, sent, emit } = channel()
   renderWith(api)
   emit({ type: "agents", defaultAgent: "codex", agents: [codex] })
@@ -119,11 +114,11 @@ test("device-code sign-in shows numbered steps, the link, the code and two Copy 
   const [urlCopy, codeCopy] = copies
   if (!urlCopy || !codeCopy) throw new Error("expected a Copy button for the link and the code")
   fireEvent.click(urlCopy)
-  await waitFor(() => expect(writeText).toHaveBeenLastCalledWith("https://auth.openai.com/codex/device"))
   await waitFor(() => expect(urlCopy.textContent).toBe("Copied"))
+  expect(await navigator.clipboard.readText()).toBe("https://auth.openai.com/codex/device")
   fireEvent.click(codeCopy)
-  await waitFor(() => expect(writeText).toHaveBeenLastCalledWith("ABCD-1234"))
   await waitFor(() => expect(codeCopy.textContent).toBe("Copied"))
+  expect(await navigator.clipboard.readText()).toBe("ABCD-1234")
   expect(urlCopy.textContent).toBe("Copied")
 })
 

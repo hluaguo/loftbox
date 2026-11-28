@@ -1,7 +1,8 @@
 import type { AvailableCommand, PermissionOption, PlanEntry, SessionConfigOption, ToolCallContent } from "@agentclientprotocol/sdk"
-import { useStickToBottom, useTimeout } from "@loftbox/shared/effects"
+import { useDocumentEvent, useStickToBottom, useTimeout } from "@loftbox/shared/effects"
 import { Badge } from "@loftbox/shared/ui/badge"
 import { Button, IconButton } from "@loftbox/shared/ui/button"
+import { useClipboard } from "@loftbox/shared/ui/clipboard"
 import { cls } from "@loftbox/shared/ui/cls"
 import { ErrorNotice } from "@loftbox/shared/ui/error-notice"
 import { Icon, Spinner } from "@loftbox/shared/ui/icon"
@@ -23,6 +24,22 @@ import { RichText } from "./rich-text.tsx"
 import { SKILL_PREFIX, skillIn, skillName, skillTitle, ToolsMenu, withoutSkill } from "./tools-menu.tsx"
 
 type FindMatch = { readonly element: HTMLElement }
+
+function softKeyboard(): boolean {
+  return typeof window.matchMedia === "function" && window.matchMedia("(hover: none)").matches
+}
+
+function clearFindMark(): void {
+  for (const element of document.querySelectorAll("[data-find-hit]")) element.removeAttribute("data-find-hit")
+}
+
+function markFind(list: readonly FindMatch[], index: number): void {
+  clearFindMark()
+  const match = list[index]
+  if (!match) return
+  match.element.setAttribute("data-find-hit", "")
+  match.element.scrollIntoView({ block: "center" })
+}
 
 function findMatches(root: HTMLElement | undefined, raw: string): readonly FindMatch[] {
   const needle = raw.trim().toLowerCase()
@@ -451,12 +468,13 @@ export function PermissionCard(props: {
 }
 
 function ReplyActions(props: { text: string }) {
+  const clipboard = useClipboard()
   const [copied, setCopied] = createSignal(false)
   const [note, setNote] = createSignal("")
   const later = useTimeout()
   const copy = async () => {
     try {
-      await navigator.clipboard?.writeText(props.text)
+      await clipboard.writeText(props.text)
       setCopied(true)
       setNote("Copied.")
       later(() => {
@@ -832,7 +850,6 @@ export function Composer(props: {
   }
   const model = () => props.config.find((o) => o.category === "model" && o.type === "select")
   const mode = () => props.config.find((o) => o.category === "mode" && o.type === "select")
-  const softKeyboard = () => typeof window.matchMedia === "function" && window.matchMedia("(hover: none)").matches
   const cycleMode = (): { readonly id: string; readonly value: string } | null => {
     const option = mode()
     if (!option) return null
@@ -1029,17 +1046,8 @@ export function Conversation(props: {
   let findInput: HTMLInputElement | undefined
   let findReturn: HTMLElement | null = null
   let composerArea: HTMLTextAreaElement | undefined
+  let conversationRoot: HTMLDivElement | undefined
   const findFound = () => findMatches(scroller(), findQuery())
-  const clearFindMark = () => {
-    for (const element of document.querySelectorAll("[data-find-hit]")) element.removeAttribute("data-find-hit")
-  }
-  const markFind = (list: readonly FindMatch[], index: number) => {
-    clearFindMark()
-    const match = list[index]
-    if (!match) return
-    match.element.setAttribute("data-find-hit", "")
-    match.element.scrollIntoView({ block: "center" })
-  }
   const stepFind = (by: number) => {
     const list = findMatches(scroller(), findQuery())
     if (list.length === 0) return
@@ -1091,19 +1099,24 @@ export function Conversation(props: {
     const element = anchor instanceof Element ? anchor : (anchor?.parentElement ?? null)
     setCited(text.length > 0 && element?.closest("[data-turn-prose]") ? text : null)
   }
+  useDocumentEvent("keydown", (event) => {
+    if (!(event.target instanceof Node) || !conversationRoot?.contains(event.target)) return
+    if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "f") {
+      event.preventDefault()
+      openFind()
+    }
+  })
   return (
     <div
-      class="flex min-h-0 flex-1 flex-col"
-      onKeyDown={(event: KeyboardEvent) => {
-        if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "f") {
-          event.preventDefault()
-          openFind()
-        }
+      ref={(element) => {
+        conversationRoot = element
       }}
+      class="flex min-h-0 flex-1 flex-col"
     >
       <div class="relative flex min-h-0 flex-1 flex-col">
         <div
           ref={setScroller}
+          role="presentation"
           class="min-h-0 flex-1 overflow-y-auto"
           onPointerUp={() => captureSelection()}
           onScroll={() => setCited(null)}
@@ -1136,9 +1149,9 @@ export function Conversation(props: {
             </For>
             <Show when={props.view.outcomeUnknown}>
               {(outcome) => (
-                <p role="status" data-outcome={outcome().reconnected ? "reconnected" : "lost"} class="ps-10 text-xs text-ink-muted">
+                <output data-outcome={outcome().reconnected ? "reconnected" : "lost"} class="ps-10 text-xs text-ink-muted">
                   {unknownLine(outcome())}
-                </p>
+                </output>
               )}
             </Show>
           </div>
