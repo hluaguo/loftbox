@@ -147,6 +147,8 @@ let
     egressAudit = "${stateDir}/egress/audit.jsonl";
     inherit (cfg) capacity;
     stateMiB = cfg.guest.stateMiB;
+    memMiB = cfg.guest.memMiB;
+    slotOverheadMiB = cfg.guest.overheadMiB;
     readyTimeout = "120s";
     sessionTtl = "8h";
     defaultAgent = cfg.guest.defaultAgent;
@@ -333,6 +335,11 @@ in
       type = types.ints.unsigned;
       default = 8192;
     };
+    hostServicesMiB = mkOption {
+      type = types.ints.unsigned;
+      default = 1024;
+      description = "RAM the host's own services need, taken out of hostReserveMiB.";
+    };
     capacity = mkOption {
       type = types.ints.between 1 slotLib.maxSlots;
       default = (cfg.hostMemMiB - cfg.hostReserveMiB) / cfg.guest.memMiB;
@@ -359,6 +366,11 @@ in
       stateMiB = mkOption {
         type = types.ints.positive;
         default = 20480;
+      };
+      overheadMiB = mkOption {
+        type = types.ints.unsigned;
+        default = 256;
+        description = "Host RAM one slot needs beside its guest RAM: QEMU, virtio-blk, 9p and two virtio-net devices.";
       };
       packages = mkOption {
         type = types.listOf types.package;
@@ -479,6 +491,14 @@ in
       {
         assertion = cfg.guest.memMiB != 2048;
         message = "services.loftbox.guest.memMiB must not be 2048: QEMU's microvm machine hangs (P9).";
+      }
+      {
+        assertion = cfg.capacity * cfg.guest.overheadMiB + cfg.hostServicesMiB <= cfg.hostReserveMiB;
+        message = "services.loftbox.hostReserveMiB (${toString cfg.hostReserveMiB}) cannot cover hostServicesMiB (${toString cfg.hostServicesMiB}) plus capacity (${toString cfg.capacity}) x guest.overheadMiB (${toString cfg.guest.overheadMiB}) = ${toString (cfg.capacity * cfg.guest.overheadMiB + cfg.hostServicesMiB)} MiB. Every slot costs host RAM outside its guest, and the unclaimed RAM on this host is hostMemMiB minus capacity x guest.memMiB; raise hostReserveMiB to at least that figure, or lower capacity.";
+      }
+      {
+        assertion = cfg.capacity * cfg.guest.memMiB + cfg.hostReserveMiB <= cfg.hostMemMiB;
+        message = "services.loftbox.capacity (${toString cfg.capacity}) x guest.memMiB (${toString cfg.guest.memMiB}) plus hostReserveMiB (${toString cfg.hostReserveMiB}) is ${toString (cfg.capacity * cfg.guest.memMiB + cfg.hostReserveMiB)} MiB, more than hostMemMiB (${toString cfg.hostMemMiB}); lower capacity or raise hostMemMiB.";
       }
       {
         assertion = lib.all (n: builtins.stringLength (slotLib.tap n) <= 15) slots;

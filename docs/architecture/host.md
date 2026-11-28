@@ -51,13 +51,16 @@ With the shipped defaults (`hostReserveMiB = 8192`, `memMiB = 6144`):
 | 262144 | 41 | 251904 | 10240 | 250 |
 | 1568768 | 254 (`maxSlots`) | 1560576 | 8192 | 32 |
 
-Because the division truncates, `capacity * memMiB + hostReserveMiB <= hostMemMiB` always holds: the reserve is never eaten by a guest. What the formula leaves out is everything a slot costs besides its guest RAM. `hostReserveMiB` is a single fixed number that has to absorb the host services (systemd, Caddy, the portal, the gateway with its SQLite file, the egress proxy: a few hundred MiB) plus one QEMU process per slot (QEMU's own RSS, virtio-blk, 9p with `msize=262144`, and two virtio-net devices; budget 128-256 MiB per slot, not measured here). The slack is always between 8192 and 14335 MiB, so the per-slot share of it falls as the host grows: 256 MiB per slot runs out at 32 slots, which is `hostMemMiB = 204800`. Above that the arithmetic under-reserves and a full host is a host waiting for the OOM killer. The fix, not made here, is a per-slot overhead term in the formula:
+Because the division truncates, `capacity * memMiB + hostReserveMiB <= hostMemMiB` always holds: the reserve is never eaten by a guest. What the formula leaves out is everything a slot costs besides its guest RAM. `hostReserveMiB` is a single fixed number that has to absorb the host services (systemd, Caddy, the portal, the gateway with its SQLite file, the egress proxy: a few hundred MiB) plus one QEMU process per slot (QEMU's own RSS, virtio-blk, 9p with `msize=262144`, and two virtio-net devices; budget 128-256 MiB per slot, not measured here). The slack is always between 8192 and 14335 MiB, so the per-slot share of it falls as the host grows: 256 MiB per slot runs out at 32 slots, which is `hostMemMiB = 204800`. Above that the arithmetic under-reserves and a full host is a host waiting for the OOM killer. The alternative fix, which would change capacity at the shipped defaults (`9` slots becomes `8` on 64 GiB), is a per-slot overhead term in the formula:
 
 ```
 capacity = (hostMemMiB - hostReserveMiB - hostServicesMiB) / (guest.memMiB + overheadMiB)
 ```
 
-`capacity` is also a plain option (`1` to `254`), and overriding it is not checked against `hostMemMiB`: `capacity = 20` with `memMiB = 6144` on a 64 GiB host declares 122880 MiB of guest RAM. Since the default derives it, only an operator who sets it is exposed, and an assertion `capacity * memMiB + hostReserveMiB <= hostMemMiB` would catch it.
+Two assertions keep the arithmetic honest, and both pass at the shipped defaults:
+
+- `capacity * guest.memMiB + hostReserveMiB <= hostMemMiB`, so an explicit `capacity` cannot claim more guest RAM than the host has (`capacity = 20` with `memMiB = 6144` on a 64 GiB host declares 122880 MiB and is refused).
+- `capacity * guest.overheadMiB + hostServicesMiB <= hostReserveMiB`, the reserve's actual job. With `hostServicesMiB = 1024` and `guest.overheadMiB = 256`, the fixed 8192 MiB reserve covers 28 slots (`1024 + 28 * 256 = 8192`), so the assertion first fires at `capacity = 29`, `hostMemMiB = 186368` (182 GiB); at `capacity = 41` (`hostMemMiB = 262144`) the reserve is 1280 MiB short. The message names the number to set `hostReserveMiB` to. Both figures are budgets, not measurements: the per-slot overhead is QEMU's own RSS and device buffers, which no test here can size without booting a guest.
 
 Three more things are unasserted:
 
