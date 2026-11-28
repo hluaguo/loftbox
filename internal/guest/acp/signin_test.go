@@ -1,6 +1,7 @@
 package acp_test
 
 import (
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
@@ -253,5 +254,44 @@ func TestAuthRequiredMarksAgentUntilSignIn(t *testing.T) {
 	}
 	if _, err := mgr.NewSession(t.Context(), "claude", ""); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestAuthRequiredTurnSaysSignIn(t *testing.T) {
+	dir := shortSockDir(t)
+	sock := filepath.Join(dir, "agent.sock")
+	mock := startFakeAgent(t, sock, true)
+
+	mgr, _ := newTestManager(t, []setup.RuntimeAgent{{Name: "claude", Label: "Claude Code", SignIn: "user", Socket: sock}}, nil, nil)
+	wsURL := startWSServer(t, mgr)
+	tab := dialWS(t, wsURL)
+	if m := readWS(t, tab); m["type"] != "agents" {
+		t.Fatalf("first frame %v", m)
+	}
+
+	snap, err := mgr.NewSession(t.Context(), "claude", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw, err := json.Marshal(mgr.Agents()[0].AuthMethods[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(raw), `"_meta":{"api-key":{"provider":"openai"}}`) {
+		t.Fatalf("authMethods lost _meta: %s", raw)
+	}
+	mock.mu.Lock()
+	mock.promptErr = &acp.RPCError{Code: -32000, Message: "Authentication required"}
+	mock.mu.Unlock()
+	writeWS(t, tab, map[string]any{"type": "session.attach", "id": snap.Meta.ID})
+	writeWS(t, tab, map[string]any{"type": "prompt", "id": snap.Meta.ID, "content": []any{map[string]any{"type": "text", "text": "hi"}}})
+	for {
+		m := readWS(t, tab)
+		if m["type"] == "turn" && m["status"] == "error" {
+			if m["error"] != "Sign in to Claude Code to continue." {
+				t.Fatalf("turn error %q", m["error"])
+			}
+			return
+		}
 	}
 }

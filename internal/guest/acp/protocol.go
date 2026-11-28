@@ -89,6 +89,7 @@ type AuthMethod struct {
 	Type        string            `json:"type,omitempty"`
 	Args        []string          `json:"args,omitempty"`
 	Env         map[string]string `json:"env,omitempty"`
+	Meta        json.RawMessage   `json:"_meta,omitempty"`
 }
 
 type InitializeResult struct {

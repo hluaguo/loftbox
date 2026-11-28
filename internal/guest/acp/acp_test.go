@@ -54,6 +54,7 @@ type fakeMockAgent struct {
 	promptHook func(sendNotify func(any), callClient func(string, any, any) error, params acp.PromptParams) (acp.PromptResult, error)
 	authHook   func(callClient func(string, any, any) error, notify func(string, any)) error
 	newErr     *acp.RPCError
+	promptErr  *acp.RPCError
 	cancelHook func()
 
 	activeMu    sync.Mutex
@@ -228,7 +229,7 @@ func (m *fakeMockAgent) handleRPC(
 				LoadSession: m.supportsL,
 			},
 			AuthMethods: []acp.AuthMethod{
-				{ID: "oauth", Name: "Sign in"},
+				{ID: "oauth", Name: "Sign in", Meta: json.RawMessage(`{"api-key":{"provider":"openai"}}`)},
 				{ID: "cli", Name: "Sign in in a terminal", Type: "terminal", Args: []string{`printf '__SIGNED_IN_%s__\n' "$AUTH_MODE"`}, Env: map[string]string{"AUTH_MODE": "claudeai"}},
 			},
 		}, nil)
@@ -303,7 +304,12 @@ func (m *fakeMockAgent) handleRPC(
 		_ = json.Unmarshal(msg.Params, &p)
 		m.mu.Lock()
 		hook := m.promptHook
+		promptErr := m.promptErr
 		m.mu.Unlock()
+		if promptErr != nil {
+			reply(nil, promptErr)
+			return
+		}
 		if hook != nil {
 			res, err := hook(sendUpdate, callClient, p)
 			if err != nil {

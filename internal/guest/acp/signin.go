@@ -75,13 +75,25 @@ func (m *Manager) authTerminal(ctx context.Context, agentName, methodID string) 
 
 const authRequiredCode = -32000
 
+func authRequired(err error) bool {
+	var rpcErr *RPCError
+	return errors.As(err, &rpcErr) && rpcErr.Code == authRequiredCode
+}
+
+func (m *Manager) turnError(agentName string, err error) string {
+	ac := m.agentConns[agentName]
+	if ac != nil && ac.spec.SignIn == "user" && authRequired(err) {
+		return "Sign in to " + ac.spec.Label + " to continue."
+	}
+	return err.Error()
+}
+
 func (m *Manager) noteSignIn(agentName string, err error) {
 	ac := m.agentConns[agentName]
 	if ac == nil || ac.spec.SignIn != "user" {
 		return
 	}
-	var rpcErr *RPCError
-	needs := errors.As(err, &rpcErr) && rpcErr.Code == authRequiredCode
+	needs := authRequired(err)
 	if !needs && err != nil {
 		return
 	}

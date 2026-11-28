@@ -429,12 +429,13 @@ func (m *Manager) runPrompt(ls *liveSession, blocks []json.RawMessage) {
 	ls.meta.Updated = now
 	m.notifyBusyLocked()
 	if err != nil {
-		_ = m.cfg.Sessions.AppendTurn(id, now, "", err.Error())
+		msg := m.turnError(ls.meta.Agent, err)
+		_ = m.cfg.Sessions.AppendTurn(id, now, "", msg)
 		m.broadcastLocked(id, wsServerMsg{
 			Type:   "turn",
 			ID:     id,
 			Status: "error",
-			Error:  err.Error(),
+			Error:  msg,
 			Busy:   boolPtr(false),
 		})
 		m.mu.Unlock()
