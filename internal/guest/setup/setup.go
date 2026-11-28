@@ -243,6 +243,15 @@ func ensureDir(path string, perm fs.FileMode, owner, grp string, chown Owner) er
 	return nil
 }
 
+func ensureVaultTarget(path string, chown Owner) error {
+	if _, err := os.Stat(path); err == nil {
+		return nil
+	} else if !errors.Is(err, fs.ErrNotExist) {
+		return fmt.Errorf("stat %s: %w", path, err)
+	}
+	return ensureDir(path, 0o700, "root", "root", chown)
+}
+
 func writeEnvLine(w io.Writer, name, value string) error {
 	if strings.ContainsAny(name, "=\n\r") || strings.ContainsAny(value, "\n\r") {
 		return fmt.Errorf("invalid env variable %q", name)
@@ -491,7 +500,7 @@ func Run(p Paths, chown Owner) error {
 			ra.SignInHosts = a.SignInHosts
 			ra.VaultID = vaultID(id.Tenant, a.Name)
 			homeDir = filepath.Join(p.Run, "vault", a.Name)
-			if err := ensureDir(homeDir, 0o700, "root", "root", chown); err != nil {
+			if err := ensureVaultTarget(homeDir, chown); err != nil {
 				return err
 			}
 		}

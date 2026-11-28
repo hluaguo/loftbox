@@ -360,3 +360,28 @@ func TestRunLeavesOldPlaintextHomeAlone(t *testing.T) {
 		t.Fatalf("gone.luks still there: %v", err)
 	}
 }
+
+func TestRunLeavesAnExistingVaultTargetAlone(t *testing.T) {
+	p := vaultFixture(t)
+	if err := setup.Run(p, owners{}.chown); err != nil {
+		t.Fatal(err)
+	}
+	target := filepath.Join(p.Run, "vault", "kept")
+	if err := os.Chmod(target, 0o750); err != nil {
+		t.Fatal(err)
+	}
+	second := owners{}
+	if err := setup.Run(p, second.chown); err != nil {
+		t.Fatal(err)
+	}
+	if got, ok := second["kept"]; ok {
+		t.Fatalf("second setup run chowned the vault mount point to %s", got)
+	}
+	info, err := os.Stat(target)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if info.Mode().Perm() != 0o750 {
+		t.Fatalf("second setup run rewrote the vault mount point mode to %v", info.Mode().Perm())
+	}
+}
