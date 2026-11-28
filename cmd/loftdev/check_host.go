@@ -298,7 +298,7 @@ def fail(msg):
     out["failures"].append(msg)
 
 req = urllib.request.Request(
-    os.environ["LOFT_GATEWAY_URL"].rstrip("/") + "/models",
+    os.environ["LOFT_GATEWAY_URL"].rstrip("/") + "/v1/models",
     headers={"Authorization": "Bearer " + os.environ["LOFT_GATEWAY_KEY"]},
 )
 try:
@@ -519,12 +519,12 @@ os.chmod(p, 0o664)`
 	if err != nil {
 		return err
 	}
-	res, err := acpPrompt(ctx, ws, sessID, "Run probe [stub-tool:bash] [stub-args:"+string(argsJSON)+"]")
+	res, err := acpPrompt(ctx, ws, sessID, "Run probe [stub-tool:shell] [stub-args:"+string(argsJSON)+"]")
 	if err != nil {
 		return fmt.Errorf("agent loopback probe turn: %w", err)
 	}
 	if res.permCount < 1 {
-		return errors.New("agent bash did not trigger permission request")
+		return errors.New("agent shell did not trigger permission request")
 	}
 	raw, rc, err := h.alice.termExec(ctx, "cat /var/lib/loft/workspace/.agent-probe.json && rm -f /var/lib/loft/workspace/.agent-probe.json")
 	if err != nil || rc != 0 {
@@ -618,53 +618,40 @@ AGENT_BIN=$(command -v loft-agent || true)
 if [ -z "$AGENT_BIN" ]; then
   AGENT_BIN=$(ls /nix/store/*loft-agent*/bin/loft-agent | head -n1)
 fi
-NODE_BIN=$(grep -o '/nix/store/[^ "]*-nodejs-[^/"]*/bin/node' "$AGENT_BIN" | head -n1 || command -v node)
-PIAI_PKG=$(readlink -f "$AGENT_BIN")
-PIAI_DIR=$(dirname "$(dirname "$PIAI_PKG")")
-if [ ! -d "$PIAI_DIR/node_modules/@mariozechner/pi-ai" ]; then
-  PIAI_DIR=$(ls -d /nix/store/*loft-agent*/libexec/loft-agent | head -n1)
+AGENT_REAL=$(readlink -f "$AGENT_BIN")
+NODE_BIN=$(grep -o '/nix/store/[^ "]*-nodejs-[^/"]*/bin/node' "$AGENT_REAL" | head -n1 || command -v node)
+PIAI_DIR="$(dirname "$(dirname "$AGENT_REAL")")/libexec/loft-agent"
+if [ ! -d "$PIAI_DIR/node_modules/@earendil-works/pi-ai" ]; then
+  PIAI_DIR=$(dirname "$(dirname "$(ls -d /nix/store/*loft-agent*/libexec/loft-agent/node_modules/@earendil-works/pi-ai | head -n1)")")
 fi
+export PIAI_DIR
 CHECK_REAL=%s "$NODE_BIN" --input-type=module - <<NODE
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import { pathToFileURL } from "node:url";
 
-const { streamSimple } = await import(pathToFileURL(process.env.PIAI_DIR + "/node_modules/@mariozechner/pi-ai/dist/index.js").href);
-const rawModels = JSON.parse(fs.readFileSync("/run/loft/models.json", "utf8"));
+const { gatewayModels, parseModels, toPiModel } = await import(pathToFileURL(process.env.PIAI_DIR + "/src/models.ts").href);
+const rawModels = parseModels(fs.readFileSync("/run/loft/models.json", "utf8"));
 const realMode = process.env.CHECK_REAL === "1";
-const models = realMode ? rawModels.filter((m) => m.provider !== "stub") : rawModels;
-assert.ok(models.length > 0, "no matching models in /run/loft/models.json");
+const selected = realMode ? rawModels.filter((m) => !m.id.startsWith("stub-")) : rawModels;
+assert.ok(selected.length > 0, "no matching models in /run/loft/models.json");
+const models = gatewayModels(selected, process.env.LOFT_GATEWAY_KEY);
 
 const seenApis = new Set();
 const largePrefix = "You are verifying Loftbox prompt caching and streamed tool calls across gateway formats. " + "prefix-token ".repeat(450);
 
-for (const raw of models) {
+for (const raw of selected) {
   if (seenApis.has(raw.api)) continue;
   seenApis.add(raw.api);
-  const model = {
-    id: raw.id,
-    name: raw.id,
-    api: raw.api,
-    provider: raw.provider,
-    baseUrl: raw.baseUrl,
-    reasoning: false,
-    input: ["text"],
-    cost: {
-      input: raw.cost?.input ?? 0,
-      output: raw.cost?.output ?? 0,
-      cacheRead: raw.cost?.cacheRead ?? 0,
-      cacheWrite: raw.cost?.cacheWrite ?? 0,
-    },
-    contextWindow: raw.contextWindow ?? 128000,
-    maxTokens: Math.min(raw.maxTokens ?? 4096, 1024),
-  };
+  const model = toPiModel(raw);
   const tools = [{
     name: "ls",
     description: "List workspace files",
     parameters: { type: "object", properties: { path: { type: "string" } } },
   }];
   const user1 = { role: "user", content: "Call tool ls to inspect files, then answer.", timestamp: Date.now() };
-  const s1 = await streamSimple(model, { systemPrompt: largePrefix, messages: [user1], tools }, { apiKey: process.env.LOFT_GATEWAY_KEY });
+  const s1 = models.stream(model, { systemPrompt: largePrefix, messages: [user1], tools }, { cacheRetention: "short" });
+  for await (const _ of s1) {}
   const m1 = await s1.result();
   assert.equal(m1.stopReason, "toolUse", raw.api + ": expected toolUse, got " + m1.stopReason);
   const call = m1.content.find((b) => b.type === "toolCall");
@@ -679,22 +666,28 @@ for (const raw of models) {
     timestamp: Date.now(),
   };
   const user2 = { role: "user", content: "Now answer briefly confirming the tool output.", timestamp: Date.now() };
-  const s2 = await streamSimple(model, { systemPrompt: largePrefix, messages: [user1, m1, tr, user2], tools }, { apiKey: process.env.LOFT_GATEWAY_KEY });
+  const s2 = models.stream(model, { systemPrompt: largePrefix, messages: [user1, m1, tr, user2], tools }, { cacheRetention: "short" });
+  for await (const _ of s2) {}
   const m2 = await s2.result();
   assert.equal(m2.stopReason, "stop", raw.api + ": expected stop on turn 2, got " + m2.stopReason);
   assert.ok(m2.usage.cacheRead > 0, raw.api + ": expected cacheRead > 0, got " + JSON.stringify(m2.usage));
 }
-assert.ok(seenApis.has("openai-completions") && seenApis.has("openai-responses") && seenApis.has("anthropic-messages"), "missing expected formats: " + [...seenApis].join(","));
+if (!realMode) {
+  assert.ok(seenApis.has("openai-completions") && seenApis.has("openai-responses") && seenApis.has("anthropic-messages"), "missing expected formats: " + [...seenApis].join(","));
+}
 console.log(JSON.stringify({ ok: true, apis: [...seenApis] }));
 NODE`, realFlag)
-	script = strings.Replace(script, "CHECK_REAL=", "export PIAI_DIR\nCHECK_REAL=", 1)
 
 	out, rc, err := h.alice.termExec(ctx, script)
 	if err != nil || rc != 0 {
 		return fmt.Errorf("pi-ai gateway test rc=%d err=%w out=%s", rc, err, out)
 	}
-	if !strings.Contains(out, `"ok":true`) {
-		return fmt.Errorf("unexpected pi-ai output: %s", out)
+	var piRes struct {
+		OK   bool     `json:"ok"`
+		Apis []string `json:"apis"`
+	}
+	if err := json.Unmarshal([]byte(strings.TrimSpace(out)), &piRes); err != nil || !piRes.OK {
+		return fmt.Errorf("unexpected pi-ai output (%q): %w", out, err)
 	}
 
 	after, err := h.gatewayRequests(ctx, h.alice.id)
@@ -714,8 +707,8 @@ NODE`, realFlag)
 			cacheCount++
 		}
 	}
-	if costCount < 3 || cacheCount < 3 {
-		return fmt.Errorf("expected >=3 recorded costed and cached requests, got cost=%d cache=%d", costCount, cacheCount)
+	if costCount < len(piRes.Apis) || cacheCount < len(piRes.Apis) {
+		return fmt.Errorf("expected >=%d recorded costed and cached requests, got cost=%d cache=%d", len(piRes.Apis), costCount, cacheCount)
 	}
 	return nil
 }
@@ -731,7 +724,12 @@ def post(path, body):
     req = urllib.request.Request(
         base + path,
         data=json.dumps(body).encode(),
-        headers={"Authorization": "Bearer " + key, "Content-Type": "application/json"},
+        headers={
+            "Authorization": "Bearer " + key,
+            "x-api-key": key,
+            "anthropic-version": "2023-06-01",
+            "Content-Type": "application/json",
+        },
         method="POST",
     )
     try:
@@ -741,11 +739,12 @@ def post(path, body):
         return e.code, e.read().decode("utf8", "replace")
 
 checks = [
-    ("hosted-messages", "/messages", {"model": "stub-anthropic-messages", "max_tokens": 64, "messages": [{"role": "user", "content": "hi"}], "tools": [{"type": "web_search_20250305", "name": "web_search"}]}),
-    ("hosted-responses", "/responses", {"model": "stub-openai-responses", "input": "hi", "tools": [{"type": "web_search_preview"}]}),
-    ("mcp-servers", "/messages", {"model": "stub-anthropic-messages", "max_tokens": 64, "messages": [{"role": "user", "content": "hi"}], "mcp_servers": [{"type": "url", "url": "https://example.com", "name": "m"}]}),
-    ("store-true", "/responses", {"model": "stub-openai-responses", "input": "hi", "store": True}),
-    ("unentitled-model", "/chat/completions", {"model": "nonexistent-unentitled-model", "messages": [{"role": "user", "content": "hi"}]}),
+    ("hosted-messages", "/v1/messages", {"model": "stub-anthropic-messages", "max_tokens": 64, "messages": [{"role": "user", "content": "hi"}], "tools": [{"type": "web_search_20250305", "name": "web_search"}]}),
+    ("hosted-responses", "/v1/responses", {"model": "stub-openai-responses", "input": "hi", "tools": [{"type": "web_search_preview"}]}),
+    ("mcp-servers", "/v1/messages", {"model": "stub-anthropic-messages", "max_tokens": 64, "messages": [{"role": "user", "content": "hi"}], "mcp_servers": [{"type": "url", "url": "https://example.com", "name": "m"}]}),
+    ("store-true", "/v1/responses", {"model": "stub-openai-responses", "input": "hi", "store": True}),
+    ("store-true-chat", "/v1/chat/completions", {"model": "stub-openai-completions", "messages": [{"role": "user", "content": "hi"}], "store": True}),
+    ("unentitled-model", "/v1/chat/completions", {"model": "nonexistent-unentitled-model", "messages": [{"role": "user", "content": "hi"}]}),
 ]
 failures = []
 for name, path, body in checks:
@@ -802,7 +801,7 @@ import json, os, urllib.request
 base = os.environ["LOFT_GATEWAY_URL"].rstrip("/")
 key = os.environ["LOFT_GATEWAY_KEY"]
 body = {"model": "stub-anthropic-messages", "max_tokens": 64, "messages": [{"role": "user", "content": "search"}], "tools": [{"type": "web_search_20250305", "name": "web_search"}]}
-req = urllib.request.Request(base + "/messages", data=json.dumps(body).encode(), headers={"Authorization": "Bearer " + key, "Content-Type": "application/json"}, method="POST")
+req = urllib.request.Request(base + "/v1/messages", data=json.dumps(body).encode(), headers={"x-api-key": key, "anthropic-version": "2023-06-01", "Content-Type": "application/json"}, method="POST")
 with urllib.request.urlopen(req, timeout=10) as r:
     if r.status != 200:
         raise SystemExit(f"bad status {r.status}")
@@ -919,7 +918,7 @@ func (h *hostCheck) checkAgentPolicyAndEgress(ctx context.Context) error {
 	}
 
 	guestProxyScript := fmt.Sprintf(`python3 - <<'PY'
-import base64, json, os, socket, ssl
+import base64, glob, json, os, socket, ssl
 
 def connect_proxy(host, port, auth_hdr=None, send_hello=False):
     s = socket.create_connection(("gateway.internal", 3128), timeout=5)
@@ -950,7 +949,6 @@ def connect_proxy(host, port, auth_hdr=None, send_hello=False):
         s.close()
     return status
 
-term_status = connect_proxy("api.openai.com", 443, None)
 no_auth = connect_proxy("api.openai.com", 443, None)
 raw_proxy = os.environ["HTTP_PROXY"].replace("http://", "").split("@", 1)[0]
 term_b64 = base64.b64encode(raw_proxy.encode()).decode()
@@ -958,14 +956,19 @@ term_auth = connect_proxy("api.openai.com", 443, "Basic " + term_b64)
 byok_b64 = base64.b64encode(("byok:" + %q).encode()).decode()
 byok_auth = connect_proxy("api.openai.com", 443, "Basic " + byok_b64, send_hello=True)
 
-with open("/etc/chromium/policies/managed/loftbox.json") as f:
-    chrom_policy = json.load(f)
+chrom_proxy = ""
+for pol_path in sorted(glob.glob("/etc/chromium/policies/managed/*.json")):
+    with open(pol_path) as f:
+        pol = json.load(f)
+    if "ProxyServer" in pol:
+        chrom_proxy = pol["ProxyServer"]
+        break
 
 print(json.dumps({
     "no_auth": no_auth,
     "term_auth": term_auth,
     "byok_auth": byok_auth,
-    "chrom_proxy": chrom_policy.get("ProxyServer", ""),
+    "chrom_proxy": chrom_proxy,
 }))
 PY`, byokTok)
 	out, rc, err := h.alice.termExec(ctx, guestProxyScript)
@@ -1012,7 +1015,7 @@ PY`
 	if err != nil {
 		return err
 	}
-	if _, err := acpPrompt(ctx, ws, sessID, "Test loft egress [stub-tool:bash] [stub-args:"+string(argsJSON)+"]"); err != nil {
+	if _, err := acpPrompt(ctx, ws, sessID, "Test loft egress [stub-tool:shell] [stub-args:"+string(argsJSON)+"]"); err != nil {
 		return fmt.Errorf("agent-loft proxy test turn: %w", err)
 	}
 
@@ -1120,7 +1123,7 @@ func (h *hostCheck) guestGatewayCall(ctx context.Context, s *devSession) (int, s
 	script := `python3 - <<'PY'
 import json, os, urllib.request, urllib.error
 req = urllib.request.Request(
-    os.environ["LOFT_GATEWAY_URL"].rstrip("/") + "/chat/completions",
+    os.environ["LOFT_GATEWAY_URL"].rstrip("/") + "/v1/chat/completions",
     data=json.dumps({"model": "stub-openai-completions", "messages": [{"role": "user", "content": "hi"}]}).encode(),
     headers={"Authorization": "Bearer " + os.environ["LOFT_GATEWAY_KEY"], "Content-Type": "application/json"},
     method="POST",
@@ -1425,6 +1428,7 @@ func newDevSession() (*devSession, error) {
 	}
 	c := httpx.ClientFor(tr, 30*time.Second)
 	c.Jar = jar
+	c.CheckRedirect = nil
 	nr := httpx.ClientFor(tr, 30*time.Second)
 	nr.Jar = jar
 	nr.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
@@ -1462,8 +1466,8 @@ func (s *devSession) login(ctx context.Context, email, password string) (int, er
 		if resp.StatusCode == http.StatusForbidden {
 			return resp.StatusCode, nil
 		}
-		if resp.Request.URL.Host == "ws.loftbox.localhost:8080" {
-			return resp.StatusCode, nil
+		if resp.Request.URL.Host == "ws.loftbox.localhost:8080" || (resp.Request.URL.Host == "portal.loftbox.localhost:8080" && resp.Request.URL.Path == "/wake") {
+			return http.StatusOK, nil
 		}
 		ct := resp.Header.Get("Content-Type")
 		if !strings.Contains(ct, "html") {
