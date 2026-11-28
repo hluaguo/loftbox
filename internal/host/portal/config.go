@@ -62,6 +62,8 @@ type Config struct {
 	EgressAudit           string                    `json:"egressAudit"`
 	Capacity              int                       `json:"capacity"`
 	StateMiB              int                       `json:"stateMiB"`
+	MemMiB                int                       `json:"memMiB"`
+	SlotOverheadMiB       int                       `json:"slotOverheadMiB"`
 	IdleTimeout           Duration                  `json:"idleTimeout"`
 	ReadyTimeout          Duration                  `json:"readyTimeout"`
 	SessionTTL            Duration                  `json:"sessionTtl"`
@@ -104,6 +106,12 @@ func (c *Config) Validate() error {
 	}
 	if c.StateMiB < 1024 {
 		errs = append(errs, fmt.Errorf("stateMiB %d is below 1024", c.StateMiB))
+	}
+	if c.MemMiB <= 0 {
+		errs = append(errs, fmt.Errorf("memMiB %d must be positive: a wake cannot be sized against memory without it", c.MemMiB))
+	}
+	if c.SlotOverheadMiB < 0 {
+		errs = append(errs, fmt.Errorf("slotOverheadMiB %d must not be negative", c.SlotOverheadMiB))
 	}
 	if c.IdleTimeout.Duration <= 0 {
 		c.IdleTimeout.Duration = 30 * time.Minute

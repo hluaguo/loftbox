@@ -16,6 +16,7 @@ import (
 	"sync"
 	"time"
 
+	"loftbox/internal/host/slotvm"
 	"loftbox/internal/shared/addr"
 	"loftbox/internal/shared/clock"
 	"loftbox/internal/shared/httpx"
@@ -40,6 +41,7 @@ type Deps struct {
 	Units      Units
 	Imager     Imager
 	Prober     StatusProber
+	Memory     slotvm.Memory
 	Clock      clock.Clock
 	Log        *slog.Logger
 	HTTP       *http.Client
@@ -87,6 +89,9 @@ func New(ctx context.Context, cfg Config, deps Deps) (*Server, error) {
 	if deps.PollEvery == 0 {
 		deps.PollEvery = time.Second
 	}
+	if deps.Memory == nil {
+		deps.Memory = slotvm.ProcMeminfo{}
+	}
 	token, err := secret.ReadFile(cfg.GatewayAdminTokenFile)
 	if err != nil {
 		return nil, fmt.Errorf("gateway admin token: %w", err)
@@ -131,27 +136,31 @@ func New(ctx context.Context, cfg Config, deps Deps) (*Server, error) {
 		s.providers[name] = &oidcProvider{name: name, cfg: pc, secret: sec, client: deps.HTTP, redirect: cfg.PublicURL + "/callback"}
 	}
 	s.mgr = &manager{
-		capacity:       cfg.Capacity,
-		vms:            map[tenant.ID]*vm{},
-		slots:          map[addr.Slot]tenant.ID{},
-		layout:         layout{root: cfg.StateDir},
-		units:          deps.Units,
-		imager:         deps.Imager,
-		prober:         deps.Prober,
-		gateway:        s.gateway,
-		store:          st,
-		clock:          deps.Clock,
-		log:            deps.Log,
-		stateMiB:       cfg.StateMiB,
-		idleTimeout:    cfg.IdleTimeout.Duration,
-		readyTimeout:   cfg.ReadyTimeout.Duration,
-		pollEvery:      deps.PollEvery,
-		egressIdentity: egressKey,
-		defaultAgent:   cfg.DefaultAgent,
-		agents:         cfg.Agents,
-		slotGauge:      reg.Gauge("loftbox_portal_slots", "Slots by state.", "state"),
-		wakeTime:       reg.Counter("loftbox_portal_wake_seconds_total", "Summed time from bind to loftd ready."),
-		failures:       reg.Counter("loftbox_portal_vm_failures_total", "VMs that failed to become ready or to bind."),
+		capacity:        cfg.Capacity,
+		vms:             map[tenant.ID]*vm{},
+		slots:           map[addr.Slot]tenant.ID{},
+		layout:          layout{root: cfg.StateDir},
+		units:           deps.Units,
+		imager:          deps.Imager,
+		prober:          deps.Prober,
+		gateway:         s.gateway,
+		store:           st,
+		clock:           deps.Clock,
+		log:             deps.Log,
+		stateMiB:        cfg.StateMiB,
+		memMiB:          cfg.MemMiB,
+		slotOverheadMiB: cfg.SlotOverheadMiB,
+		memory:          deps.Memory,
+		idleTimeout:     cfg.IdleTimeout.Duration,
+		readyTimeout:    cfg.ReadyTimeout.Duration,
+		pollEvery:       deps.PollEvery,
+		egressIdentity:  egressKey,
+		defaultAgent:    cfg.DefaultAgent,
+		agents:          cfg.Agents,
+		slotGauge:       reg.Gauge("loftbox_portal_slots", "Slots by state.", "state"),
+		wakeTime:        reg.Counter("loftbox_portal_wake_seconds_total", "Summed time from bind to loftd ready."),
+		failures:        reg.Counter("loftbox_portal_vm_failures_total", "VMs that failed to become ready or to bind."),
+		memoryRefusals:  reg.Counter("loftbox_portal_wake_memory_refusals_total", "Wakes left queued because the host had too little memory free."),
 	}
 	if err := s.mgr.rebuild(ctx); err != nil {
 		st.close()

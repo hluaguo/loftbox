@@ -15,6 +15,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -27,6 +28,7 @@ import (
 	"loftbox/gateway"
 	"loftbox/gateway/stub"
 	"loftbox/internal/host/portal"
+	"loftbox/internal/host/slotvm"
 	"loftbox/internal/shared/addr"
 	"loftbox/internal/shared/clock"
 	"loftbox/internal/shared/httpx"
@@ -156,11 +158,24 @@ func (u *fakeUnits) Stop(_ context.Context, unit string) error {
 	return nil
 }
 
+func (u *fakeUnits) started() []string {
+	u.mu.Lock()
+	defer u.mu.Unlock()
+	return slices.Clone(u.starts)
+}
+
 func (u *fakeUnits) Active(_ context.Context, unit string) (bool, error) {
 	u.mu.Lock()
 	defer u.mu.Unlock()
 	return u.active[unit], nil
 }
+
+type fakeMemory struct {
+	available int
+	err       error
+}
+
+func (m fakeMemory) AvailableMiB() (int, error) { return m.available, m.err }
 
 type fakeImager struct{}
 
@@ -207,6 +222,7 @@ type env struct {
 	portal   *httptest.Server
 	units    *fakeUnits
 	prober   *fakeProber
+	memory   slotvm.Memory
 	clock    *clock.Fake
 	stateDir string
 }
@@ -251,13 +267,14 @@ func newEnv(t *testing.T, capacity int, mutate ...func(*portal.ProviderConfig)) 
 	p.claims["bob"] = map[string]any{"sub": "bob-sub", "email": "bob@corp.test", "email_verified": true, "name": "Bob"}
 	p.claims["mallory"] = map[string]any{"sub": "m-sub", "email": "mallory@evil.test", "email_verified": true}
 	e := &env{t: t, idp: p, gw: gw, gwInfer: gwInfer, clock: fake, stateDir: filepath.Join(dir, "state"),
+		memory: fakeMemory{available: 65536},
 		units:  &fakeUnits{active: map[string]bool{}},
 		prober: &fakeProber{ready: map[tenant.ID]bool{}, busy: map[tenant.ID]bool{}, lastInput: map[tenant.ID]int64{}, keys: map[tenant.ID]string{}},
 	}
 	e.cfg = portal.Config{
 		PublicURL: "http://loft.test", WorkspaceURL: "http://ws.loft.test", DB: filepath.Join(dir, "portal.db"), StateDir: e.stateDir,
 		GatewayControl: gwControl.URL, GatewayAdminTokenFile: write("gw-admin2", "gw-admin-token"), EgressIdentityKeyFile: write("egress-id", "egress-identity-secret"), EgressAudit: filepath.Join(dir, "audit.jsonl"),
-		Capacity: capacity, StateMiB: 2048,
+		Capacity: capacity, StateMiB: 2048, MemMiB: 6144, SlotOverheadMiB: 256,
 		DefaultAgent: "loft",
 		Agents: map[string]portal.AgentConfig{
 			"loft": {Label: "Loft", Policy: portal.AgentPolicy{Tenants: portal.TenantScope{All: true}, SignIn: portal.SignInGateway}},
@@ -272,13 +289,20 @@ func newEnv(t *testing.T, capacity int, mutate ...func(*portal.ProviderConfig)) 
 func (e *env) start() {
 	e.t.Helper()
 	web := fstest.MapFS{"portal/index.html": {Data: []byte("<!doctype html>portal")}, "admin/index.html": {Data: []byte("<!doctype html>admin")}}
-	srv, err := portal.New(e.t.Context(), e.cfg, portal.Deps{Units: e.units, Imager: fakeImager{}, Prober: e.prober, Clock: e.clock, Web: web, HTTP: httpx.Client(5 * time.Second)})
+	srv, err := portal.New(e.t.Context(), e.cfg, portal.Deps{Units: e.units, Imager: fakeImager{}, Prober: e.prober, Memory: e.memory, Clock: e.clock, Web: web, HTTP: httpx.Client(5 * time.Second)})
 	if err != nil {
 		e.t.Fatal(err)
 	}
 	e.srv = srv
 	e.portal = httptest.NewServer(srv.Handler())
 	e.t.Cleanup(func() { e.portal.Close(); srv.Close() })
+}
+
+func (e *env) withMemory(m slotvm.Memory) {
+	e.t.Helper()
+	e.portal.Close()
+	e.memory = m
+	e.start()
 }
 
 type browser struct {

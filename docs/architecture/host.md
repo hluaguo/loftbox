@@ -66,7 +66,7 @@ Three more things are unasserted:
 
 - **CPU.** Nothing ties `capacity * vcpu` to the host's cores: the dev VM fills its 4 cores exactly with 2 slots × 2 vCPU, while the 64 GiB example profile declares 18 vCPU threads and `hostMemMiB` records no core count to check them against.
 - **Declared memory.** `hostMemMiB` has no default and is never compared with the machine's `MemTotal`; a wrong value silently overcommits. `-m 6144M` is a ceiling: QEMU does not reserve it (`-mem-merge on`, no hugepages, no balloon), so a slot's allocation never fails at launch.
-- **A refused wake.** There is no memory check on the wake path at all, so no wake is refused for memory. `wake` queues only when every slot is bound, and the failure mode for a host that is short of RAM is the kernel's OOM killer inside a guest, not a portal error page.
+- **A refused wake.** `dispatchLocked` reads `MemAvailable` from `/proc/meminfo` (`slotvm.ProcMeminfo`, injected through `portal.Deps.Memory`) before it binds the first queued tenant, and leaves the queue alone when the host has less than `guest.memMiB + guest.overheadMiB` free. The tenant stays `queued` with a `reason` naming both figures and the levers (`guest.memMiB`, `capacity`, freeing memory), and `loftbox_portal_wake_memory_refusals_total` counts the refusal. An unreadable `meminfo` logs and lets the wake through, since refusing every wake on a broken `/proc` would take the product down. Slot count and memory are both checked, so a host with free slots and no free RAM no longer starts a guest for the OOM killer to pick.
 
 ## Traps
 

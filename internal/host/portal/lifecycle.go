@@ -11,6 +11,7 @@ import (
 	"sync"
 	"time"
 
+	"loftbox/internal/host/slotvm"
 	"loftbox/internal/shared/addr"
 	"loftbox/internal/shared/clock"
 	"loftbox/internal/shared/metrics"
@@ -95,25 +96,29 @@ type manager struct {
 	slots    map[addr.Slot]tenant.ID
 	queue    []tenant.ID
 
-	layout         layout
-	units          Units
-	imager         Imager
-	prober         StatusProber
-	gateway        *gatewayClient
-	store          *store
-	clock          clock.Clock
-	log            *slog.Logger
-	stateMiB       int
-	idleTimeout    time.Duration
-	readyTimeout   time.Duration
-	pollEvery      time.Duration
-	egressIdentity secret.Value
-	defaultAgent   string
-	agents         map[string]AgentConfig
+	layout          layout
+	units           Units
+	imager          Imager
+	prober          StatusProber
+	gateway         *gatewayClient
+	store           *store
+	clock           clock.Clock
+	log             *slog.Logger
+	stateMiB        int
+	memMiB          int
+	slotOverheadMiB int
+	memory          slotvm.Memory
+	idleTimeout     time.Duration
+	readyTimeout    time.Duration
+	pollEvery       time.Duration
+	egressIdentity  secret.Value
+	defaultAgent    string
+	agents          map[string]AgentConfig
 
-	slotGauge metrics.Vec
-	wakeTime  metrics.Vec
-	failures  metrics.Vec
+	slotGauge      metrics.Vec
+	wakeTime       metrics.Vec
+	failures       metrics.Vec
+	memoryRefusals metrics.Vec
 }
 
 func (m *manager) view(id tenant.ID) VMView {
@@ -229,10 +234,45 @@ func (m *manager) freeSlotLocked(ctx context.Context) (addr.Slot, bool) {
 	return 0, false
 }
 
+func (m *manager) memoryShort() string {
+	if m.memory == nil || m.memMiB <= 0 {
+		return ""
+	}
+	need := m.memMiB + m.slotOverheadMiB
+	available, err := m.memory.AvailableMiB()
+	if err != nil {
+		m.log.Warn("read available memory, waking anyway", "err", err)
+		return ""
+	}
+	if available >= need {
+		return ""
+	}
+	return fmt.Sprintf("waiting for memory: the host has %d MiB available and a slot needs %d MiB (guest.memMiB %d plus %d MiB of slot overhead); free memory on the host, or lower services.loftbox.guest.memMiB or capacity", available, need, m.memMiB, m.slotOverheadMiB)
+}
+
+func (m *manager) refuseQueuedLocked(reason string) {
+	changed := false
+	for _, id := range m.queue {
+		if v := m.vms[id]; v != nil && v.state == Queued && v.reason != reason {
+			v.reason = reason
+			changed = true
+		}
+	}
+	if !changed {
+		return
+	}
+	m.memoryRefusals.Add(1)
+	m.log.Warn("wake waiting for memory", "queued", len(m.queue), "reason", reason)
+}
+
 func (m *manager) dispatchLocked(ctx context.Context) {
 	for len(m.queue) > 0 {
 		s, ok := m.freeSlotLocked(ctx)
 		if !ok {
+			return
+		}
+		if reason := m.memoryShort(); reason != "" {
+			m.refuseQueuedLocked(reason)
 			return
 		}
 		id := m.queue[0]

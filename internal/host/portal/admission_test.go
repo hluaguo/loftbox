@@ -74,7 +74,7 @@ func TestIdentityNeedsSubject(t *testing.T) {
 }
 
 func TestConfigValidation(t *testing.T) {
-	good := Config{PublicURL: "https://loft.test", WorkspaceURL: "https://ws.loft.test", Capacity: 2, StateMiB: 20480, Providers: map[string]ProviderConfig{"g": {Preset: Google, ClientID: "c"}}}
+	good := Config{PublicURL: "https://loft.test", WorkspaceURL: "https://ws.loft.test", Capacity: 2, StateMiB: 20480, MemMiB: 6144, Providers: map[string]ProviderConfig{"g": {Preset: Google, ClientID: "c"}}}
 	if err := good.Validate(); err != nil {
 		t.Fatal(err)
 	}
@@ -83,6 +83,7 @@ func TestConfigValidation(t *testing.T) {
 		"path in origin": func(c *Config) { c.PublicURL = "https://loft.test/app" },
 		"no providers":   func(c *Config) { c.Providers = nil },
 		"zero capacity":  func(c *Config) { c.Capacity = 0 },
+		"no memory":      func(c *Config) { c.MemMiB = 0 },
 		"ms email rules": func(c *Config) {
 			c.Providers = map[string]ProviderConfig{"m": {Preset: Microsoft, ClientID: "c", Directory: "t", AllowDomains: []string{"x"}}}
 		},
