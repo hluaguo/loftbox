@@ -26,16 +26,29 @@ func runCheck(ctx context.Context, e *env, args []string) error {
 	if len(args) > 0 && args[0] == "host" {
 		return runCheckHost(ctx, e, args[1:])
 	}
-	if len(args) != 0 {
-		return errors.New("usage: loftdev check [host [-real]]")
+	fast, err := checkFast(args)
+	if err != nil {
+		return err
 	}
 	if err := e.needRoot(); err != nil {
 		return err
 	}
 	start := time.Now()
 	defer e.total("check", start)
-	if err := runLint(ctx, e, nil); err != nil {
-		return err
+	if fast {
+		for _, line := range fastSkips() {
+			fmt.Fprintln(e.stdout, "skipped "+line)
+		}
+		if err := runLint(ctx, e, []string{"--only", "go"}); err != nil {
+			return err
+		}
+		if err := runLint(ctx, e, []string{"--only", "web"}); err != nil {
+			return err
+		}
+	} else {
+		if err := runLint(ctx, e, nil); err != nil {
+			return err
+		}
 	}
 	if err := e.timed("lint rule self-tests", func() error {
 		if err := e.run(ctx, filepath.Join(e.root, "lint"), "go", "test", "-p", "1", "./..."); err != nil {
@@ -57,6 +70,9 @@ func runCheck(ctx context.Context, e *env, args []string) error {
 			return err
 		}
 	}
+	if fast {
+		return nil
+	}
 	if err := e.timed("pi-ai pin", func() error {
 		return checkPricesPin(e)
 	}); err != nil {
@@ -68,6 +84,27 @@ func runCheck(ctx context.Context, e *env, args []string) error {
 		return err
 	}
 	return nixChecks(ctx, e)
+}
+
+func checkFast(args []string) (bool, error) {
+	fast := false
+	for _, arg := range args {
+		switch arg {
+		case "--fast", "-fast":
+			fast = true
+		default:
+			return false, fmt.Errorf("unknown argument %q (usage: loftdev check [--fast] [host [-real]])", arg)
+		}
+	}
+	return fast, nil
+}
+
+func fastSkips() []string {
+	return []string{
+		"pi-ai pin: fast check does not compare gateway/prices.json with agent/pnpm-lock.yaml",
+		"gateway end to end: fast check does not start the stub gateway or run agent/e2e",
+		"nix checks: fast check does not evaluate or build the flake",
+	}
 }
 
 func checkPricesPin(e *env) error {

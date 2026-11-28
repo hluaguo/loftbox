@@ -19,7 +19,7 @@ type command struct {
 
 var commands = map[string]command{
 	"lint":     {"lint [--only go|web]", "Run loftbox-vet, loft-oxlint and the web typechecks.", runLint},
-	"check":    {"check [host [-real]]", "Run every check that needs no host, or the live host assertions.", runCheck},
+	"check":    {"check [--fast] [host [-real]]", "Run every check that needs no host, or the live host assertions.", runCheck},
 	"gen":      {"gen prices -from <pi-ai package dir> [-check]", "Regenerate gateway/prices.json from the pinned pi-ai package, or check it.", runGen},
 	"slots":    {"slots [-n 254]", "Print the slot table: TAP name, host and guest IP, MAC and hostfwd.", runSlots},
 	"up":       {"up", "Boot the dev host VM from examples/dev.nix.", runUp},
@@ -30,6 +30,7 @@ var commands = map[string]command{
 	"deploy":   {"deploy [-name prod]", "Install or switch a deployment over SSH.", runDeploy},
 	"rollback": {"rollback [-name prod]", "Switch a deployment to its previous generation.", runRollback},
 	"secrets":  {"secrets set <name> [-name prod]", "Write a secret to a deployment over stdin.", runSecrets},
+	"test":     {"test <go package|app>...", "Run Go package tests or an app test suite with per-step timing.", runTest},
 }
 
 func usage() string {
