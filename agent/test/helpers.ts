@@ -38,10 +38,14 @@ export async function harness(opts: { maxSteps?: number; compactAt?: number; kee
   return { agent, faux, store, workspace };
 }
 
-export async function acpHarness(opts: { maxSteps?: number } = {}) {
+export async function acpHarness(opts: { maxSteps?: number; tokensPerSecond?: number } = {}) {
   const dir = await tempDir("loft-acp-");
   const workspaceDir = await tempDir("loft-acp-ws-");
-  const faux = fauxProvider({ provider: providerId, models: [{ id: "m1", contextWindow: 1000, maxTokens: 100 }] });
+  const faux = fauxProvider({
+    provider: providerId,
+    models: [{ id: "m1", contextWindow: 1000, maxTokens: 100 }],
+    ...(opts.tokensPerSecond === undefined ? {} : { tokensPerSecond: opts.tokensPerSecond }),
+  });
   const models = createModels();
   models.setProvider(faux.provider);
   const store = new Store(path.join(dir, "agent.db"));

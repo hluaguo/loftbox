@@ -41,3 +41,16 @@ test("list and walk see files but skip .git and node_modules", async () => {
     [".git", "node_modules", "src"],
   );
 });
+
+test("a name that merely starts with two dots stays inside", async () => {
+  const ws = new Workspace(await tempDir("ws-"));
+  await ws.write("..notes", "x");
+  assert.equal((await ws.read("..notes")).toString(), "x");
+  await ws.write("..dir/f.txt", "y");
+  assert.deepEqual(
+    (await ws.list("..dir")).map((e) => e.name),
+    ["f.txt"],
+  );
+  await assert.rejects(ws.read(".."), EscapeError);
+  await assert.rejects(ws.read("../notes"), EscapeError);
+});

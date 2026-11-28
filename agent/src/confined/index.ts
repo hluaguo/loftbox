@@ -10,6 +10,11 @@ export async function readRuntimeFile(file: string): Promise<string> {
   return readFile(file, "utf8");
 }
 
+function within(root: string, target: string): boolean {
+  const rel = path.relative(root, target);
+  return rel === "" || (rel !== ".." && !rel.startsWith(`..${path.sep}`) && !path.isAbsolute(rel));
+}
+
 export class Workspace {
   readonly root: string;
 
@@ -19,8 +24,7 @@ export class Workspace {
 
   async resolve(rel: string): Promise<string> {
     const target = path.resolve(this.root, rel);
-    const lexical = path.relative(this.root, target);
-    if (lexical.startsWith("..") || path.isAbsolute(lexical)) {
+    if (!within(this.root, target)) {
       throw new EscapeError(`${rel} is outside the workspace`);
     }
     const realRoot = await realpath(this.root);
@@ -31,8 +35,7 @@ export class Workspace {
         throw err;
       });
       if (real !== undefined) {
-        const inside = path.relative(realRoot, real);
-        if (inside.startsWith("..") || path.isAbsolute(inside)) {
+        if (!within(realRoot, real)) {
           throw new EscapeError(`${rel} resolves outside the workspace`);
         }
         return target;

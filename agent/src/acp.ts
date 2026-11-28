@@ -316,6 +316,8 @@ export function createAcpApp(opts: AcpServerOptions): { app: AgentApp; mcp: McpR
         });
         await Promise.all(pendingPerms);
         await notifyChain;
+      } catch (err) {
+        throw turnFailure(err);
       } finally {
         off();
       }
@@ -324,7 +326,7 @@ export function createAcpApp(opts: AcpServerOptions): { app: AgentApp; mcp: McpR
         return { stopReason: "cancelled" };
       }
       if (turnError !== undefined) {
-        throw RequestError.internalError(turnError);
+        throw turnFailure(turnError);
       }
       if (maxStepsHit) {
         return { stopReason: "max_turn_requests" };
@@ -347,6 +349,11 @@ export async function serveAcp(opts: AcpServerOptions): Promise<void> {
   const conn = app.connect(stream);
   await conn.closed;
   mcp.closeAll();
+}
+
+function turnFailure(err: unknown): RequestError {
+  if (err instanceof RequestError) return err;
+  return RequestError.internalError({}, err instanceof Error ? err.message : String(err));
 }
 
 function toPiPrompt(blocks: readonly ContentBlock[]): (TextContent | ImageContent)[] {
