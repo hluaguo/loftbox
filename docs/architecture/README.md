@@ -11,6 +11,7 @@ Where each part of Loftbox lives, how the parts talk to each other, and the trap
 | [agents.md](agents.md) | ACP: agent sockets, `loftd`'s client, sessions, `loft-agent` |
 | [acp.md](acp.md) | The `/acp/ws` envelope field by field, the declared capabilities, the session lifecycle, and every known deviation from ACP v1 |
 | [web.md](web.md) | The web apps, `/acp/ws`, and the HTTP surface they use |
+| [byo-subscription.md](byo-subscription.md) | Agents on the user's own Claude or ChatGPT plan: provider terms, the credential guarantees, terminal and URL sign-in, the vault, ban risk |
 | [ades.md](ades.md) | How Orca, T3 Code and Cindy let one person supervise several agents, and what Loftbox adopts, keeps or rejects |
 
 ## Repository map
