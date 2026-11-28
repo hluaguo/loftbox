@@ -23,6 +23,8 @@ let
   creds = unit: "/run/credentials/${unit}.service";
   slots = lib.genList (n: n) cfg.capacity;
   forSlots = f: lib.listToAttrs (map f slots);
+  slotName = n: "loftbox-slot-${toString n}";
+  slotConfig = n: "${stateDir}/slots/${toString n}/config";
 
   publicHost = slotLib.hostOf cfg.publicUrl;
   workspaceHost = slotLib.hostOf cfg.workspaceUrl;
@@ -578,6 +580,21 @@ in
         ) (lib.filter (name: builtins.match "loftbox-.*" name != null) (builtins.attrNames config.systemd.services));
         message = "Every loftbox-* host unit must keep the shared sandbox: NoNewPrivileges, ProtectSystem=strict, ProtectHome and PrivateTmp.";
       }
+      {
+        assertion = lib.all (
+          n: lib.hasInfix "User=${slotName n}" config.systemd.units."microvm@slot-${toString n}.service".text
+        ) slots;
+        message = "Every slot's QEMU must run as that slot's own user: the rendered microvm@slot-<n> unit must set User=loftbox-slot-<n>.";
+      }
+      {
+        assertion = lib.all (
+          n:
+          lib.any (
+            r: builtins.match "d ${slotConfig n} 2770 loftbox-portal ${slotName n} -" r != null
+          ) config.systemd.tmpfiles.rules
+        ) slots;
+        message = "Every slot's shared config directory must be created 2770 owned by loftbox-portal and that slot's group, so the portal writes files only that slot's QEMU can read.";
+      }
     ];
 
     environment.systemPackages = [ cfg.package ];
@@ -592,7 +609,10 @@ in
       loftbox-portal = { };
       loftbox-gateway = { };
       loftbox-egress = { };
-    };
+    } // forSlots (n: {
+      name = slotName n;
+      value = { };
+    });
     users.users = {
       loftbox-portal = {
         isSystemUser = true;
@@ -611,18 +631,32 @@ in
         group = "loftbox-egress";
         extraGroups = [ "loftbox-vm" ];
       };
-      microvm.extraGroups = [ "loftbox-vm" ];
-    };
+    } // forSlots (n: {
+      name = slotName n;
+      value = {
+        isSystemUser = true;
+        group = slotName n;
+        extraGroups = [
+          "kvm"
+          "loftbox-vm"
+        ];
+      };
+    });
 
-    systemd.tmpfiles.rules = [
-      "d ${stateDir} 0755 loftbox-portal loftbox-vm -"
-      "d ${stateDir}/tenants 2750 loftbox-portal loftbox-vm -"
-      "d ${stateDir}/slots 2750 loftbox-portal loftbox-vm -"
-      "d ${stateDir}/gateway 0700 loftbox-gateway loftbox-gateway -"
-      "d ${stateDir}/egress 0750 loftbox-egress loftbox-egress -"
-      "d /etc/loftbox 0755 root root -"
-      "d ${secretsDir} 0700 root root -"
-    ];
+    systemd.tmpfiles.rules =
+      [
+        "d ${stateDir} 0755 loftbox-portal loftbox-vm -"
+        "d ${stateDir}/tenants 2750 loftbox-portal loftbox-vm -"
+        "d ${stateDir}/slots 2750 loftbox-portal loftbox-vm -"
+        "d ${stateDir}/gateway 0700 loftbox-gateway loftbox-gateway -"
+        "d ${stateDir}/egress 0750 loftbox-egress loftbox-egress -"
+        "d /etc/loftbox 0755 root root -"
+        "d ${secretsDir} 0700 root root -"
+      ]
+      ++ lib.concatMap (n: [
+        "d ${stateDir}/slots/${toString n} 2750 loftbox-portal loftbox-vm -"
+        "d ${slotConfig n} 2770 loftbox-portal ${slotName n} -"
+      ]) slots;
 
     systemd.services = {
       loftbox-secrets = {
@@ -717,6 +751,13 @@ in
         ];
       };
     }
+    // forSlots (n: {
+      name = "microvm@slot-${toString n}";
+      value.serviceConfig = {
+        User = slotName n;
+        Group = slotName n;
+      };
+    })
     // lib.optionalAttrs cfg.dev.stubProvider.enable {
       loftbox-stub-provider = hostService {
         description = "Loftbox stub model upstream (dev)";
@@ -764,7 +805,7 @@ in
           Kind = "tap";
         };
         tapConfig = {
-          User = "microvm";
+          User = slotName n;
           Group = "kvm";
           VNetHeader = true;
         };
