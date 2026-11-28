@@ -141,6 +141,7 @@ test("a locked vault without a stored key ends on the sign-in card", async () =>
     </LoftdContext>
   ))
   emit({ type: "agents", defaultAgent: "claude", agents: [{ ...claude, vault: "locked" }] })
+  fireEvent.click(await screen.findByRole("button", { name: "Settings" }))
   await screen.findByRole("button", { name: "Sign in again" })
 
   emit({ type: "vault", agent: "claude", ok: false, code: "exists", message: "vault already exists" })
