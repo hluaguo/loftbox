@@ -356,7 +356,11 @@ func (m *fakeMockAgent) handleRPC(
 
 func newTestManager(t *testing.T, agents []setup.RuntimeAgent, onInput func(time.Time), onBusy func(bool)) (*acp.Manager, *acp.SessionStore) {
 	t.Helper()
-	dir := t.TempDir()
+	return newTestManagerAt(t, t.TempDir(), agents, onInput, onBusy)
+}
+
+func newTestManagerAt(t *testing.T, dir string, agents []setup.RuntimeAgent, onInput func(time.Time), onBusy func(bool)) (*acp.Manager, *acp.SessionStore) {
+	t.Helper()
 	sessDir := filepath.Join(dir, "sessions")
 	if err := os.MkdirAll(sessDir, 0o700); err != nil {
 		t.Fatalf("mkdir sessions: %v", err)
@@ -386,6 +390,11 @@ func newTestManager(t *testing.T, agents []setup.RuntimeAgent, onInput func(time
 	if err != nil {
 		t.Fatalf("new manager: %v", err)
 	}
+	t.Cleanup(func() {
+		if err := mgr.Close(); err != nil {
+			t.Errorf("close manager: %v", err)
+		}
+	})
 	return mgr, store
 }
 

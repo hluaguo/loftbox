@@ -108,6 +108,11 @@ type Manager struct {
 	order      []string
 	agentConns map[string]*agentConn
 
+	closeOnce sync.Once
+	closedCh  chan struct{}
+	wg        sync.WaitGroup
+	closed    bool
+
 	mu           sync.Mutex
 	sessions     map[string]*liveSession
 	byAgentSess  map[agentSessKey]*liveSession
@@ -152,6 +157,7 @@ func NewManager(ctx context.Context, cfg Config) (*Manager, error) {
 	}
 	return &Manager{
 		ctx:          ctx,
+		closedCh:     make(chan struct{}),
 		cfg:          cfg,
 		specs:        specs,
 		order:        order,
@@ -163,6 +169,34 @@ func NewManager(ctx context.Context, cfg Config) (*Manager, error) {
 		clients:      make(map[*wsSubscriber]struct{}),
 		elicitations: make(map[string]*pendingElicitation),
 	}, nil
+}
+
+func (m *Manager) Close() error {
+	m.closeOnce.Do(func() {
+		m.mu.Lock()
+		m.closed = true
+		m.mu.Unlock()
+		m.wg.Wait()
+
+		m.mu.Lock()
+		conns := make([]*Conn, 0, len(m.agentConns))
+		for _, ac := range m.agentConns {
+			if ac.conn != nil {
+				conns = append(conns, ac.conn)
+			}
+		}
+		m.mu.Unlock()
+
+		for _, c := range conns {
+			_ = c.Close()
+		}
+		for _, c := range conns {
+			c.waitReadLoop()
+		}
+		close(m.closedCh)
+	})
+	<-m.closedCh
+	return nil
 }
 
 func (m *Manager) Agents() []AgentStatus {
@@ -388,11 +422,16 @@ func (m *Manager) StartPrompt(sessionID string, blocks []json.RawMessage) error 
 
 	now := m.cfg.Clock.Now()
 	m.mu.Lock()
+	if m.closed {
+		m.mu.Unlock()
+		return errors.New("acp manager closed")
+	}
 	if ls.busy {
 		m.mu.Unlock()
 		return errors.New("session is busy")
 	}
 	ls.busy = true
+	m.wg.Add(1)
 	m.notifyBusyLocked()
 
 	if ls.meta.Title == "" {
@@ -438,6 +477,7 @@ func (m *Manager) StartPrompt(sessionID string, blocks []json.RawMessage) error 
 }
 
 func (m *Manager) runPrompt(ls *liveSession, blocks []json.RawMessage) {
+	defer m.wg.Done()
 	id := ls.meta.ID
 	var res PromptResult
 	conn, err := m.ensureSessionLoaded(m.ctx, ls)

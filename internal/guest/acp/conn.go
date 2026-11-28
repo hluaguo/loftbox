@@ -45,6 +45,7 @@ type Conn struct {
 	onClose   CloseFunc
 
 	done      chan struct{}
+	readDone  chan struct{}
 	closeOnce sync.Once
 	cancelAll context.CancelFunc
 	reqCtx    context.Context
@@ -78,6 +79,7 @@ func newConn(ctx context.Context, rw io.ReadWriteCloser, peer string, onNotify N
 		onRequest: onRequest,
 		onClose:   onClose,
 		done:      make(chan struct{}),
+		readDone:  make(chan struct{}),
 		cancelAll: cancelAll,
 		reqCtx:    reqCtx,
 	}
@@ -87,6 +89,10 @@ func newConn(ctx context.Context, rw io.ReadWriteCloser, peer string, onNotify N
 
 func (c *Conn) Done() <-chan struct{} {
 	return c.done
+}
+
+func (c *Conn) waitReadLoop() {
+	<-c.readDone
 }
 
 func (c *Conn) Close() error {
@@ -188,6 +194,7 @@ func (c *Conn) writeMessage(msg rpcMessage) error {
 }
 
 func (c *Conn) readLoop() {
+	defer close(c.readDone)
 	reader := bufio.NewReaderSize(c.rw, 64*1024)
 	var loopErr error
 	for {
