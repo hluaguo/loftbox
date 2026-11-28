@@ -8,9 +8,10 @@ import type {
   ToolCall,
   ToolCallUpdate,
 } from "@agentclientprotocol/sdk"
-import type { AcpChannel, AgentInfo, ServerMessage, SessionSummary } from "@loftbox/shared/api"
+import type { AcpChannel, AgentInfo, ConnectionPhase, ServerMessage, SessionSummary } from "@loftbox/shared/api"
 import { useSubscription } from "@loftbox/shared/effects"
 import { createStore } from "solid-js"
+import { admitUnread, type TaskStatus } from "./attention.ts"
 
 export type ToolCallState = ToolCall
 
@@ -60,14 +61,72 @@ export type WorkspaceState = {
   sessions: SessionSummary[]
   views: Record<string, SessionView>
   unread: Record<string, boolean>
+  settled: Record<string, boolean>
   commands: Record<string, AvailableCommand[]>
   activeId: string | null
+  phase: ConnectionPhase
   pendingNew: { readonly agent: string; readonly prompt: Prompt | null } | null
 }
 
 export type Attention = "needs-you" | "working" | "unread" | null
 
 export const WORKSPACE_ROOT = "/var/lib/loft/workspace"
+
+export const SETTLED_KEY = "loftbox:settled:v1"
+
+export function readSettled(): Record<string, boolean> {
+  if (typeof localStorage === "undefined") return {}
+  let raw: string | null = null
+  try {
+    raw = localStorage.getItem(SETTLED_KEY)
+  } catch (error) {
+    void error
+    return {}
+  }
+  if (raw === null) return {}
+  let parsed: unknown = null
+  try {
+    parsed = JSON.parse(raw)
+  } catch (error) {
+    void error
+    return {}
+  }
+  if (typeof parsed !== "object" || parsed === null) return {}
+  const out: Record<string, boolean> = {}
+  for (const [id, value] of Object.entries(parsed)) if (value === true) out[id] = true
+  return out
+}
+
+export function plainSettled(ids: Readonly<Record<string, boolean>>): Record<string, boolean> {
+  const plain: Record<string, boolean> = {}
+  for (const [id, value] of Object.entries(ids)) if (value) plain[id] = true
+  return plain
+}
+
+export function writeSettled(ids: Record<string, boolean>): void {
+  if (typeof localStorage === "undefined") return
+  try {
+    localStorage.setItem(SETTLED_KEY, JSON.stringify(plainSettled(ids)))
+  } catch (error) {
+    void error
+  }
+}
+
+function cardKind(call: ToolCallState): string | null {
+  const card = call["_meta"]?.["loftbox/card"]
+  if (typeof card !== "object" || card === null) return null
+  const kind = Reflect.get(card, "kind")
+  return typeof kind === "string" ? kind : null
+}
+
+function pendingCard(view: SessionView | undefined, kind: string): boolean {
+  return Boolean(
+    view?.running &&
+      view.items.some(
+        (item) => item.kind === "tool" && cardKind(item.call) === kind && (item.call.status === "pending" || item.call.status === "in_progress"),
+      ),
+  )
+}
 
 export function emptyView(): SessionView {
   return { items: [], plan: null, config: [], usage: null, running: false, queue: [], commands: [] }
@@ -197,12 +256,42 @@ export function waitingCard(view: SessionView | undefined): boolean {
   )
 }
 
-export function attentionOf(state: WorkspaceState, session: SessionSummary): Attention {
+export function waitingQuestion(view: SessionView | undefined): boolean {
+  return pendingCard(view, "question")
+}
+
+export function statusOf(state: WorkspaceState, session: SessionSummary): TaskStatus {
   const view = state.views[session.id]
-  if (pendingPermission(view) || waitingCard(view) || (view && !view.running && view.items.at(-1)?.kind === "error")) return "needs-you"
+  if (pendingPermission(view)) return "approval"
+  if (waitingCard(view)) return "waiting-user"
+  if (view && !view.running && view.items.at(-1)?.kind === "error") return "failed"
   if (session.busy || view?.running) return "working"
   if (state.unread[session.id]) return "unread"
+  if (state.settled[session.id]) return "settled"
+  return "idle"
+}
+
+export function attentionOf(state: WorkspaceState, session: SessionSummary): Attention {
+  const status = statusOf(state, session)
+  if (status === "approval" || status === "waiting-user" || status === "failed") return "needs-you"
+  if (status === "working") return "working"
+  if (status === "unread") return "unread"
   return null
+}
+
+export function needsYouReason(state: WorkspaceState, session: SessionSummary): string | null {
+  const status = statusOf(state, session)
+  if (status === "approval") return "Approval needed"
+  if (status === "failed") return "Couldn't finish"
+  if (status !== "waiting-user") return null
+  const view = state.views[session.id]
+  const card = view?.items.findLast(
+    (item) => item.kind === "tool" && item.call["_meta"]?.["loftbox/card"] && (item.call.status === "pending" || item.call.status === "in_progress"),
+  )
+  const kind = card && card.kind === "tool" ? cardKind(card.call) : null
+  if (kind === "handoff") return "Your turn on the desktop"
+  if (kind === "connect") return "Connect app to continue"
+  return "Waiting for your answer"
 }
 
 export function lastPrompt(view: SessionView): Prompt | null {
@@ -216,8 +305,10 @@ export function createWorkspace(channel: AcpChannel) {
     sessions: [],
     views: {},
     unread: {},
+    settled: readSettled(),
     commands: {},
     activeId: null,
+    phase: "live",
     pendingNew: null,
   })
 
@@ -231,6 +322,7 @@ export function createWorkspace(channel: AcpChannel) {
   const receive = (message: ServerMessage) => {
     let attach = null as { id: string; prompt: Prompt | null } | null
     let next = null as { id: string; prompt: Prompt } | null
+    let settledSnapshot: Record<string, boolean> | null = null
     setState((draft) => {
       switch (message.type) {
         case "agents":
@@ -239,7 +331,20 @@ export function createWorkspace(channel: AcpChannel) {
         case "sessions": {
           const known = new Set(draft.sessions.map((s) => s.id))
           const wasBusy = new Set(draft.sessions.filter((s) => s.busy).map((s) => s.id))
-          for (const s of message.sessions) if (wasBusy.has(s.id) && !s.busy && s.id !== draft.activeId) draft.unread[s.id] = true
+          for (const s of message.sessions) {
+            const decision = admitUnread({
+              activeId: draft.activeId,
+              sessionId: s.id,
+              settled: Boolean(draft.settled[s.id]),
+              wasBusy: wasBusy.has(s.id),
+              nowBusy: s.busy,
+            })
+            if (decision.admit) draft.unread[s.id] = true
+            if (s.busy && draft.settled[s.id]) {
+              delete draft.settled[s.id]
+              settledSnapshot = plainSettled(draft.settled)
+            }
+          }
           draft.sessions = [...message.sessions]
           if (draft.pendingNew) {
             const pending = draft.pendingNew
@@ -263,6 +368,10 @@ export function createWorkspace(channel: AcpChannel) {
           return
         }
         case "permission":
+          if (draft.settled[message.id]) {
+            delete draft.settled[message.id]
+            settledSnapshot = plainSettled(draft.settled)
+          }
           draft.views[message.id]?.items.push({
             kind: "permission",
             key: nextKey("permission"),
@@ -292,10 +401,15 @@ export function createWorkspace(channel: AcpChannel) {
             const v = view(message.id, draft)
             v.running = false
             v.items.push({ kind: "error", key: nextKey("error"), at: Date.now(), message: message.message })
+            if (draft.settled[message.id]) {
+              delete draft.settled[message.id]
+              settledSnapshot = plainSettled(draft.settled)
+            }
           }
           return
       }
     })
+    if (settledSnapshot !== null) writeSettled(settledSnapshot)
     if (attach) {
       channel.send({ type: "session.attach", id: attach.id })
       if (attach.prompt) dispatch(attach.id, attach.prompt)
@@ -304,6 +418,29 @@ export function createWorkspace(channel: AcpChannel) {
   }
 
   useSubscription(() => channel.subscribe(receive))
+  useSubscription(() => {
+    const onPhase = channel.onPhase
+    if (!onPhase) return () => undefined
+    let previous: ConnectionPhase | null = null
+    let listening = true
+    const unsubscribe = onPhase((phase) => {
+      queueMicrotask(() => {
+        if (!listening) return
+        const resumed = phase === "live" && (previous === "reconnecting" || previous === "offline")
+        previous = phase
+        setState((draft) => {
+          draft.phase = phase
+        })
+        if (!resumed) return
+        channel.send({ type: "sessions.list" })
+        if (state.activeId) channel.send({ type: "session.attach", id: state.activeId })
+      })
+    })
+    return () => {
+      listening = false
+      unsubscribe()
+    }
+  })
   channel.send({ type: "sessions.list" })
 
   const answer = (id: string, requestId: string, optionId: string) => {
@@ -319,7 +456,7 @@ export function createWorkspace(channel: AcpChannel) {
     let queued = false
     setState((draft) => {
       const v = view(id, draft)
-      if (v.running) {
+      if (v.running && !waitingQuestion(v)) {
         const entry = { ...value, attachments: [...value.attachments], key: nextKey("queued") }
         if (first) v.queue.unshift(entry)
         else v.queue.push(entry)
@@ -384,6 +521,29 @@ export function createWorkspace(channel: AcpChannel) {
       channel.send({ type: "cancel", id })
     },
     answer,
+    settle(id: string) {
+      let snapshot: Record<string, boolean> | null = null
+      setState((draft) => {
+        draft.settled[id] = true
+        delete draft.unread[id]
+        snapshot = plainSettled(draft.settled)
+      })
+      if (snapshot !== null) writeSettled(snapshot)
+    },
+    unsettle(id: string) {
+      let snapshot: Record<string, boolean> | null = null
+      setState((draft) => {
+        delete draft.settled[id]
+        snapshot = plainSettled(draft.settled)
+      })
+      if (snapshot !== null) writeSettled(snapshot)
+    },
+    reconnect() {
+      channel.reconnect?.()
+    },
+    continueTask(id: string) {
+      prompt(id, { text: "Continue from where you stopped without repeating completed steps.", attachments: [] })
+    },
     configure(id: string, configId: string, value: string) {
       setState((draft) => {
         const option = view(id, draft).config.find((o) => o.id === configId)

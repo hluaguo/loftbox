@@ -924,6 +924,7 @@ export function Conversation(props: {
   onTakeControl: () => void
   onAnswerQuestion?: (text: string) => void
   onContinue?: () => void
+  composerRef?: (element: HTMLTextAreaElement) => void
 }) {
   const [scroller, setScroller] = createSignal<HTMLDivElement>()
   const [cited, setCited] = createSignal<string | null>(null)
@@ -1036,6 +1037,7 @@ export function Conversation(props: {
           autofocus
           textareaRef={(element) => {
             composerArea = element
+            props.composerRef?.(element)
           }}
         />
       </div>

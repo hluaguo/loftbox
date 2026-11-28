@@ -1,4 +1,4 @@
-import { createEffect, createSignal, onCleanup } from "solid-js"
+import { createEffect, createSignal, onCleanup, untrack } from "solid-js"
 
 export function useWindowEvent<K extends keyof WindowEventMap>(
   type: K,
@@ -26,7 +26,7 @@ export function useDelayedValue<T>(
   showMs = 400,
   minVisibleMs = 400,
 ): () => T {
-  const initial = source()
+  const initial = untrack(source)
   const [shown, setShown] = createSignal<T>(() => initial)
   const reveal = (value: T) => setShown(() => value)
   let immediateShown = immediate(initial)

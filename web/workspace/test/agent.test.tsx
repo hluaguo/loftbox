@@ -13,7 +13,7 @@ test("an agent can inspect and operate the workspace controls", async () => {
       <App />
     </LoftdContext>
   ))
-  await screen.findByRole("button", { name: /Q3 sales summary/ })
+  await screen.findByText("Q3 sales summary")
   screen.getByRole("button", { name: "Show desktop and files" }).click()
   await screen.findByRole("tablist", { name: "Workspace" })
 
@@ -22,11 +22,23 @@ test("an agent can inspect and operate the workspace controls", async () => {
     for (const entry of components) {
       expect(entry.label, `${entry.component} ${entry.ref} has no name`).toBeTruthy()
     }
-    return components.map((entry) => entry.label)
+    const labels = components.map((entry) => entry.label)
+    expect(labels.length, "controls should have unique accessible names").toBe(new Set(labels).size)
+    return labels
   }
 
   const initialLabels = checkNamed()
-  for (const label of ["New task", "Search tasks", "Message Loft", "Attach files", "Workspace details", "Workspace", "Close panel", "Take control"]) {
+  for (const label of [
+    "New task",
+    "Search tasks",
+    "Message Loft",
+    "Attach files",
+    "Workspace details",
+    "Workspace",
+    "Close panel",
+    "Take control",
+    "Task actions for Q3 sales summary",
+  ]) {
     expect(initialLabels, `${label} is missing from the snapshot`).toContain(label)
   }
 
