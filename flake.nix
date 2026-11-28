@@ -79,10 +79,10 @@
 
       devShells = forSystems (pkgs: {
         default = pkgs.mkShell {
-          packages = with pkgs; [
-            go_1_27
-            nodejs_24
-            pnpm_12
+          packages = [
+            pkgs.go_1_27
+            pkgs.nodejs_24
+            pkgs.pnpm_12
           ];
         };
       });

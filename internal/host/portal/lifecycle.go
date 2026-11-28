@@ -48,10 +48,11 @@ type VMView struct {
 }
 
 type LoftdStatus struct {
-	Ready   bool            `json:"ready"`
-	Busy    bool            `json:"busy"`
-	Agent   json.RawMessage `json:"agent"`
-	Desktop struct {
+	Ready     bool            `json:"ready"`
+	Busy      bool            `json:"busy"`
+	LastInput int64           `json:"lastInput"`
+	Agents    json.RawMessage `json:"agents"`
+	Desktop   struct {
 		Control   bool  `json:"control"`
 		LastInput int64 `json:"lastInput"`
 	} `json:"desktop"`
@@ -94,18 +95,21 @@ type manager struct {
 	slots    map[addr.Slot]tenant.ID
 	queue    []tenant.ID
 
-	layout       layout
-	units        Units
-	imager       Imager
-	prober       StatusProber
-	gateway      *gatewayClient
-	store        *store
-	clock        clock.Clock
-	log          *slog.Logger
-	stateMiB     int
-	idleTimeout  time.Duration
-	readyTimeout time.Duration
-	pollEvery    time.Duration
+	layout         layout
+	units          Units
+	imager         Imager
+	prober         StatusProber
+	gateway        *gatewayClient
+	store          *store
+	clock          clock.Clock
+	log            *slog.Logger
+	stateMiB       int
+	idleTimeout    time.Duration
+	readyTimeout   time.Duration
+	pollEvery      time.Duration
+	egressIdentity secret.Value
+	defaultAgent   string
+	agents         map[string]AgentConfig
 
 	slotGauge metrics.Vec
 	wakeTime  metrics.Vec
@@ -251,6 +255,61 @@ func (m *manager) dispatchLocked(ctx context.Context) {
 	}
 }
 
+func (m *manager) resolveAgents(ctx context.Context, id tenant.ID) (string, []resolvedAgent, error) {
+	policies, err := m.store.agentPolicies(ctx)
+	if err != nil {
+		return "", nil, err
+	}
+	overrides, err := m.store.agentOverridesForTenant(ctx, id)
+	if err != nil {
+		return "", nil, err
+	}
+	names := make([]string, 0, len(m.agents))
+	for name := range m.agents {
+		names = append(names, name)
+	}
+	slices.Sort(names)
+	var out []resolvedAgent
+	hasDefault := false
+	for _, name := range names {
+		cfg := m.agents[name]
+		policy, ok := policies[name]
+		if !ok {
+			policy = cfg.Policy
+		}
+		enabled := policy.Tenants.Allows(id)
+		signIn := policy.SignIn
+		if o, ok := overrides[name]; ok {
+			if o.Enabled != nil {
+				enabled = *o.Enabled
+			}
+			if o.SignIn != "" {
+				signIn = o.SignIn
+			}
+		}
+		if !enabled {
+			continue
+		}
+		if name == m.defaultAgent {
+			hasDefault = true
+		}
+		out = append(out, resolvedAgent{
+			Name:        name,
+			Label:       cfg.Label,
+			SignIn:      signIn,
+			SignInHosts: cfg.SignInHosts,
+			Token:       m.egressIdentity.HMAC(string(id), name),
+		})
+	}
+	def := ""
+	if hasDefault {
+		def = m.defaultAgent
+	} else if len(out) > 0 {
+		def = out[0].Name
+	}
+	return def, out, nil
+}
+
 func (m *manager) bindLocked(ctx context.Context, t Tenant, s addr.Slot, v *vm) error {
 	if err := m.layout.ensureTenant(ctx, t.ID, m.imager, m.stateMiB); err != nil {
 		return err
@@ -263,11 +322,16 @@ func (m *manager) bindLocked(ctx context.Context, t Tenant, s addr.Slot, v *vm) 
 	if err != nil {
 		return err
 	}
+	defaultAgent, agents, err := m.resolveAgents(ctx, t.ID)
+	if err != nil {
+		return err
+	}
+	terminalToken := m.egressIdentity.HMAC(string(t.ID), "terminal")
 	loftdKey, err := secret.Generate(32)
 	if err != nil {
 		return err
 	}
-	if err := m.layout.writeConfig(t, s, gatewayKey, loftdKey, models); err != nil {
+	if err := m.layout.writeConfig(t, s, gatewayKey, loftdKey, terminalToken, models, defaultAgent, agents); err != nil {
 		return err
 	}
 	if err := m.layout.link(s, t.ID); err != nil {
@@ -408,8 +472,9 @@ func (m *manager) sweep(ctx context.Context) {
 		}
 		st, err := m.prober.Status(ctx, c.s, c.id, c.key)
 		m.mu.Lock()
-		if err == nil && st.Desktop.LastInput > c.vm.lastAction.Unix() {
-			c.vm.lastAction = time.Unix(st.Desktop.LastInput, 0)
+		last := max(st.LastInput, st.Desktop.LastInput)
+		if err == nil && last > c.vm.lastAction.Unix() {
+			c.vm.lastAction = time.Unix(last, 0)
 		}
 		idle := now.Sub(c.vm.lastAction) >= m.idleTimeout
 		m.mu.Unlock()

@@ -59,6 +59,9 @@ func (g *Gateway) Control() http.Handler {
 	mux.HandleFunc("GET /control/models", g.require(roleAdmin, g.listCatalog))
 	mux.HandleFunc("PUT /control/prices/{model}", g.require(roleAdmin, g.putPrice))
 	mux.HandleFunc("DELETE /control/prices/{model}", g.require(roleAdmin, g.deletePrice))
+	mux.HandleFunc("GET /control/hosted-tools", g.require(roleAdmin, g.getHostedTools))
+	mux.HandleFunc("PUT /control/hosted-tools/{tool}", g.require(roleAdmin, g.putHostedTool))
+	mux.HandleFunc("DELETE /control/hosted-tools/{tool}", g.require(roleAdmin, g.deleteHostedTool))
 	mux.HandleFunc("GET /control/defaults", g.require(roleAdmin, g.getDefaults))
 	mux.HandleFunc("PUT /control/defaults", g.require(roleAdmin, g.putDefaults))
 	mux.HandleFunc("GET /control/requests", g.require(roleAdmin, g.listRequests))
@@ -168,8 +171,21 @@ func (g *Gateway) issueKey(w http.ResponseWriter, r *http.Request) {
 		httpx.Error(w, http.StatusInternalServerError, "catalog unavailable")
 		return
 	}
+	prices, err := g.toolPrices(r.Context())
+	if err != nil {
+		httpx.Error(w, http.StatusInternalServerError, "hosted tool prices unavailable")
+		return
+	}
 	now := g.clock.Now()
-	k := Key{Tenant: id, AllowedModels: entitled(defaults.Models, catalog), BudgetUSD: defaults.BudgetUSD, RPM: defaults.RPM, PeriodStart: defaults.BudgetReset.Start(now)}
+	k := Key{
+		Tenant:             id,
+		AllowedModels:      entitled(defaults.Models, catalog),
+		AllowedHostedTools: entitledTools(defaults.AllowedHostedTools, prices),
+		BudgetUSD:          defaults.BudgetUSD,
+		HourlyLimitUSD:     defaults.HourlyLimitUSD,
+		RPM:                defaults.RPM,
+		PeriodStart:        defaults.BudgetReset.Start(now),
+	}
 	value, err := secret.Generate(32)
 	if err != nil {
 		httpx.Error(w, http.StatusInternalServerError, "key generation failed")
@@ -189,6 +205,16 @@ func entitled(models []string, catalog map[string]Model) []string {
 	for _, id := range models {
 		if m, ok := catalog[id]; ok && m.Cost != nil && !slices.Contains(out, id) {
 			out = append(out, id)
+		}
+	}
+	return out
+}
+
+func entitledTools(tools []HostedTool, prices map[HostedTool]float64) []HostedTool {
+	out := []HostedTool{}
+	for _, t := range tools {
+		if _, ok := prices[t]; ok && t.Valid() && !slices.Contains(out, t) {
+			out = append(out, t)
 		}
 	}
 	return out
@@ -223,11 +249,13 @@ func (g *Gateway) getKey(w http.ResponseWriter, r *http.Request) {
 }
 
 type keyPatch struct {
-	AllowedModels *[]string `json:"allowedModels"`
-	BudgetUSD     *float64  `json:"budgetUsd"`
-	RPM           *int      `json:"rpm"`
-	Disabled      *bool     `json:"disabled"`
-	ResetSpend    bool      `json:"resetSpend"`
+	AllowedModels      *[]string     `json:"allowedModels"`
+	AllowedHostedTools *[]HostedTool `json:"allowedHostedTools"`
+	BudgetUSD          *float64      `json:"budgetUsd"`
+	HourlyLimitUSD     *float64      `json:"hourlyLimitUsd"`
+	RPM                *int          `json:"rpm"`
+	Disabled           *bool         `json:"disabled"`
+	ResetSpend         bool          `json:"resetSpend"`
 }
 
 func (g *Gateway) patchKey(w http.ResponseWriter, r *http.Request) {
@@ -254,12 +282,37 @@ func (g *Gateway) patchKey(w http.ResponseWriter, r *http.Request) {
 		}
 		k.AllowedModels = entitled(*p.AllowedModels, catalog)
 	}
+	if p.AllowedHostedTools != nil {
+		prices, err := g.toolPrices(r.Context())
+		if err != nil {
+			httpx.Error(w, http.StatusInternalServerError, "hosted tool prices unavailable")
+			return
+		}
+		for _, t := range *p.AllowedHostedTools {
+			if !t.Valid() {
+				httpx.Error(w, http.StatusBadRequest, "unknown hosted tool "+string(t))
+				return
+			}
+			if _, ok := prices[t]; !ok {
+				httpx.Error(w, http.StatusBadRequest, "hosted tool "+string(t)+" requires a price before it can be allowed")
+				return
+			}
+		}
+		k.AllowedHostedTools = entitledTools(*p.AllowedHostedTools, prices)
+	}
 	if p.BudgetUSD != nil {
 		if *p.BudgetUSD < 0 {
 			httpx.Error(w, http.StatusBadRequest, "budget must not be negative")
 			return
 		}
 		k.BudgetUSD = *p.BudgetUSD
+	}
+	if p.HourlyLimitUSD != nil {
+		if *p.HourlyLimitUSD < 0 {
+			httpx.Error(w, http.StatusBadRequest, "hourly limit must not be negative")
+			return
+		}
+		k.HourlyLimitUSD = *p.HourlyLimitUSD
 	}
 	if p.RPM != nil {
 		if *p.RPM <= 0 {
@@ -384,6 +437,71 @@ func (g *Gateway) deletePrice(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	g.invalidate()
+	w.WriteHeader(http.StatusNoContent)
+}
+
+type hostedToolPrice struct {
+	Tool     HostedTool `json:"tool"`
+	PriceUSD float64    `json:"priceUsd"`
+}
+
+type hostedToolPriceReq struct {
+	PriceUSD *float64 `json:"priceUsd"`
+}
+
+func (g *Gateway) getHostedTools(w http.ResponseWriter, r *http.Request) {
+	prices, err := g.toolPrices(r.Context())
+	if err != nil {
+		httpx.Error(w, http.StatusInternalServerError, "hosted tool prices unavailable")
+		return
+	}
+	httpx.WriteJSON(w, http.StatusOK, prices)
+}
+
+func (g *Gateway) putHostedTool(w http.ResponseWriter, r *http.Request) {
+	tool := HostedTool(r.PathValue("tool"))
+	if !tool.Valid() {
+		httpx.Error(w, http.StatusBadRequest, "unknown hosted tool "+string(tool))
+		return
+	}
+	var req hostedToolPriceReq
+	if err := httpx.DecodeJSON(r.Body, &req, 1<<16); err != nil {
+		httpx.Error(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	if req.PriceUSD == nil || *req.PriceUSD < 0 {
+		httpx.Error(w, http.StatusBadRequest, "priceUsd must be a non-negative number")
+		return
+	}
+	prices, err := g.toolPrices(r.Context())
+	if err != nil {
+		httpx.Error(w, http.StatusInternalServerError, "hosted tool prices unavailable")
+		return
+	}
+	prices[tool] = *req.PriceUSD
+	if err := g.store.PutSetting(r.Context(), settingToolPrices, prices, false); err != nil {
+		httpx.Error(w, http.StatusInternalServerError, "save failed")
+		return
+	}
+	httpx.WriteJSON(w, http.StatusOK, hostedToolPrice{Tool: tool, PriceUSD: *req.PriceUSD})
+}
+
+func (g *Gateway) deleteHostedTool(w http.ResponseWriter, r *http.Request) {
+	tool := HostedTool(r.PathValue("tool"))
+	if !tool.Valid() {
+		httpx.Error(w, http.StatusBadRequest, "unknown hosted tool "+string(tool))
+		return
+	}
+	prices, err := g.toolPrices(r.Context())
+	if err != nil {
+		httpx.Error(w, http.StatusInternalServerError, "hosted tool prices unavailable")
+		return
+	}
+	delete(prices, tool)
+	if err := g.store.PutSetting(r.Context(), settingToolPrices, prices, false); err != nil {
+		httpx.Error(w, http.StatusInternalServerError, "save failed")
+		return
+	}
 	w.WriteHeader(http.StatusNoContent)
 }
 

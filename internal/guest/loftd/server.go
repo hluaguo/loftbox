@@ -2,7 +2,6 @@ package loftd
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -10,12 +9,11 @@ import (
 	"log/slog"
 	"mime"
 	"net/http"
-	"net/http/httputil"
-	"net/url"
 	"path"
-	"strings"
 	"time"
 
+	"loftbox/internal/guest/acp"
+	"loftbox/internal/guest/pty"
 	"loftbox/internal/shared/clock"
 	"loftbox/internal/shared/confined"
 	"loftbox/internal/shared/httpx"
@@ -30,53 +28,36 @@ type Disk interface {
 }
 
 type Config struct {
-	Tenant    tenant.ID
-	Key       secret.Value
-	Agent     string
-	Cua       string
-	Workspace *confined.Root
-	Desktop   *Desktop
-	Viewer    fs.FS
-	Disk      Disk
-	Client    *http.Client
-	Clock     clock.Clock
-	Log       *slog.Logger
+	Tenant      tenant.ID
+	Key         secret.Value
+	Cua         string
+	Workspace   *confined.Root
+	ACP         *acp.Manager
+	Terminal    *pty.Terminal
+	WorkspaceUI fs.FS
+	Desktop     *Desktop
+	Viewer      fs.FS
+	Disk        Disk
+	Client      *http.Client
+	Clock       clock.Clock
+	Log         *slog.Logger
 }
 
 type Server struct {
-	cfg   Config
-	agent *httputil.ReverseProxy
+	cfg Config
 }
 
 func New(cfg Config) (*Server, error) {
-	target, err := url.Parse(cfg.Agent)
-	if err != nil {
-		return nil, fmt.Errorf("agent url: %w", err)
-	}
 	if cfg.Clock == nil {
 		cfg.Clock = clock.Real{}
 	}
 	if cfg.Log == nil {
 		cfg.Log = slog.New(slog.DiscardHandler)
 	}
-	proxy := &httputil.ReverseProxy{
-		Rewrite: func(pr *httputil.ProxyRequest) {
-			pr.SetURL(target)
-			for name := range pr.Out.Header {
-				if strings.HasPrefix(strings.ToLower(name), "x-loftbox-") {
-					pr.Out.Header.Del(name)
-				}
-			}
-			pr.Out.Host = target.Host
-		},
-		Transport:     httpx.Transport(),
-		FlushInterval: -1,
-		ErrorHandler: func(w http.ResponseWriter, r *http.Request, err error) {
-			cfg.Log.Warn("agent proxy", "err", err)
-			httpx.Error(w, http.StatusBadGateway, "agent unavailable")
-		},
+	if cfg.WorkspaceUI == nil {
+		cfg.WorkspaceUI = WorkspaceUI()
 	}
-	return &Server{cfg: cfg, agent: proxy}, nil
+	return &Server{cfg: cfg}, nil
 }
 
 func (s *Server) authorized(r *http.Request) bool {
@@ -89,12 +70,18 @@ func (s *Server) authorized(r *http.Request) bool {
 func (s *Server) Handler() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /status", s.status)
+	if s.cfg.ACP != nil {
+		mux.HandleFunc("GET /acp/ws", s.cfg.ACP.ServeWS)
+	}
+	if s.cfg.Terminal != nil {
+		mux.HandleFunc("GET /terminal/ws", s.cfg.Terminal.ServeWS)
+	}
 	mux.HandleFunc("GET /desktop/ws", s.cfg.Desktop.ServeWS)
 	mux.Handle("GET /desktop/", http.StripPrefix("/desktop/", http.FileServerFS(s.cfg.Viewer)))
 	mux.HandleFunc("GET /files/{path...}", s.getFile)
 	mux.HandleFunc("PUT /files/{path...}", s.putFile)
 	mux.HandleFunc("DELETE /files/{path...}", s.deleteFile)
-	mux.Handle("/", s.agent)
+	mux.Handle("GET /", http.FileServerFS(s.cfg.WorkspaceUI))
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if !s.authorized(r) {
 			httpx.Error(w, http.StatusUnauthorized, "missing or wrong workspace credentials")
@@ -128,15 +115,16 @@ type diskStatus struct {
 }
 
 type statusBody struct {
-	Ready   bool          `json:"ready"`
-	Busy    bool          `json:"busy"`
-	Agent   health        `json:"agent"`
-	Desktop desktopStatus `json:"desktop"`
-	Cua     health        `json:"cua"`
-	Disk    diskStatus    `json:"disk"`
+	Ready     bool              `json:"ready"`
+	Busy      bool              `json:"busy"`
+	LastInput int64             `json:"lastInput"`
+	Agents    []acp.AgentStatus `json:"agents"`
+	Desktop   desktopStatus     `json:"desktop"`
+	Cua       health            `json:"cua"`
+	Disk      diskStatus        `json:"disk"`
 }
 
-func (s *Server) probe(ctx context.Context, rawURL string, v any) error {
+func (s *Server) probe(ctx context.Context, rawURL string) error {
 	ctx, cancel := context.WithTimeout(ctx, 2*time.Second)
 	defer cancel()
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, rawURL, nil)
@@ -151,42 +139,43 @@ func (s *Server) probe(ctx context.Context, rawURL string, v any) error {
 	if resp.StatusCode != http.StatusOK {
 		return fmt.Errorf("probe %s: status %d", rawURL, resp.StatusCode)
 	}
-	if v == nil {
-		return nil
-	}
-	if err := json.NewDecoder(io.LimitReader(resp.Body, 1<<16)).Decode(v); err != nil {
-		return fmt.Errorf("probe %s: %w", rawURL, err)
-	}
 	return nil
 }
 
 func (s *Server) status(w http.ResponseWriter, r *http.Request) {
-	var busy struct {
-		Busy bool `json:"busy"`
+	agents := []acp.AgentStatus{}
+	busy := false
+	ready := true
+	if s.cfg.ACP != nil {
+		agents = s.cfg.ACP.Agents()
+		busy = s.cfg.ACP.Busy()
+		for _, a := range agents {
+			if !a.Ready {
+				ready = false
+				break
+			}
+		}
 	}
 	st := statusBody{
-		Agent: healthOf(s.probe(r.Context(), s.cfg.Agent+"/healthz", nil)),
-		Cua:   healthOf(s.probe(r.Context(), s.cfg.Cua+"/status", nil)),
+		Ready:  ready,
+		Busy:   busy,
+		Agents: agents,
+		Cua:    healthOf(s.probe(r.Context(), s.cfg.Cua+"/status")),
 		Desktop: desktopStatus{
 			Running: s.cfg.Desktop.Running(r.Context()),
 			Control: s.cfg.Desktop.Control.Held(),
 		},
 	}
 	if last := s.cfg.Desktop.Control.LastInput(); !last.IsZero() {
-		st.Desktop.LastInput = last.Unix()
-	}
-	if st.Agent.OK {
-		if err := s.probe(r.Context(), s.cfg.Agent+"/busy", &busy); err != nil {
-			s.cfg.Log.Warn("agent busy probe", "err", err)
-		}
-		st.Busy = busy.Busy
+		unix := last.Unix()
+		st.LastInput = unix
+		st.Desktop.LastInput = unix
 	}
 	if used, total, err := s.cfg.Disk.Usage(); err != nil {
 		s.cfg.Log.Warn("disk usage", "err", err)
 	} else {
 		st.Disk = diskStatus{UsedBytes: used, TotalBytes: total}
 	}
-	st.Ready = st.Agent.OK
 	httpx.WriteJSON(w, http.StatusOK, st)
 }
 

@@ -234,6 +234,39 @@ func nameFlag(cmd string, args []string) (string, []string, error) {
 	return *name, fs.Args(), nil
 }
 
+const dataDiskLabel = "loftbox-data"
+
+type deployRunner interface {
+	remote(ctx context.Context, host string, stdin []byte, command ...string) ([]byte, error)
+	nixRun(ctx context.Context, args ...string) error
+	step(name string)
+}
+
+func hasDiskLabel(lsblkOut []byte, target string) bool {
+	for _, line := range strings.Split(string(lsblkOut), "\n") {
+		if strings.TrimSpace(line) == target {
+			return true
+		}
+	}
+	return false
+}
+
+func deployHost(ctx context.Context, r deployRunner, root, flakeRef, host string) error {
+	if _, err := r.remote(ctx, host, nil, "test", "-d", "/etc/loftbox"); err == nil {
+		r.step("nixos-rebuild switch on " + host)
+		return r.nixRun(ctx, "run", "--inputs-from", root, "nixpkgs#nixos-rebuild", "--", "switch", "--flake", flakeRef, "--target-host", host, "--build-host", host)
+	}
+	labels, err := r.remote(ctx, host, nil, "lsblk", "-nr", "-o", "LABEL")
+	if err != nil {
+		return fmt.Errorf("probe disk labels on %s: %w", host, err)
+	}
+	if hasDiskLabel(labels, dataDiskLabel) {
+		return fmt.Errorf("refusing first install on %s: existing disk labelled %q would be reformatted", host, dataDiskLabel)
+	}
+	r.step("first install: kexec into the NixOS installer, partition with disko, install")
+	return r.nixRun(ctx, "run", nixosAnywhere, "--", "--flake", flakeRef, "--target-host", host)
+}
+
 func runDeploy(ctx context.Context, e *env, args []string) error {
 	name, rest, err := nameFlag("deploy", args)
 	if err != nil {
@@ -247,16 +280,8 @@ func runDeploy(ctx context.Context, e *env, args []string) error {
 		return err
 	}
 	flakeRef := e.deployDir(name) + "#host"
-	if _, err := e.remote(ctx, d.Host, nil, "test", "-d", "/etc/loftbox"); err != nil {
-		e.step("first install: kexec into the NixOS installer, partition with disko, install")
-		if err := e.nixRun(ctx, "run", nixosAnywhere, "--", "--flake", flakeRef, "--target-host", d.Host); err != nil {
-			return err
-		}
-	} else {
-		e.step("nixos-rebuild switch on " + d.Host)
-		if err := e.nixRun(ctx, "run", "--inputs-from", e.root, "nixpkgs#nixos-rebuild", "--", "switch", "--flake", flakeRef, "--target-host", d.Host, "--build-host", d.Host); err != nil {
-			return err
-		}
+	if err := deployHost(ctx, e, e.root, flakeRef, d.Host); err != nil {
+		return err
 	}
 	e.step("wait for TLS on both origins")
 	client := httpx.Client(10 * time.Second)

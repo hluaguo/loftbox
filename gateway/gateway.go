@@ -31,17 +31,18 @@ type Provider struct {
 }
 
 type Config struct {
-	DB                string       `json:"db"`
-	Control           string       `json:"control"`
-	InferenceLoopback string       `json:"inferenceLoopback,omitempty"`
-	Slots             int          `json:"slots"`
-	SecretsDir        string       `json:"secretsDir"`
-	AdminTokenFile    string       `json:"adminTokenFile"`
-	EgressTokenFile   string       `json:"egressTokenFile"`
-	GuestURL          string       `json:"guestUrl"`
-	Providers         []Provider   `json:"providers"`
-	Defaults          Defaults     `json:"defaults"`
-	Egress            EgressPolicy `json:"egress"`
+	DB                string                 `json:"db"`
+	Control           string                 `json:"control"`
+	InferenceLoopback string                 `json:"inferenceLoopback,omitempty"`
+	Slots             int                    `json:"slots"`
+	SecretsDir        string                 `json:"secretsDir"`
+	AdminTokenFile    string                 `json:"adminTokenFile"`
+	EgressTokenFile   string                 `json:"egressTokenFile"`
+	GuestURL          string                 `json:"guestUrl"`
+	Providers         []Provider             `json:"providers"`
+	Defaults          Defaults               `json:"defaults"`
+	ToolPrices        map[HostedTool]float64 `json:"toolPrices,omitempty"`
+	Egress            EgressPolicy           `json:"egress"`
 }
 
 type upstreamKey struct {
@@ -103,6 +104,9 @@ func New(ctx context.Context, cfg Config, opts Options) (*Gateway, error) {
 	if err := cfg.Defaults.validate(); err != nil {
 		return nil, err
 	}
+	if err := validateToolPrices(cfg.ToolPrices); err != nil {
+		return nil, err
+	}
 	if err := cfg.Egress.Validate(); err != nil {
 		return nil, err
 	}
@@ -145,6 +149,13 @@ func New(ctx context.Context, cfg Config, opts Options) (*Gateway, error) {
 	if err := store.PutSetting(ctx, settingDefaults, cfg.Defaults, true); err != nil {
 		return nil, err
 	}
+	toolPrices := cfg.ToolPrices
+	if toolPrices == nil {
+		toolPrices = map[HostedTool]float64{}
+	}
+	if err := store.PutSetting(ctx, settingToolPrices, toolPrices, true); err != nil {
+		return nil, err
+	}
 	if err := store.PutSetting(ctx, settingEgress, cfg.Egress, true); err != nil {
 		return nil, err
 	}
@@ -183,8 +194,9 @@ func (g *Gateway) loadSecrets(cfg Config) error {
 }
 
 const (
-	settingDefaults = "defaults"
-	settingEgress   = "egress"
+	settingDefaults   = "defaults"
+	settingEgress     = "egress"
+	settingToolPrices = "tool_prices"
 )
 
 func (g *Gateway) Catalog(ctx context.Context) (map[string]Model, error) {
@@ -239,6 +251,17 @@ func (g *Gateway) defaults(ctx context.Context) (Defaults, error) {
 		return Defaults{}, err
 	}
 	return d, nil
+}
+
+func (g *Gateway) toolPrices(ctx context.Context) (map[HostedTool]float64, error) {
+	prices := map[HostedTool]float64{}
+	if _, err := g.store.Setting(ctx, settingToolPrices, &prices); err != nil {
+		return nil, err
+	}
+	if prices == nil {
+		prices = map[HostedTool]float64{}
+	}
+	return prices, nil
 }
 
 func (g *Gateway) Egress(ctx context.Context) (EgressPolicy, error) {

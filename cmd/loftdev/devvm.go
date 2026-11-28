@@ -72,6 +72,9 @@ func runUp(ctx context.Context, e *env, args []string) error {
 	if err := os.WriteFile(e.dev("share", "authorized_keys"), pub, 0o644); err != nil {
 		return fmt.Errorf("authorized_keys: %w", err)
 	}
+	if _, err := os.Stat(e.dev("disk.qcow2")); errors.Is(err, os.ErrNotExist) {
+		_ = os.Remove(e.dev("known_hosts"))
+	}
 	e.step("build the dev host VM")
 	if err := e.nixRun(ctx, "build", "--out-link", e.dev("vm"), ".#nixosConfigurations.dev.config.system.build.vm"); err != nil {
 		return err

@@ -7,7 +7,6 @@
   pnpmConfigHook,
   makeWrapper,
   bash,
-  workspaceUi ? null,
 }:
 
 let
@@ -34,7 +33,7 @@ stdenvNoCC.mkDerivation (finalAttrs: {
     inherit (finalAttrs) pname version src;
     pnpm = pnpm_12;
     fetcherVersion = 5;
-    hash = "sha256-PCoi8HBkvGKDLWxj60HIsevgm0iN6ErCP6yP8qMujW4=";
+    hash = "sha256-xaA4VcR4G501vyrA06cezTtgxwC5EUuLRciB01qFFVA=";
   };
 
   nativeBuildInputs = [
@@ -65,7 +64,7 @@ stdenvNoCC.mkDerivation (finalAttrs: {
     cp -r package.json src node_modules $out/lib/loft-agent/
     makeWrapper ${lib.getExe nodejs_24} $out/bin/loft-agent \
       --add-flags "--disable-warning=ExperimentalWarning $out/lib/loft-agent/src/main.ts" \
-      --set NODE_ENV production ${lib.optionalString (workspaceUi != null) "--set LOFT_AGENT_UI ${workspaceUi}"}
+      --set NODE_ENV production
     runHook postInstall
   '';
 

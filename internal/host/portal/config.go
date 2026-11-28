@@ -58,12 +58,15 @@ type Config struct {
 	StateDir              string                    `json:"stateDir"`
 	GatewayControl        string                    `json:"gatewayControl"`
 	GatewayAdminTokenFile string                    `json:"gatewayAdminTokenFile"`
+	EgressIdentityKeyFile string                    `json:"egressIdentityKeyFile"`
 	EgressAudit           string                    `json:"egressAudit"`
 	Capacity              int                       `json:"capacity"`
 	StateMiB              int                       `json:"stateMiB"`
 	IdleTimeout           Duration                  `json:"idleTimeout"`
 	ReadyTimeout          Duration                  `json:"readyTimeout"`
 	SessionTTL            Duration                  `json:"sessionTtl"`
+	DefaultAgent          string                    `json:"defaultAgent"`
+	Agents                map[string]AgentConfig    `json:"agents"`
 	Providers             map[string]ProviderConfig `json:"providers"`
 }
 
@@ -117,6 +120,22 @@ func (c *Config) Validate() error {
 	for name, p := range c.Providers {
 		if err := p.validate(); err != nil {
 			errs = append(errs, fmt.Errorf("provider %s: %w", name, err))
+		}
+	}
+	if len(c.Agents) > 0 {
+		if _, ok := c.Agents[c.DefaultAgent]; !ok {
+			errs = append(errs, fmt.Errorf("defaultAgent %q is not in agents", c.DefaultAgent))
+		}
+		for name, a := range c.Agents {
+			if !ValidAgentName(name) {
+				errs = append(errs, fmt.Errorf("agent %q: invalid name", name))
+			}
+			if a.Label == "" {
+				errs = append(errs, fmt.Errorf("agent %q: label is required", name))
+			}
+			if err := a.Policy.Validate(); err != nil {
+				errs = append(errs, fmt.Errorf("agent %q: %w", name, err))
+			}
 		}
 	}
 	return errors.Join(errs...)

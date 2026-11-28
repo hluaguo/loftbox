@@ -23,12 +23,12 @@ func Args(s addr.Slot, slotsDir string) ([]string, error) {
 	}
 	return []string{
 		"-drive", "id=loftstate,format=raw,if=none,aio=io_uring,discard=unmap,file=" + filepath.Join(dir, "state.img"),
-		"-device", "virtio-blk-pci,drive=loftstate,serial=loft-state",
+		"-device", "virtio-blk-device,drive=loftstate,serial=loft-state",
 		"-fsdev", "local,id=loftconfig,security_model=none,readonly=on,path=" + filepath.Join(dir, "config"),
-		"-device", "virtio-9p-pci,fsdev=loftconfig,mount_tag=loft-config",
+		"-device", "virtio-9p-device,fsdev=loftconfig,mount_tag=loft-config",
 		"-netdev", fmt.Sprintf("user,id=slirp,restrict=on,hostfwd=tcp:%s-%s:%d", s.HostFwd(), addr.GuestSlirp, addr.LoftdPort),
-		"-device", "virtio-net-pci,netdev=slirp,mac=" + SlirpMAC + ",romfile=",
+		"-device", "virtio-net-device,netdev=slirp,mac=" + SlirpMAC,
 		"-netdev", "tap,id=loft,ifname=" + s.TAPName() + ",script=no,downscript=no,vnet_hdr=on",
-		"-device", "virtio-net-pci,netdev=loft,mac=" + s.MAC() + ",romfile=",
+		"-device", "virtio-net-device,netdev=loft,mac=" + s.MAC(),
 	}, nil
 }

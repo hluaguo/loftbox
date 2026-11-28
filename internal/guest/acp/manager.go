@@ -1,0 +1,962 @@
+package acp
+
+import (
+	"context"
+	"crypto/rand"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"log/slog"
+	"os"
+	"strings"
+	"sync"
+	"time"
+	"unicode/utf8"
+
+	"loftbox/internal/guest/setup"
+	"loftbox/internal/shared/clock"
+)
+
+type Config struct {
+	Agents       []setup.RuntimeAgent
+	DefaultAgent string
+	WorkspaceDir string
+	McpServers   []McpServer
+	Sessions     *SessionStore
+	Clock        clock.Clock
+	Log          *slog.Logger
+	OnInput      func(time.Time)
+	OnBusy       func(bool)
+}
+
+type AgentStatus struct {
+	Name        string       `json:"name"`
+	Label       string       `json:"label"`
+	SignIn      string       `json:"signIn"`
+	Ready       bool         `json:"ready"`
+	Connected   bool         `json:"connected"`
+	Default     bool         `json:"default,omitempty"`
+	AuthMethods []AuthMethod `json:"authMethods,omitempty"`
+}
+
+type SessionSummary struct {
+	ID      string    `json:"id"`
+	Agent   string    `json:"agent"`
+	Title   string    `json:"title"`
+	Created time.Time `json:"created"`
+	Updated time.Time `json:"updated"`
+	Busy    bool      `json:"busy"`
+}
+
+type SessionSnapshot struct {
+	Meta          SessionMeta
+	ConfigOptions []json.RawMessage
+	Modes         json.RawMessage
+	Models        json.RawMessage
+	Busy          bool
+	Updates       []json.RawMessage
+	PendingPerms  []PermissionPrompt
+}
+
+type PermissionPrompt struct {
+	ID        string             `json:"id"`
+	RequestID string             `json:"requestId"`
+	ToolCall  json.RawMessage    `json:"toolCall"`
+	Options   []PermissionOption `json:"options"`
+}
+
+type agentConn struct {
+	spec   setup.RuntimeAgent
+	dialMu sync.Mutex
+	conn   *Conn
+	init   InitializeResult
+}
+
+type agentSessKey struct {
+	agent          string
+	agentSessionID string
+}
+
+type liveSession struct {
+	meta          SessionMeta
+	configOptions []json.RawMessage
+	modes         json.RawMessage
+	models        json.RawMessage
+	busy          bool
+	loadedOnConn  *Conn
+	loading       *Conn
+}
+
+type pendingPerm struct {
+	prompt PermissionPrompt
+	ch     chan PermissionOutcome
+	once   sync.Once
+}
+
+type Manager struct {
+	ctx        context.Context
+	cfg        Config
+	specs      map[string]setup.RuntimeAgent
+	order      []string
+	agentConns map[string]*agentConn
+
+	mu           sync.Mutex
+	sessions     map[string]*liveSession
+	byAgentSess  map[agentSessKey]*liveSession
+	pendingPerms map[string]*pendingPerm
+	subscribers  map[string]map[*wsSubscriber]struct{}
+	lastBusy     bool
+}
+
+func NewManager(ctx context.Context, cfg Config) (*Manager, error) {
+	if cfg.Sessions == nil {
+		return nil, errors.New("nil session store")
+	}
+	if cfg.Clock == nil {
+		cfg.Clock = clock.Real{}
+	}
+	if cfg.Log == nil {
+		cfg.Log = slog.Default()
+	}
+	specs := make(map[string]setup.RuntimeAgent, len(cfg.Agents))
+	agentConns := make(map[string]*agentConn, len(cfg.Agents))
+	order := make([]string, 0, len(cfg.Agents))
+	for _, a := range cfg.Agents {
+		if a.Name == "" {
+			return nil, errors.New("empty agent name")
+		}
+		if _, dup := specs[a.Name]; dup {
+			return nil, fmt.Errorf("duplicate agent %q", a.Name)
+		}
+		specs[a.Name] = a
+		agentConns[a.Name] = &agentConn{spec: a}
+		order = append(order, a.Name)
+	}
+	if cfg.DefaultAgent == "" && len(order) > 0 {
+		cfg.DefaultAgent = order[0]
+	}
+	if len(order) > 0 {
+		if _, ok := specs[cfg.DefaultAgent]; !ok {
+			return nil, fmt.Errorf("unknown default agent %q", cfg.DefaultAgent)
+		}
+	}
+	return &Manager{
+		ctx:          ctx,
+		cfg:          cfg,
+		specs:        specs,
+		order:        order,
+		agentConns:   agentConns,
+		sessions:     make(map[string]*liveSession),
+		byAgentSess:  make(map[agentSessKey]*liveSession),
+		pendingPerms: make(map[string]*pendingPerm),
+		subscribers:  make(map[string]map[*wsSubscriber]struct{}),
+	}, nil
+}
+
+func (m *Manager) Agents() []AgentStatus {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	out := make([]AgentStatus, 0, len(m.order))
+	for _, name := range m.order {
+		ac := m.agentConns[name]
+		_, err := os.Stat(ac.spec.Socket)
+		out = append(out, AgentStatus{
+			Name:        ac.spec.Name,
+			Label:       ac.spec.Label,
+			SignIn:      ac.spec.SignIn,
+			Ready:       err == nil,
+			Connected:   ac.conn != nil,
+			Default:     ac.spec.Name == m.cfg.DefaultAgent,
+			AuthMethods: ac.init.AuthMethods,
+		})
+	}
+	return out
+}
+
+func (m *Manager) Busy() bool {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	for _, ls := range m.sessions {
+		if ls.busy {
+			return true
+		}
+	}
+	return false
+}
+
+func (m *Manager) ListSessions() ([]SessionSummary, error) {
+	metas, err := m.cfg.Sessions.List()
+	if err != nil {
+		return nil, err
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	out := make([]SessionSummary, 0, len(metas))
+	for _, meta := range metas {
+		busy := false
+		if ls, ok := m.sessions[meta.ID]; ok {
+			busy = ls.busy
+			if ls.meta.Title != "" {
+				meta.Title = ls.meta.Title
+			}
+			if ls.meta.Updated.After(meta.Updated) {
+				meta.Updated = ls.meta.Updated
+			}
+		}
+		out = append(out, SessionSummary{
+			ID:      meta.ID,
+			Agent:   meta.Agent,
+			Title:   meta.Title,
+			Created: meta.Created,
+			Updated: meta.Updated,
+			Busy:    busy,
+		})
+	}
+	return out, nil
+}
+
+func (m *Manager) NewSession(ctx context.Context, agentName, title string) (SessionSnapshot, error) {
+	if agentName == "" {
+		agentName = m.cfg.DefaultAgent
+	}
+	if _, ok := m.specs[agentName]; !ok {
+		return SessionSnapshot{}, fmt.Errorf("unknown agent %q", agentName)
+	}
+	conn, _, err := m.ensureConn(ctx, agentName)
+	if err != nil {
+		return SessionSnapshot{}, err
+	}
+	var res NewSessionResult
+	err = conn.Call(ctx, "session/new", NewSessionParams{
+		Cwd:        m.cfg.WorkspaceDir,
+		McpServers: m.mcpServers(),
+	}, &res)
+	if err != nil {
+		return SessionSnapshot{}, fmt.Errorf("session/new %s: %w", agentName, err)
+	}
+	if res.SessionID == "" {
+		return SessionSnapshot{}, fmt.Errorf("session/new %s returned empty sessionId", agentName)
+	}
+	id, err := randomID(12)
+	if err != nil {
+		return SessionSnapshot{}, err
+	}
+	now := m.cfg.Clock.Now()
+	meta := SessionMeta{
+		ID:             id,
+		Agent:          agentName,
+		AgentSessionID: res.SessionID,
+		Title:          strings.TrimSpace(title),
+		Created:        now,
+		Updated:        now,
+	}
+	if err := m.cfg.Sessions.Create(meta, res.ConfigOptions, res.Modes, res.Models); err != nil {
+		return SessionSnapshot{}, err
+	}
+
+	m.mu.Lock()
+	ls := &liveSession{
+		meta:          meta,
+		configOptions: res.ConfigOptions,
+		modes:         res.Modes,
+		models:        res.Models,
+		loadedOnConn:  conn,
+	}
+	m.sessions[id] = ls
+	m.byAgentSess[agentSessKey{agent: agentName, agentSessionID: res.SessionID}] = ls
+	m.mu.Unlock()
+
+	return SessionSnapshot{
+		Meta:          meta,
+		ConfigOptions: res.ConfigOptions,
+		Modes:         res.Modes,
+		Models:        res.Models,
+	}, nil
+}
+
+func (m *Manager) AttachSession(id string, sub *wsSubscriber) (SessionSnapshot, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+
+	sl, err := m.cfg.Sessions.Read(id)
+	if err != nil {
+		return SessionSnapshot{}, err
+	}
+
+	if sub != nil {
+		m.unsubscribeAllLocked(sub)
+		if m.subscribers[id] == nil {
+			m.subscribers[id] = make(map[*wsSubscriber]struct{})
+		}
+		m.subscribers[id][sub] = struct{}{}
+		sub.attachedSession = id
+	}
+
+	ls, ok := m.sessions[id]
+	if !ok {
+		ls = &liveSession{
+			meta:          sl.Meta,
+			configOptions: sl.ConfigOptions,
+			modes:         sl.Modes,
+			models:        sl.Models,
+		}
+		m.sessions[id] = ls
+		m.byAgentSess[agentSessKey{agent: sl.Meta.Agent, agentSessionID: sl.Meta.AgentSessionID}] = ls
+	} else {
+		sl.Meta = ls.meta
+		sl.ConfigOptions = ls.configOptions
+		sl.Modes = ls.modes
+		sl.Models = ls.models
+	}
+
+	var pending []PermissionPrompt
+	for _, pp := range m.pendingPerms {
+		if pp.prompt.ID == id {
+			pending = append(pending, pp.prompt)
+		}
+	}
+
+	return SessionSnapshot{
+		Meta:          sl.Meta,
+		ConfigOptions: sl.ConfigOptions,
+		Modes:         sl.Modes,
+		Models:        sl.Models,
+		Busy:          ls.busy,
+		Updates:       sl.Updates,
+		PendingPerms:  pending,
+	}, nil
+}
+
+func (m *Manager) Unsubscribe(sub *wsSubscriber) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.unsubscribeAllLocked(sub)
+}
+
+func (m *Manager) unsubscribeAllLocked(sub *wsSubscriber) {
+	if sub.attachedSession == "" {
+		return
+	}
+	if set, ok := m.subscribers[sub.attachedSession]; ok {
+		delete(set, sub)
+		if len(set) == 0 {
+			delete(m.subscribers, sub.attachedSession)
+		}
+	}
+	sub.attachedSession = ""
+}
+
+func (m *Manager) StartPrompt(sessionID string, blocks []json.RawMessage) error {
+	if len(blocks) == 0 {
+		return errors.New("empty prompt")
+	}
+	ls, err := m.loadLiveSession(sessionID)
+	if err != nil {
+		return err
+	}
+
+	now := m.cfg.Clock.Now()
+	m.mu.Lock()
+	if ls.busy {
+		m.mu.Unlock()
+		return errors.New("session is busy")
+	}
+	ls.busy = true
+	m.notifyBusyLocked()
+
+	if ls.meta.Title == "" {
+		if derived := deriveTitle(blocks); derived != "" {
+			ls.meta.Title = derived
+			_ = m.cfg.Sessions.AppendTitle(sessionID, now, derived)
+		}
+	}
+
+	for _, block := range blocks {
+		upd, merr := json.Marshal(struct {
+			SessionUpdate string          `json:"sessionUpdate"`
+			Content       json.RawMessage `json:"content"`
+		}{
+			SessionUpdate: "user_message_chunk",
+			Content:       block,
+		})
+		if merr != nil {
+			continue
+		}
+		ls.meta.Updated = now
+		_ = m.cfg.Sessions.AppendUpdate(sessionID, now, upd)
+		m.broadcastLocked(sessionID, wsServerMsg{
+			Type:   "update",
+			ID:     sessionID,
+			Update: upd,
+		})
+	}
+	m.broadcastLocked(sessionID, wsServerMsg{
+		Type:   "turn",
+		ID:     sessionID,
+		Status: "started",
+		Busy:   boolPtr(true),
+	})
+	m.mu.Unlock()
+
+	go m.runPrompt(ls, blocks)
+	return nil
+}
+
+func (m *Manager) runPrompt(ls *liveSession, blocks []json.RawMessage) {
+	id := ls.meta.ID
+	var res PromptResult
+	conn, err := m.ensureSessionLoaded(m.ctx, ls)
+	if err == nil {
+		err = conn.Call(m.ctx, "session/prompt", PromptParams{
+			SessionID: ls.meta.AgentSessionID,
+			Prompt:    blocks,
+		}, &res)
+	}
+
+	now := m.cfg.Clock.Now()
+	m.mu.Lock()
+	ls.busy = false
+	ls.meta.Updated = now
+	m.notifyBusyLocked()
+	if err != nil {
+		_ = m.cfg.Sessions.AppendTurn(id, now, "", err.Error())
+		m.broadcastLocked(id, wsServerMsg{
+			Type:   "turn",
+			ID:     id,
+			Status: "error",
+			Error:  err.Error(),
+			Busy:   boolPtr(false),
+		})
+		m.mu.Unlock()
+		return
+	}
+
+	status := "finished"
+	if res.StopReason == "cancelled" {
+		status = "cancelled"
+	}
+	_ = m.cfg.Sessions.AppendTurn(id, now, res.StopReason, "")
+	m.broadcastLocked(id, wsServerMsg{
+		Type:       "turn",
+		ID:         id,
+		Status:     status,
+		StopReason: res.StopReason,
+		Busy:       boolPtr(false),
+	})
+	m.mu.Unlock()
+}
+
+func (m *Manager) Cancel(ctx context.Context, sessionID string) error {
+	ls, err := m.loadLiveSession(sessionID)
+	if err != nil {
+		return err
+	}
+
+	m.mu.Lock()
+	ac := m.agentConns[ls.meta.Agent]
+	var conn *Conn
+	if ac != nil {
+		conn = ac.conn
+	}
+	for reqID, pp := range m.pendingPerms {
+		if pp.prompt.ID == sessionID {
+			delete(m.pendingPerms, reqID)
+			pp.resolve(PermissionOutcome{Outcome: "cancelled"})
+		}
+	}
+	m.mu.Unlock()
+
+	if conn == nil {
+		return nil
+	}
+	if err := conn.Notify("session/cancel", CancelParams{SessionID: ls.meta.AgentSessionID}); err != nil {
+		return fmt.Errorf("session/cancel: %w", err)
+	}
+	_ = ctx
+	return nil
+}
+
+func (m *Manager) ResolvePermission(sessionID, requestID string, outcome PermissionOutcome) error {
+	m.mu.Lock()
+	pp, ok := m.pendingPerms[requestID]
+	if ok && sessionID != "" && pp.prompt.ID != sessionID {
+		ok = false
+	}
+	if ok {
+		delete(m.pendingPerms, requestID)
+	}
+	m.mu.Unlock()
+	if !ok {
+		return fmt.Errorf("unknown permission request %q", requestID)
+	}
+	pp.resolve(outcome)
+	return nil
+}
+
+func (m *Manager) SetConfigOption(ctx context.Context, sessionID, configID, value string) ([]json.RawMessage, error) {
+	ls, err := m.loadLiveSession(sessionID)
+	if err != nil {
+		return nil, err
+	}
+	conn, err := m.ensureSessionLoaded(ctx, ls)
+	if err != nil {
+		return nil, err
+	}
+
+	m.mu.Lock()
+	useLegacyMode := configID == "mode" && len(ls.configOptions) == 0 && len(ls.modes) > 0
+	m.mu.Unlock()
+
+	now := m.cfg.Clock.Now()
+	if useLegacyMode {
+		if err := conn.Call(ctx, "session/set_mode", SetModeParams{
+			SessionID: ls.meta.AgentSessionID,
+			ModeID:    value,
+		}, nil); err != nil {
+			return nil, fmt.Errorf("session/set_mode: %w", err)
+		}
+		m.mu.Lock()
+		ls.meta.Updated = now
+		if upd, uerr := json.Marshal(map[string]any{
+			"sessionUpdate": "current_mode_update",
+			"currentModeId": value,
+		}); uerr == nil {
+			_ = m.cfg.Sessions.AppendUpdate(sessionID, now, upd)
+			m.broadcastLocked(sessionID, wsServerMsg{
+				Type:   "update",
+				ID:     sessionID,
+				Update: upd,
+			})
+		}
+		m.mu.Unlock()
+		return nil, nil
+	}
+
+	var res SetConfigOptionResult
+	if err := conn.Call(ctx, "session/set_config_option", SetConfigOptionParams{
+		SessionID: ls.meta.AgentSessionID,
+		ConfigID:  configID,
+		Value:     value,
+	}, &res); err != nil {
+		return nil, fmt.Errorf("session/set_config_option: %w", err)
+	}
+
+	m.mu.Lock()
+	ls.configOptions = res.ConfigOptions
+	ls.meta.Updated = now
+	_ = m.cfg.Sessions.AppendConfig(sessionID, now, res.ConfigOptions, nil, nil)
+	if upd, uerr := json.Marshal(struct {
+		SessionUpdate string            `json:"sessionUpdate"`
+		ConfigOptions []json.RawMessage `json:"configOptions"`
+	}{
+		SessionUpdate: "config_option_update",
+		ConfigOptions: res.ConfigOptions,
+	}); uerr == nil {
+		m.broadcastLocked(sessionID, wsServerMsg{
+			Type:   "update",
+			ID:     sessionID,
+			Update: upd,
+		})
+	}
+	m.mu.Unlock()
+	return res.ConfigOptions, nil
+}
+
+func (m *Manager) Authenticate(ctx context.Context, agentName, methodID string) (string, error) {
+	if agentName == "" {
+		agentName = m.cfg.DefaultAgent
+	}
+	spec, ok := m.specs[agentName]
+	if !ok {
+		return "", fmt.Errorf("unknown agent %q", agentName)
+	}
+	if spec.SignIn != "user" {
+		return "", fmt.Errorf("agent %q uses %q sign-in, not user authenticate", agentName, spec.SignIn)
+	}
+	conn, init, err := m.ensureConn(ctx, agentName)
+	if err != nil {
+		return "", err
+	}
+	if methodID == "" && len(init.AuthMethods) > 0 {
+		methodID = init.AuthMethods[0].ID
+	}
+	if methodID == "" {
+		return "", fmt.Errorf("agent %q has no authMethods", agentName)
+	}
+	if err := conn.Call(ctx, "authenticate", AuthenticateParams{MethodID: methodID}, nil); err != nil {
+		return "", fmt.Errorf("authenticate %s: %w", agentName, err)
+	}
+	return methodID, nil
+}
+
+func (m *Manager) loadLiveSession(sessionID string) (*liveSession, error) {
+	m.mu.Lock()
+	ls, ok := m.sessions[sessionID]
+	m.mu.Unlock()
+	if ok {
+		return ls, nil
+	}
+	sl, err := m.cfg.Sessions.Read(sessionID)
+	if err != nil {
+		return nil, err
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if ls, ok := m.sessions[sessionID]; ok {
+		return ls, nil
+	}
+	ls = &liveSession{
+		meta:          sl.Meta,
+		configOptions: sl.ConfigOptions,
+		modes:         sl.Modes,
+		models:        sl.Models,
+	}
+	m.sessions[sessionID] = ls
+	m.byAgentSess[agentSessKey{agent: sl.Meta.Agent, agentSessionID: sl.Meta.AgentSessionID}] = ls
+	return ls, nil
+}
+
+func (m *Manager) ensureSessionLoaded(ctx context.Context, ls *liveSession) (*Conn, error) {
+	conn, init, err := m.ensureConn(ctx, ls.meta.Agent)
+	if err != nil {
+		return nil, err
+	}
+	m.mu.Lock()
+	already := ls.loadedOnConn == conn
+	m.mu.Unlock()
+	if already {
+		return conn, nil
+	}
+	if !init.AgentCapabilities.LoadSession {
+		return nil, fmt.Errorf("agent %q does not support loadSession", ls.meta.Agent)
+	}
+
+	m.mu.Lock()
+	ls.loading = conn
+	m.mu.Unlock()
+	defer func() {
+		m.mu.Lock()
+		if ls.loading == conn {
+			ls.loading = nil
+		}
+		m.mu.Unlock()
+	}()
+
+	var res LoadSessionResult
+	err = conn.Call(ctx, "session/load", LoadSessionParams{
+		SessionID:  ls.meta.AgentSessionID,
+		Cwd:        m.cfg.WorkspaceDir,
+		McpServers: m.mcpServers(),
+	}, &res)
+	if err != nil {
+		return nil, fmt.Errorf("session/load %s: %w", ls.meta.Agent, err)
+	}
+
+	now := m.cfg.Clock.Now()
+	m.mu.Lock()
+	ls.loadedOnConn = conn
+	if res.ConfigOptions != nil {
+		ls.configOptions = res.ConfigOptions
+	}
+	if len(res.Modes) > 0 {
+		ls.modes = res.Modes
+	}
+	if len(res.Models) > 0 {
+		ls.models = res.Models
+	}
+	if res.ConfigOptions != nil || len(res.Modes) > 0 || len(res.Models) > 0 {
+		_ = m.cfg.Sessions.AppendConfig(ls.meta.ID, now, res.ConfigOptions, res.Modes, res.Models)
+	}
+	m.mu.Unlock()
+	return conn, nil
+}
+
+func (m *Manager) ensureConn(ctx context.Context, agentName string) (*Conn, InitializeResult, error) {
+	ac, ok := m.agentConns[agentName]
+	if !ok {
+		return nil, InitializeResult{}, fmt.Errorf("unknown agent %q", agentName)
+	}
+	m.mu.Lock()
+	if ac.conn != nil {
+		select {
+		case <-ac.conn.Done():
+		default:
+			conn, init := ac.conn, ac.init
+			m.mu.Unlock()
+			return conn, init, nil
+		}
+	}
+	m.mu.Unlock()
+
+	ac.dialMu.Lock()
+	defer ac.dialMu.Unlock()
+
+	m.mu.Lock()
+	if ac.conn != nil {
+		select {
+		case <-ac.conn.Done():
+		default:
+			conn, init := ac.conn, ac.init
+			m.mu.Unlock()
+			return conn, init, nil
+		}
+	}
+	m.mu.Unlock()
+
+	var conn *Conn
+	onNotify := func(method string, params json.RawMessage) {
+		m.handleNotify(agentName, conn, method, params)
+	}
+	onRequest := func(rctx context.Context, method string, params json.RawMessage) (any, error) {
+		return m.handleRequest(rctx, agentName, method, params)
+	}
+	onClose := func(err error) {
+		m.handleConnClose(agentName, conn, err)
+	}
+
+	dialCtx, cancel := context.WithTimeout(ctx, 15*time.Second)
+	defer cancel()
+	c, err := DialUnix(dialCtx, m.ctx, ac.spec.Socket, onNotify, onRequest, onClose)
+	if err != nil {
+		return nil, InitializeResult{}, err
+	}
+	conn = c
+
+	var initRes InitializeResult
+	err = c.Call(dialCtx, "initialize", InitializeParams{
+		ProtocolVersion: ProtocolVersion,
+		ClientCapabilities: ClientCapabilities{
+			FS:       FSCapabilities{ReadTextFile: false, WriteTextFile: false},
+			Terminal: false,
+			Auth:     AuthCapabilities{Terminal: ac.spec.SignIn == "user"},
+		},
+		ClientInfo: Implementation{Name: "loftd", Version: "1.0.0"},
+	}, &initRes)
+	if err != nil {
+		_ = c.Close()
+		return nil, InitializeResult{}, fmt.Errorf("initialize %s: %w", agentName, err)
+	}
+
+	m.mu.Lock()
+	ac.conn = c
+	ac.init = initRes
+	m.mu.Unlock()
+	return c, initRes, nil
+}
+
+func (m *Manager) handleNotify(agentName string, conn *Conn, method string, params json.RawMessage) {
+	if method != "session/update" {
+		return
+	}
+	var note SessionUpdateNotification
+	if err := json.Unmarshal(params, &note); err != nil {
+		return
+	}
+	now := m.cfg.Clock.Now()
+
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	ls := m.byAgentSess[agentSessKey{agent: agentName, agentSessionID: note.SessionID}]
+	if ls == nil || ls.loading == conn {
+		return
+	}
+	ls.meta.Updated = now
+	_ = m.cfg.Sessions.AppendUpdate(ls.meta.ID, now, note.Update)
+	applyLiveUpdateState(ls, note.Update)
+	m.broadcastLocked(ls.meta.ID, wsServerMsg{
+		Type:   "update",
+		ID:     ls.meta.ID,
+		Update: note.Update,
+	})
+}
+
+func (m *Manager) handleRequest(ctx context.Context, agentName, method string, params json.RawMessage) (any, error) {
+	if method != "session/request_permission" {
+		return nil, &RPCError{Code: -32601, Message: fmt.Sprintf("unsupported client method %q", method)}
+	}
+	var req RequestPermissionParams
+	if err := json.Unmarshal(params, &req); err != nil {
+		return nil, &RPCError{Code: -32602, Message: "invalid permission params"}
+	}
+	reqID, err := randomID(8)
+	if err != nil {
+		return nil, &RPCError{Code: -32603, Message: err.Error()}
+	}
+
+	m.mu.Lock()
+	ls := m.byAgentSess[agentSessKey{agent: agentName, agentSessionID: req.SessionID}]
+	if ls == nil {
+		m.mu.Unlock()
+		return RequestPermissionResult{Outcome: PermissionOutcome{Outcome: "cancelled"}}, nil
+	}
+	pp := &pendingPerm{
+		prompt: PermissionPrompt{
+			ID:        ls.meta.ID,
+			RequestID: reqID,
+			ToolCall:  req.ToolCall,
+			Options:   req.Options,
+		},
+		ch: make(chan PermissionOutcome, 1),
+	}
+	m.pendingPerms[reqID] = pp
+	m.broadcastLocked(ls.meta.ID, wsServerMsg{
+		Type:      "permission",
+		ID:        ls.meta.ID,
+		RequestID: reqID,
+		ToolCall:  req.ToolCall,
+		Options:   req.Options,
+	})
+	m.mu.Unlock()
+
+	select {
+	case outcome := <-pp.ch:
+		return RequestPermissionResult{Outcome: outcome}, nil
+	case <-ctx.Done():
+		m.mu.Lock()
+		delete(m.pendingPerms, reqID)
+		m.mu.Unlock()
+		return RequestPermissionResult{Outcome: PermissionOutcome{Outcome: "cancelled"}}, nil
+	}
+}
+
+func (m *Manager) handleConnClose(agentName string, conn *Conn, err error) {
+	m.cfg.Log.Info("acp connection closed", "agent", agentName, "err", err)
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if ac := m.agentConns[agentName]; ac != nil && ac.conn == conn {
+		ac.conn = nil
+		ac.init = InitializeResult{}
+	}
+	for _, ls := range m.sessions {
+		if ls.meta.Agent == agentName {
+			if ls.loadedOnConn == conn {
+				ls.loadedOnConn = nil
+			}
+			if ls.loading == conn {
+				ls.loading = nil
+			}
+		}
+	}
+	for reqID, pp := range m.pendingPerms {
+		if ls := m.sessions[pp.prompt.ID]; ls != nil && ls.meta.Agent == agentName {
+			delete(m.pendingPerms, reqID)
+			pp.resolve(PermissionOutcome{Outcome: "cancelled"})
+		}
+	}
+}
+
+func (m *Manager) broadcastLocked(sessionID string, msg wsServerMsg) {
+	subs := m.subscribers[sessionID]
+	for sub := range subs {
+		sub.enqueue(msg)
+	}
+}
+
+func (m *Manager) notifyBusyLocked() {
+	if m.cfg.OnBusy == nil {
+		return
+	}
+	busy := false
+	for _, ls := range m.sessions {
+		if ls.busy {
+			busy = true
+			break
+		}
+	}
+	if busy == m.lastBusy {
+		return
+	}
+	m.lastBusy = busy
+	cb := m.cfg.OnBusy
+	go cb(busy)
+}
+
+func (m *Manager) mcpServers() []McpServer {
+	if m.cfg.McpServers == nil {
+		return []McpServer{}
+	}
+	out := make([]McpServer, len(m.cfg.McpServers))
+	for i, s := range m.cfg.McpServers {
+		if s.Args == nil {
+			s.Args = []string{}
+		}
+		if s.Env == nil {
+			s.Env = []EnvVar{}
+		}
+		out[i] = s
+	}
+	return out
+}
+
+func (m *Manager) touchInput() {
+	if m.cfg.OnInput != nil {
+		m.cfg.OnInput(m.cfg.Clock.Now())
+	}
+}
+
+func (p *pendingPerm) resolve(outcome PermissionOutcome) {
+	p.once.Do(func() {
+		p.ch <- outcome
+	})
+}
+
+func applyLiveUpdateState(ls *liveSession, raw json.RawMessage) {
+	var head struct {
+		SessionUpdate string            `json:"sessionUpdate"`
+		ConfigOptions []json.RawMessage `json:"configOptions"`
+		CurrentModeID string            `json:"currentModeId"`
+	}
+	if err := json.Unmarshal(raw, &head); err != nil {
+		return
+	}
+	switch head.SessionUpdate {
+	case "config_option_update":
+		if head.ConfigOptions != nil {
+			ls.configOptions = head.ConfigOptions
+		}
+	case "current_mode_update":
+		if head.CurrentModeID != "" && len(ls.modes) > 0 {
+			var modes map[string]any
+			if err := json.Unmarshal(ls.modes, &modes); err == nil {
+				modes["currentModeId"] = head.CurrentModeID
+				if encoded, err := json.Marshal(modes); err == nil {
+					ls.modes = encoded
+				}
+			}
+		}
+	}
+}
+
+func deriveTitle(blocks []json.RawMessage) string {
+	for _, b := range blocks {
+		var item struct {
+			Type string `json:"type"`
+			Text string `json:"text"`
+		}
+		if err := json.Unmarshal(b, &item); err == nil && item.Type == "text" {
+			t := strings.Join(strings.Fields(item.Text), " ")
+			if t == "" {
+				continue
+			}
+			if utf8.RuneCountInString(t) > 60 {
+				runes := []rune(t)
+				return string(runes[:60])
+			}
+			return t
+		}
+	}
+	return ""
+}
+
+func randomID(nbytes int) (string, error) {
+	b := make([]byte, nbytes)
+	if _, err := rand.Read(b); err != nil {
+		return "", fmt.Errorf("generate id: %w", err)
+	}
+	return hex.EncodeToString(b), nil
+}
+
+func boolPtr(v bool) *bool {
+	return &v
+}

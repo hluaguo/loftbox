@@ -1,6 +1,4 @@
 import assert from "node:assert/strict";
-import { createServer } from "node:http";
-import type { AddressInfo } from "node:net";
 import { test } from "node:test";
 
 import { fauxAssistantMessage, fauxText, fauxToolCall } from "@earendil-works/pi-ai";
@@ -59,18 +57,13 @@ test("approved shell commands run in the workspace", async () => {
   assert.match(text, /exit 0/);
 });
 
-test("ask_user returns the user's answer to the model", async () => {
+test("shell timeoutSeconds has no upper cap", async () => {
   const { agent, faux, store } = await harness();
-  const s = await agent.createSession({});
-  faux.setResponses([fauxAssistantMessage([fauxToolCall("ask_user", { question: "which colour?" })], { stopReason: "toolUse" }), fauxAssistantMessage("blue it is")]);
-  const question = next(agent, s.id, "question");
-  const done = agent.send(s.id, "pick");
-  const event = await question;
-  assert.equal(event.type === "question" && event.question, "which colour?");
-  agent.answer(s.id, event.type === "question" ? event.callId : "", "blue");
-  await done;
+  const s = await agent.createSession({ mode: "auto" });
+  faux.setResponses([fauxAssistantMessage([fauxToolCall("shell", { command: "echo uncapped", timeoutSeconds: 7200 })], { stopReason: "toolUse" }), fauxAssistantMessage("done")]);
+  await agent.send(s.id, "run long");
   const result = store.messages(s.id).find((m) => m.message.role === "toolResult")?.message;
-  assert.deepEqual(result?.role === "toolResult" && result.content, [{ type: "text", text: "blue" }]);
+  assert.match(String(result?.role === "toolResult" && result.content[0]?.type === "text" ? result.content[0].text : ""), /uncapped/);
 });
 
 test("a model error is surfaced and not retried", async () => {
@@ -103,29 +96,37 @@ test("cancelling during approval ends the run with a cancelled tool result", asy
 test("a second message while running is refused", async () => {
   const { agent, faux } = await harness();
   const s = await agent.createSession({});
-  faux.setResponses([fauxAssistantMessage([fauxToolCall("ask_user", { question: "?" })], { stopReason: "toolUse" }), fauxAssistantMessage("ok")]);
-  const question = next(agent, s.id, "question");
+  faux.setResponses([fauxAssistantMessage([fauxToolCall("shell", { command: "echo ok" })], { stopReason: "toolUse" }), fauxAssistantMessage("ok")]);
+  const approval = next(agent, s.id, "approval");
   const done = agent.send(s.id, "one");
-  const event = await question;
+  const event = await approval;
   assert.throws(() => agent.send(s.id, "two"), /already running/);
-  agent.answer(s.id, event.type === "question" ? event.callId : "", "x");
+  agent.approve(s.id, event.type === "approval" ? event.callId : "", true);
   await done;
 });
 
-test("computer screenshots reach the model as images", async () => {
-  const server = createServer((req, res) => {
-    res.writeHead(200, { "content-type": "text/plain" });
-    res.end(`data: ${JSON.stringify({ success: true, image_data: "aW1n", format: "png" })}\n\n`);
-  });
-  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
-  const { port } = server.address() as AddressInfo;
-  const { agent, faux, store } = await harness({ cuaUrl: `http://127.0.0.1:${port}` });
-  const s = await agent.createSession({});
-  faux.setResponses([fauxAssistantMessage([fauxToolCall("computer", { action: "screenshot" })], { stopReason: "toolUse" }), fauxAssistantMessage("seen")]);
-  await agent.send(s.id, "look");
-  server.close();
-  const result = store.messages(s.id).find((m) => m.message.role === "toolResult")?.message;
-  assert.deepEqual(result?.role === "toolResult" && result.content, [{ type: "image", data: "aW1n", mimeType: "image/png" }]);
+test("maxSteps stops the loop while default runs uncapped past 50 steps", async () => {
+  const capped = await harness({ maxSteps: 2 });
+  const s1 = await capped.agent.createSession({ mode: "auto" });
+  capped.faux.setResponses([
+    fauxAssistantMessage([fauxToolCall("fs", { action: "list", path: "." })], { stopReason: "toolUse" }),
+    fauxAssistantMessage([fauxToolCall("fs", { action: "list", path: "." })], { stopReason: "toolUse" }),
+    fauxAssistantMessage("unreachable"),
+  ]);
+  const events = collect(capped.agent, s1.id);
+  await capped.agent.send(s1.id, "loop");
+  assert.deepEqual(
+    events.filter((e) => e.type === "max_steps"),
+    [{ type: "max_steps", limit: 2 }],
+  );
+  assert.equal(capped.faux.state.callCount, 2);
+
+  const uncapped = await harness();
+  const s2 = await uncapped.agent.createSession({ mode: "auto" });
+  const many = Array.from({ length: 55 }, () => fauxAssistantMessage([fauxToolCall("fs", { action: "list", path: "." })], { stopReason: "toolUse" }));
+  uncapped.faux.setResponses([...many, fauxAssistantMessage("done 55")]);
+  await uncapped.agent.send(s2.id, "run 55");
+  assert.equal(uncapped.faux.state.callCount, 56);
 });
 
 test("compaction summarizes older turns and keeps recent ones", async () => {

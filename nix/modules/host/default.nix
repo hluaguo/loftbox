@@ -143,11 +143,16 @@ let
     inherit stateDir;
     gatewayControl = "http://127.0.0.1:3000";
     gatewayAdminTokenFile = "${creds "loftbox-portal"}/gateway-admin.token";
+    egressIdentityKeyFile = "${creds "loftbox-portal"}/egress-identity.key";
     egressAudit = "${stateDir}/egress/audit.jsonl";
     inherit (cfg) capacity;
     stateMiB = cfg.guest.stateMiB;
     readyTimeout = "120s";
     sessionTtl = "8h";
+    defaultAgent = cfg.guest.defaultAgent;
+    agents = lib.mapAttrs (_: a: {
+      inherit (a) label signInHosts policy;
+    }) cfg.guest.agents;
     providers = lib.mapAttrs portalProvider providers;
   };
 
@@ -194,7 +199,8 @@ let
       rpm = cfg.gateway.rpm;
     };
     egress = {
-      inherit (cfg.egress) mode rules;
+      mode = cfg.egress.mode;
+      rules = map (r: lib.filterAttrs (_: v: v != null) r) cfg.egress.rules;
     };
   };
 
@@ -202,6 +208,7 @@ let
     slots = cfg.capacity;
     gatewayControl = "http://127.0.0.1:3000";
     tokenFile = "${creds "loftbox-egress"}/egress-policy.token";
+    identityKeyFile = "${creds "loftbox-egress"}/egress-identity.key";
     audit = "${stateDir}/egress/audit.jsonl";
     slotsDir = "${stateDir}/slots";
   };
@@ -253,6 +260,47 @@ let
       } // extra;
     };
 
+  agentType = types.submodule {
+    options = {
+      label = mkOption { type = types.str; };
+      package = mkOption {
+        type = types.package;
+        default = loftPkgs.loft-agent;
+      };
+      command = mkOption {
+        type = types.listOf types.str;
+        default = [
+          "loft-agent"
+          "acp"
+        ];
+      };
+      env = mkOption {
+        type = types.attrsOf types.str;
+        default = { };
+      };
+      policy = {
+        tenants = mkOption {
+          type = types.either (types.enum [
+            "all"
+            "none"
+          ]) (types.listOf types.str);
+          default = "all";
+        };
+        signIn = mkOption {
+          type = types.enum [
+            "gateway"
+            "user"
+          ];
+          default = "gateway";
+        };
+      };
+      signInHosts = mkOption {
+        type = types.listOf types.str;
+        default = [ ];
+      };
+    };
+  };
+
   guestSystem = import (pkgs.path + "/nixos/lib/eval-config.nix") {
     inherit pkgs;
     system = null;
@@ -261,7 +309,7 @@ let
       self.nixosModules.guest
       {
         services.loftbox.guest = {
-          inherit (cfg.guest) packages agent;
+          inherit (cfg.guest) packages agents defaultAgent;
           computer.allow = cfg.guest.computer.allow;
         };
         microvm = {
@@ -271,15 +319,6 @@ let
           storeOnDisk = true;
           storeDiskType = "erofs";
           extraArgsScript = "${lib.getExe cfg.package} qemu-args -slots ${stateDir}/slots";
-          qemu.machineOpts = lib.mkIf pkgs.stdenv.hostPlatform.isx86_64 {
-            accel = "kvm:tcg";
-            mem-merge = "on";
-            acpi = "on";
-            pit = "off";
-            pic = "off";
-            pcie = "on";
-            usb = "off";
-          };
         };
       }
     ];
@@ -384,20 +423,13 @@ in
           "input"
         ];
       };
-      agent = {
-        package = mkOption {
-          type = types.package;
-          default = loftPkgs.loft-agent;
-        };
-        command = mkOption {
-          type = types.listOf types.str;
-          default = [
-            "loft-agent"
-            "serve"
-            "--listen"
-            "127.0.0.1:3081"
-          ];
-        };
+      defaultAgent = mkOption {
+        type = types.str;
+        default = "loft";
+      };
+      agents = mkOption {
+        type = types.attrsOf agentType;
+        default = { };
       };
     };
 
@@ -449,6 +481,10 @@ in
                   "deny"
                 ];
               };
+              agent = mkOption {
+                type = types.nullOr types.str;
+                default = null;
+              };
             };
           }
         );
@@ -463,6 +499,21 @@ in
   };
 
   config = mkIf cfg.enable {
+    services.loftbox.guest.agents.loft = {
+      label = lib.mkDefault "Loft";
+      package = lib.mkDefault loftPkgs.loft-agent;
+      command = lib.mkDefault [
+        "loft-agent"
+        "acp"
+      ];
+      env = lib.mkDefault { };
+      policy = {
+        tenants = lib.mkDefault "all";
+        signIn = lib.mkDefault "gateway";
+      };
+      signInHosts = lib.mkDefault [ ];
+    };
+
     assertions = [
       {
         assertion = cfg.guest.memMiB != 2048;
@@ -489,8 +540,27 @@ in
         message = "OIDC client secrets must not be in the Nix store (P7).";
       }
       {
-        assertion = !pkgs.stdenv.hostPlatform.isx86_64 || (guestSystem.config.microvm.qemu.machineOpts.pcie or "off") == "on";
-        message = "Guest QEMU microvm must enable pcie=on so loftbox qemu-args PCI virtio devices can attach.";
+        assertion = lib.all (
+          name:
+          builtins.match "[a-z][a-z0-9-]{0,15}" name != null
+          && name != "guest"
+          && name != "terminal"
+        ) (builtins.attrNames cfg.guest.agents);
+        message = "Agent names must match [a-z][a-z0-9-]{0,15} and not be guest or terminal.";
+      }
+      {
+        assertion = cfg.guest.agents != { } -> builtins.hasAttr cfg.guest.defaultAgent cfg.guest.agents;
+        message = "services.loftbox.guest.defaultAgent must name one of services.loftbox.guest.agents.";
+      }
+      {
+        assertion = lib.all (a: a.command != [ ]) (lib.attrValues cfg.guest.agents);
+        message = "Every configured agent must have a non-empty command.";
+      }
+      {
+        assertion = lib.all (
+          r: r.agent == null || r.agent == "guest" || r.agent == "terminal" || builtins.hasAttr r.agent cfg.guest.agents
+        ) cfg.egress.rules;
+        message = "Egress rule agent filters must name guest, terminal, or a configured agent.";
       }
     ];
 
@@ -576,8 +646,18 @@ in
           "-config"
           "/etc/loftbox/egress.json"
         ];
-        credentials = [ "egress-policy.token" ];
-        extra.ReadWritePaths = [ "${stateDir}/egress" ];
+        credentials = [
+          "egress-policy.token"
+          "egress-identity.key"
+        ];
+        extra = {
+          SupplementaryGroups = [ "loftbox-vm" ];
+          ReadWritePaths = [ "${stateDir}/egress" ];
+          ReadOnlyPaths = [
+            "${stateDir}/slots"
+            "${stateDir}/tenants"
+          ];
+        };
       }
       // {
         after = [
@@ -596,7 +676,11 @@ in
           "-config"
           "/etc/loftbox/portal.json"
         ];
-        credentials = [ "gateway-admin.token" ] ++ map (name: "oidc-${name}") (lib.attrNames credentialed);
+        credentials = [
+          "gateway-admin.token"
+          "egress-identity.key"
+        ]
+        ++ map (name: "oidc-${name}") (lib.attrNames credentialed);
         path = [
           config.systemd.package
           pkgs.e2fsprogs
@@ -786,16 +870,26 @@ in
             redirectURIs = [ "${cfg.publicUrl}/callback" ];
           }
         ];
-        staticPasswords = map (user: {
-          email = "${user}@loftbox.test";
-          hash = dexPasswordHash;
-          username = user;
-          userID = "dev-${user}";
-        }) [
-          "admin"
-          "alice"
-          "bob"
-        ];
+        staticPasswords =
+          (map (user: {
+            email = "${user}@loftbox.test";
+            hash = dexPasswordHash;
+            username = user;
+            userID = "dev-${user}";
+          }) [
+            "admin"
+            "alice"
+            "bob"
+            "carol"
+          ])
+          ++ [
+            {
+              email = "outsider@outside.test";
+              hash = dexPasswordHash;
+              username = "outsider";
+              userID = "dev-outsider";
+            }
+          ];
       };
     };
   };
