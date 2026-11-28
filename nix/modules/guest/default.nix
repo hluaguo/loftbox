@@ -211,6 +211,12 @@ in
         assertion = lib.all (a: a.command != [ ]) (lib.attrValues cfg.agents);
         message = "Every configured guest agent must have a non-empty command.";
       }
+      {
+        assertion = lib.all (
+          name: (config.systemd.sockets.${name}.unitConfig.DefaultDependencies or true) == false
+        ) ([ "loft-terminal" ] ++ map (name: "loft-agent-${name}") agentNames);
+        message = "Guest agent and terminal sockets must disable DefaultDependencies so they do not cycle with loft-setup.service through sockets.target.";
+      }
     ];
 
     system.stateVersion = "26.05";
@@ -371,8 +377,14 @@ in
         loft-terminal = {
           description = "Loftbox workspace terminal socket";
           wantedBy = [ "multi-user.target" ];
+          conflicts = [ "shutdown.target" ];
           requires = [ "loft-setup.service" ];
           after = [ "loft-setup.service" ];
+          before = [
+            "loftd.service"
+            "shutdown.target"
+          ];
+          unitConfig.DefaultDependencies = false;
           socketConfig = {
             ListenStream = "${run}/terminal.sock";
             Accept = true;
@@ -388,9 +400,17 @@ in
           value = {
             description = "Loftbox ACP socket for ${name}";
             wantedBy = [ "multi-user.target" ];
+            conflicts = [ "shutdown.target" ];
             requires = [ "loft-setup.service" ];
             after = [ "loft-setup.service" ];
-            unitConfig.ConditionPathExists = "${run}/agents/${name}.env";
+            before = [
+              "loftd.service"
+              "shutdown.target"
+            ];
+            unitConfig = {
+              DefaultDependencies = false;
+              ConditionPathExists = "${run}/agents/${name}.env";
+            };
             socketConfig = {
               ListenStream = "${run}/agents/${name}.sock";
               Accept = true;
@@ -428,6 +448,7 @@ in
         loftd = {
           description = "Loftbox guest daemon";
           wantedBy = [ "multi-user.target" ];
+          wants = [ "loft-terminal.socket" ] ++ agentSockets;
           requires = [ "loft-setup.service" ];
           after = [
             "loft-setup.service"
