@@ -226,7 +226,7 @@ func isRemoteURL(s string) bool {
 func ensureIncludeUsage(obj *object) bool {
 	opts := map[string]json.RawMessage{}
 	if raw, ok := obj.get("stream_options"); ok {
-		if json.Unmarshal(raw, &opts) != nil {
+		if json.Unmarshal(raw, &opts) != nil || opts == nil {
 			opts = map[string]json.RawMessage{}
 		}
 	}
