@@ -73,6 +73,9 @@ All interactive primitives live in [web/shared/src/ui/](../../web/shared/src/ui/
 - `ChoiceSelect` renders its `label` as a `sr-only` `SelectLabel`, so the trigger's `aria-labelledby` points at a real element. Never name the trigger with `aria-label` alone.
 - A row keeps the shared `:focus-visible` ring rather than `outline-none`, and pairs secondary copy with `text-ink-muted`: a highlighted row sits on `hover`, where `ink-subtle` falls to 4.27:1. `ActionMenu` rows ([menu.tsx](../../web/shared/src/ui/menu.tsx)) follow the same two rules.
 
+### Empty States ([empty-state.tsx](../../web/shared/src/ui/empty-state.tsx))
+- One centred icon tile, an `h2` title, and a muted one-liner. The title is a heading, so an empty pane or a placeholder page has somewhere to land in the document outline; never a styled `div`.
+
 ### Error Notices ([error-notice.tsx](../../web/shared/src/ui/error-notice.tsx))
 - Neutral elevated card (`role="alert"`, `rounded-xl border-line bg-raised p-3`) with a small `text-danger` alert icon, normal `text-ink` headline, optional `description` / `actions`, and an optional collapsible `Details` disclosure (`@ui-sdk/solid/collapsible` showing monospace logs in `rounded-lg bg-sunken`). **Never fill large error banners with red backgrounds.**
 

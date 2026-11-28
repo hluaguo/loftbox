@@ -69,3 +69,9 @@ test("choosing Agents swaps the page without leaving the shell", async () => {
   expect(await screen.findByRole("table", { name: "Agents" })).toBeTruthy()
   expect(screen.getByText("Loft")).toBeTruthy()
 })
+
+test("the admin shell has one page heading and one section heading", () => {
+  render(() => <App />)
+  expect(screen.getAllByRole("heading").map((heading) => heading.tagName)).toEqual(["H1", "H2"])
+  expect(screen.getByRole("heading", { level: 2, name: "Not built yet" })).toBeTruthy()
+})
