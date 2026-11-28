@@ -6,7 +6,7 @@ Two commands: `loftdev check` runs everything that needs no host, and `loftdev c
 
 In order: lint ([lint.md](lint.md)), the lint rule self-tests (the `lint/` module's Go tests plus the `loft-oxlint` fixtures), `go test -p 1 ./...`, `pnpm test` in `agent/`, `web/portal`, `web/admin` and `web/workspace`, the pi-ai and `prices.json` pin, the gateway end-to-end test (pi-ai against the gateway on all three served formats, using the stub provider), then the Nix checks: build every `checks.<system>` and evaluate every host configuration. Each step prints its duration, then the total.
 
-Run it before finishing any change. It does not touch KVM.
+Run it before finishing any change. It does not touch KVM. CI runs the two lint halves on every push and this full command on `workflow_dispatch` or the `check-full` label ([devex.md](devex.md)).
 
 ## `loftdev check host`
 

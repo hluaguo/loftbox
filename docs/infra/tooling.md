@@ -27,7 +27,8 @@ The dev shell provides Go 1.27, Node 24 and pnpm 12, which is everything the com
 
 - `LOFTDEV_NIX` wraps every `nix` call, e.g. `LOFTDEV_NIX="podman exec -w /src <container> nix"` when Nix runs in a container.
 - `loftdev lint` and `check` run `pnpm install --frozen-lockfile` in `agent/`, `lint/oxlint/` and each `web/` app when that package's `node_modules` is missing.
-- `loftdev lint` runs `loftbox-vet` with `GOMEMLIMIT=2GiB`; set `LOFTDEV_VET_MEMLIMIT` (for example `512MiB`, or `off`) to change it. The limit is soft: see the memory section in [devex.md](devex.md).
+- `loftdev lint` runs `loftbox-vet` with `GOMEMLIMIT=2GiB` and batches of 4 packages; set `LOFTDEV_VET_MEMLIMIT` (for example `512MiB`, or `off`) and `LOFTDEV_VET_BATCH` to change them. The limit is soft: see the memory section in [devex.md](devex.md).
+- `loftdev help`, `loftdev --help` and `loftdev help <command>` exit 0; `loftdev <command> --help` prints that command's purpose.
 
 ## Web apps
 
