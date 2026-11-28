@@ -13,8 +13,8 @@ import { FileInput, FileInputDropzone, FileInputTrigger } from "@ui-sdk/solid/fi
 import { Textarea } from "@ui-sdk/solid/textarea"
 import { createMemo, createSignal, For, Match, Show, Switch } from "solid-js"
 import { useLoftd } from "../loftd-context.ts"
-import { type Prompt, type QueuedPrompt, type SessionUsage, type SessionView, type TimelineItem, unknownLine } from "../state/workspace.ts"
-import { DiffPreview, savedFiles, type WorkItem, WorkBlock } from "./activity.tsx"
+import { changedInReply, type Prompt, type QueuedPrompt, type SessionUsage, type SessionView, type TimelineItem, unknownLine } from "../state/workspace.ts"
+import { DiffPreview, type WorkItem, WorkBlock } from "./activity.tsx"
 import { fileFormat, fileName } from "./format.ts"
 import { BlockedNotice, blockedBy, cardOf, ConnectCard, connectorOf, HandoffCard, handoffOf, LimitNotice, QuestionCard, questionOf, ScopePopover } from "./cards.tsx"
 import { RichText } from "./rich-text.tsx"
@@ -23,7 +23,7 @@ import { SKILL_PREFIX, skillIn, skillName, skillTitle, ToolsMenu, withoutSkill }
 type Block =
   | { readonly kind: "item"; readonly key: string; readonly item: TimelineItem }
   | { readonly kind: "work"; readonly key: string; readonly items: WorkItem[]; readonly startedAt: number }
-  | { readonly kind: "files"; readonly key: string; readonly paths: string[] }
+  | { readonly kind: "files"; readonly key: string; readonly paths: readonly string[]; readonly partial: boolean }
 
 type Segment =
   | { readonly kind: "user"; readonly key: string; readonly item: Extract<TimelineItem, { kind: "user" }> }
@@ -84,8 +84,8 @@ export function toBlocks(items: readonly TimelineItem[]): Block[] {
   let turnWork: WorkItem[] = []
   let boundary: number | null = null
   const closeTurn = (key: string) => {
-    const paths = savedFiles(turnWork)
-    if (paths.length > 0) blocks.push({ kind: "files", key: `files-${key}`, paths })
+    const changed = changedInReply(turnWork)
+    if (changed.files.length > 0 || changed.partial) blocks.push({ kind: "files", key: `files-${key}`, paths: changed.files, partial: changed.partial })
     turnWork = []
   }
   for (const item of items) {
@@ -221,45 +221,51 @@ export function UserMessage(props: { item: Extract<TimelineItem, { kind: "user" 
   )
 }
 
-function Deliverables(props: { paths: readonly string[]; onOpen: (path: string) => void }) {
+function Deliverables(props: { paths: readonly string[]; partial: boolean; onOpen: (path: string) => void }) {
   const { files } = useLoftd()
   const [all, setAll] = createSignal(false)
   const shown = () => (all() ? props.paths : props.paths.slice(0, 3))
-  const heading = () => (props.paths.length === 1 ? "File from this reply" : `${props.paths.length} files from this reply`)
+  const heading = () =>
+    props.paths.length === 1 ? "File from this reply" : props.paths.length > 1 ? `${props.paths.length} files from this reply` : "Changed in this reply"
   return (
     <section aria-label={heading()} class="flex flex-col rounded-xl border border-line bg-raised p-1">
       <h2 class="px-2.5 pt-1.5 pb-1 text-xs font-medium text-ink-subtle">{heading()}</h2>
-      <ul class="flex flex-col">
-        <For each={shown()}>
-          {(path) => (
-            <li class="group flex items-center gap-1 rounded-lg pe-1.5 transition-colors hover:bg-hover motion-reduce:transition-none">
-              <BaseButton
-                aria-label={`Open ${path}`}
-                onClick={() => props.onOpen(path)}
-                class="flex min-w-0 flex-1 items-center gap-3 rounded-lg px-2 py-1.5 text-start"
-              >
-                <span class="grid size-9 shrink-0 place-items-center rounded-lg bg-accent-soft text-[10px] font-semibold tracking-wide text-accent-ink">
-                  {fileFormat(path).tag}
-                </span>
-                <span class="flex min-w-0 flex-col">
-                  <span class="truncate text-sm font-medium text-ink">{fileName(path)}</span>
-                  <span class="truncate text-xs text-ink-muted">
-                    {fileFormat(path).kind} · {path.includes("/") ? path.slice(0, path.lastIndexOf("/")) : "Saved to your files"}
+      <Show when={props.partial}>
+        <p class="px-2.5 pb-1.5 text-xs text-ink-muted">Some files changed in this reply may not be listed here.</p>
+      </Show>
+      <Show when={props.paths.length > 0}>
+        <ul class="flex flex-col">
+          <For each={shown()}>
+            {(path) => (
+              <li class="group flex items-center gap-1 rounded-lg pe-1.5 transition-colors hover:bg-hover motion-reduce:transition-none">
+                <BaseButton
+                  aria-label={`Open ${path}`}
+                  onClick={() => props.onOpen(path)}
+                  class="flex min-w-0 flex-1 items-center gap-3 rounded-lg px-2 py-1.5 text-start"
+                >
+                  <span class="grid size-9 shrink-0 place-items-center rounded-lg bg-accent-soft text-[10px] font-semibold tracking-wide text-accent-ink">
+                    {fileFormat(path).tag}
                   </span>
-                </span>
-              </BaseButton>
-              <a
-                href={files.downloadUrl(path)}
-                download={fileName(path)}
-                aria-label={`Download ${path}`}
-                class="ui-button-frame ui-btn-ghost grid size-7 shrink-0 place-items-center rounded-full opacity-0 group-hover:opacity-100 focus-visible:opacity-100"
-              >
-                <Icon name="download" />
-              </a>
-            </li>
-          )}
-        </For>
-      </ul>
+                  <span class="flex min-w-0 flex-col">
+                    <span class="truncate text-sm font-medium text-ink">{fileName(path)}</span>
+                    <span class="truncate text-xs text-ink-muted">
+                      {fileFormat(path).kind} · {path.includes("/") ? path.slice(0, path.lastIndexOf("/")) : "Saved to your files"}
+                    </span>
+                  </span>
+                </BaseButton>
+                <a
+                  href={files.downloadUrl(path)}
+                  download={fileName(path)}
+                  aria-label={`Download ${path}`}
+                  class="ui-button-frame ui-btn-ghost grid size-7 shrink-0 place-items-center rounded-full opacity-0 group-hover:opacity-100 focus-visible:opacity-100"
+                >
+                  <Icon name="download" />
+                </a>
+              </li>
+            )}
+          </For>
+        </ul>
+      </Show>
       <Show when={props.paths.length > 3}>
         <Button size="xs" variant="ghost" class="ms-1.5 mt-0.5 mb-1 w-fit" onClick={() => setAll(!all())}>
           {all() ? "Show less" : `Show ${props.paths.length - 3} more`}
@@ -504,7 +510,7 @@ function Turn(props: {
                 )}
               </Match>
               <Match when={block.kind === "files" && block}>
-                {(files) => <Deliverables paths={files().paths} onOpen={props.onOpenFile} />}
+                {(files) => <Deliverables paths={files().paths} partial={files().partial} onOpen={props.onOpenFile} />}
               </Match>
               <Match when={block.kind === "item" && block.item}>
                 {(item) => (

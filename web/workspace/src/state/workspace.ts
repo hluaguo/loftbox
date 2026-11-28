@@ -277,6 +277,26 @@ function closePermissions(view: SessionView) {
   }
 }
 
+export type ChangedInReply = {
+  readonly files: readonly string[]
+  readonly partial: boolean
+}
+
+export function changedInReply(items: readonly TimelineItem[]): ChangedInReply {
+  const files: string[] = []
+  let partial = false
+  for (const item of items) {
+    if (item.kind !== "tool" || item.call.status !== "completed") continue
+    const kind = item.call.kind
+    if (kind === "execute") partial = true
+    if (kind !== "edit" && kind !== "move") continue
+    const declared = item.call.locations ?? []
+    if (declared.length === 0) partial = true
+    for (const location of declared) if (!files.includes(location.path)) files.push(location.path)
+  }
+  return { files, partial }
+}
+
 export function pendingPermission(view: SessionView | undefined): Extract<TimelineItem, { kind: "permission" }> | null {
   const found = view?.items.findLast((item) => item.kind === "permission" && item.answer === null && item.closed === null)
   return found && found.kind === "permission" ? found : null

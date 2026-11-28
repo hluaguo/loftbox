@@ -6,7 +6,7 @@ import { Button as BaseButton } from "@ui-sdk/solid/button"
 import { Collapsible, CollapsiblePanel, CollapsibleTrigger } from "@ui-sdk/solid/collapsible"
 import type { JSX } from "@solidjs/web"
 import { createSignal, For, Match, Show, Switch } from "solid-js"
-import type { TimelineItem, ToolCallState } from "../state/workspace.ts"
+import { changedInReply, type TimelineItem, type ToolCallState } from "../state/workspace.ts"
 import { formatDuration } from "./format.ts"
 
 export type WorkItem = Extract<TimelineItem, { kind: "tool" | "thought" }>
@@ -312,10 +312,5 @@ export function WorkBlock(props: {
 }
 
 export function savedFiles(items: readonly WorkItem[]): string[] {
-  const out: string[] = []
-  for (const item of items) {
-    if (item.kind !== "tool" || item.call.kind !== "edit" || item.call.status !== "completed") continue
-    for (const location of item.call.locations ?? []) if (!out.includes(location.path)) out.push(location.path)
-  }
-  return out
+  return [...changedInReply(items).files]
 }
