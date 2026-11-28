@@ -122,6 +122,7 @@ Browser → `/login?provider=<name>` → portal sets a state cookie, nonce and P
 
 ### 3.3 Sessions
 
+- **Sign out** is a `POST /logout` and clears the portal cookie and every session the tenant has, so signing out in one browser ends the others too; a `GET /logout` is refused with `405`, so a link or image on another site cannot sign a user out.
 - `loftbox_session` is an opaque 256-bit id (`HttpOnly; Secure; SameSite=Lax`) that expires 8 h after sign-in. Admission is rechecked at every sign-in. Loftbox stores no refresh tokens, so a user removed at the IdP loses access when their session expires.
 - **Admin suspend** takes effect at once: the VM stops, the gateway key is disabled, sessions are deleted and sign-in is refused. Resume reverses it. Data is kept until an admin deletes the tenant.
 

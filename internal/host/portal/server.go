@@ -190,7 +190,6 @@ func (s *Server) Handler() http.Handler {
 	})
 	portal.HandleFunc("GET /login", s.login)
 	portal.HandleFunc("GET /callback", s.callback)
-	portal.HandleFunc("GET /logout", s.logout)
 	portal.HandleFunc("POST /logout", s.logout)
 	portal.HandleFunc("GET /api/providers", s.listProviders)
 	portal.HandleFunc("GET /api/me", s.withSession(s.me))

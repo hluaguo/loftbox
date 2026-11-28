@@ -670,6 +670,26 @@ func TestSessionsExpire(t *testing.T) {
 	}
 }
 
+func TestLogoutIsPostOnly(t *testing.T) {
+	e := newEnv(t, 1)
+	b := e.browser()
+	b.enterWorkspace("alice")
+	e.running(b, "alice")
+	if resp, _ := b.get("http://loft.test/logout"); resp.StatusCode != http.StatusMethodNotAllowed {
+		t.Fatalf("GET /logout: %d", resp.StatusCode)
+	}
+	if resp := b.auth("GET"); resp.StatusCode != 200 {
+		t.Fatalf("GET /logout ended the session: %d", resp.StatusCode)
+	}
+	resp, _ := b.post("/logout")
+	if resp.StatusCode != http.StatusFound || resp.Header.Get("Location") != "/?signedout=1" {
+		t.Fatalf("POST /logout: %d %s", resp.StatusCode, resp.Header.Get("Location"))
+	}
+	if resp := b.auth("GET"); resp.StatusCode != 401 {
+		t.Fatalf("session survived POST /logout: %d", resp.StatusCode)
+	}
+}
+
 func TestRebuildAfterRestart(t *testing.T) {
 	e := newEnv(t, 2)
 	b := e.browser()
