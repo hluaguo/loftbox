@@ -116,12 +116,14 @@ let
       ReadWritePaths = [
         "${state}/workspace"
         "${state}/agents/${e.name}"
+        "-${run}/vault/${e.name}"
       ];
       InaccessiblePaths = [
         "/etc/loft"
         "-${desktopRun}"
         "${state}/sessions"
         "${state}/terminal"
+        "${state}/vault"
       ];
     };
   };
@@ -227,6 +229,22 @@ in
         message = "Guest agent names must match [a-z][a-z0-9-]{0,15} and not be guest or terminal.";
       }
       {
+        assertion = !lib.any (opt: builtins.hasAttr opt config.systemd.services."loft-vault@".serviceConfig) [
+          "PrivateTmp"
+          "PrivateMounts"
+          "PrivateDevices"
+          "ProtectSystem"
+          "ProtectHome"
+          "ReadOnlyPaths"
+          "ReadWritePaths"
+          "InaccessiblePaths"
+          "TemporaryFileSystem"
+          "BindPaths"
+          "MountFlags"
+        ];
+        message = "loft-vault@ mounts the vault for the whole guest, so it must not get a mount namespace of its own.";
+      }
+      {
         assertion = cfg.agents != { } -> builtins.hasAttr cfg.defaultAgent cfg.agents;
         message = "services.loftbox.guest.defaultAgent must name one of services.loftbox.guest.agents.";
       }
@@ -248,7 +266,10 @@ in
         assertion = lib.all (
           name: (config.systemd.sockets.${name}.unitConfig.DefaultDependencies or true) == false
         ) (
-          [ "loft-terminal" ]
+          [
+            "loft-terminal"
+            "loft-vault"
+          ]
           ++ map (name: "loft-agent-${name}") agentNames
           ++ map (name: "loft-auth-${name}") agentNames
         );
@@ -260,6 +281,10 @@ in
     networking.hostName = "loft";
 
     boot.tmp.useTmpfs = true;
+    boot.kernelModules = [
+      "dm_crypt"
+      "loop"
+    ];
     boot.initrd.availableKernelModules = [
       "9p"
       "9pnet_virtio"
@@ -434,6 +459,26 @@ in
             SocketMode = "0600";
           };
         };
+        loft-vault = {
+          description = "Loftbox vault helper socket";
+          wantedBy = [ "multi-user.target" ];
+          conflicts = [ "shutdown.target" ];
+          requires = [ "loft-setup.service" ];
+          after = [ "loft-setup.service" ];
+          before = [
+            "loftd.service"
+            "shutdown.target"
+          ];
+          unitConfig.DefaultDependencies = false;
+          socketConfig = {
+            ListenStream = "${run}/vault.sock";
+            Accept = true;
+            SocketUser = "loftd";
+            SocketGroup = "loftd";
+            SocketMode = "0600";
+            MaxConnections = 4;
+          };
+        };
       }
       // lib.listToAttrs (
         lib.concatMap (name: [
@@ -458,6 +503,7 @@ in
             "loftd.service"
             "loft-desktop.service"
             "loft-terminal.socket"
+            "loft-vault.socket"
           ]
           ++ agentSockets
           ++ authSockets;
@@ -475,12 +521,18 @@ in
         loftd = {
           description = "Loftbox guest daemon";
           wantedBy = [ "multi-user.target" ];
-          wants = [ "loft-terminal.socket" ] ++ agentSockets ++ authSockets;
+          wants = [
+            "loft-terminal.socket"
+            "loft-vault.socket"
+          ]
+          ++ agentSockets
+          ++ authSockets;
           requires = [ "loft-setup.service" ];
           after = [
             "loft-setup.service"
             "systemd-networkd.service"
             "loft-terminal.socket"
+            "loft-vault.socket"
           ]
           ++ agentSockets
           ++ authSockets;
@@ -579,6 +631,27 @@ in
           extra.Environment = [ "CUA_TELEMETRY=0" ];
         };
 
+        "loft-vault@" = {
+          description = "Loftbox vault helper";
+          requires = [ "loft-setup.service" ];
+          after = [ "loft-setup.service" ];
+          path = [
+            pkgs.cryptsetup
+            pkgs.e2fsprogs
+          ];
+          serviceConfig = {
+            User = "root";
+            StandardInput = "socket";
+            StandardOutput = "socket";
+            StandardError = "journal";
+            NoNewPrivileges = true;
+            ExecStart = lib.escapeShellArgs [
+              (lib.getExe' loftPkgs.loftd "loftd")
+              "vault"
+            ];
+          };
+        };
+
         "loft-terminal@" = {
           description = "Loftbox workspace terminal";
           requires = [ "loft-setup.service" ];
@@ -617,6 +690,8 @@ in
               "-${desktopRun}"
               "${state}/sessions"
               "${state}/agents"
+              "${state}/vault"
+              "${run}/vault"
             ];
           };
         };
