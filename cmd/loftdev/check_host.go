@@ -441,7 +441,7 @@ func (h *hostCheck) verifyAgentACPLifecycle(ctx context.Context, agentName strin
 		return fmt.Errorf("screenshot turn status=%q text=%q joined=%q", shotRes.status, shotRes.text, shotRes.joined)
 	}
 
-	clickRes, err := acpPrompt(ctx, ws, sessID, `Click [stub-tool:computer_left_click] [stub-args:{"x":10,"y":10}]`)
+	clickRes, err := acpPrompt(ctx, ws, sessID, `Click [stub-tool:computer_click] [stub-args:{"x":10,"y":10}]`)
 	if err != nil {
 		return fmt.Errorf("click permission turn: %w", err)
 	}
@@ -745,8 +745,7 @@ checks = [
     ("hosted-messages", "/v1/messages", {"model": "stub-anthropic-messages", "max_tokens": 64, "messages": [{"role": "user", "content": "hi"}], "tools": [{"type": "web_search_20250305", "name": "web_search"}]}),
     ("hosted-responses", "/v1/responses", {"model": "stub-openai-responses", "input": "hi", "tools": [{"type": "web_search_preview"}]}),
     ("mcp-servers", "/v1/messages", {"model": "stub-anthropic-messages", "max_tokens": 64, "messages": [{"role": "user", "content": "hi"}], "mcp_servers": [{"type": "url", "url": "https://example.com", "name": "m"}]}),
-    ("store-true", "/v1/responses", {"model": "stub-openai-responses", "input": "hi", "store": True}),
-    ("store-true-chat", "/v1/chat/completions", {"model": "stub-openai-completions", "messages": [{"role": "user", "content": "hi"}], "store": True}),
+    ("previous-response-id", "/v1/responses", {"model": "stub-openai-responses", "input": "hi", "previous_response_id": "resp_x"}),
     ("unentitled-model", "/v1/chat/completions", {"model": "nonexistent-unentitled-model", "messages": [{"role": "user", "content": "hi"}]}),
 ]
 failures = []
@@ -1230,7 +1229,8 @@ PY`, string(payload))
 	}
 
 	shot, err := cuaCall("screenshot", map[string]any{})
-	if err != nil || shot["success"] != true || fmt.Sprint(shot["image"]) == "" {
+	shotImg, _ := shot["image_data"].(string)
+	if err != nil || shot["success"] != true || shotImg == "" {
 		return fmt.Errorf("cua screenshot failed: err=%w res=%v", err, shot)
 	}
 	click, err := cuaCall("left_click", map[string]any{"x": 25, "y": 25})
@@ -1336,11 +1336,21 @@ func (h *hostCheck) checkSlotsQueueAndPersistence(ctx context.Context) error {
 	return nil
 }
 
+func (h *hostCheck) hostBash(ctx context.Context, script string) ([]byte, error) {
+	c := exec.CommandContext(ctx, "ssh", h.env.sshArgs("bash", "-s")...)
+	c.Stdin = strings.NewReader(script)
+	out, err := c.CombinedOutput()
+	if err != nil {
+		return out, fmt.Errorf("ssh bash -s: %w (%s)", err, strings.TrimSpace(string(out)))
+	}
+	return out, nil
+}
+
 func (h *hostCheck) verifyActionsLog(ctx context.Context) error {
 	script := `set -e
-DBG=$(command -v debugfs || echo /nix/store/*-e2fsprogs*/bin/debugfs | awk '{print $1}')
+DBG=$(command -v debugfs || ls /nix/store/*-e2fsprogs*/bin/debugfs /nix/store/*-e2fsprogs*/sbin/debugfs 2>/dev/null | head -n1)
 "$DBG" -R "cat /actions.jsonl" /var/lib/loftbox/tenants/` + string(h.alice.id) + `/state.img`
-	out, err := h.env.output(ctx, h.env.root, "ssh", h.env.sshArgs("bash", "-c", script)...)
+	out, err := h.hostBash(ctx, script)
 	if err != nil {
 		return fmt.Errorf("read actions.jsonl from state.img: %w", err)
 	}
@@ -1381,18 +1391,19 @@ func (h *hostCheck) overridePortalCapacityOne(ctx context.Context) (func(), erro
 		rest := string(execRaw)[idx+len("argv[]="):]
 		loftboxBin = strings.Fields(rest)[0]
 	}
+	loftboxBin = strings.TrimRight(loftboxBin, ";")
 
 	b64Cfg := base64.StdEncoding.EncodeToString(overrideRaw)
 	dropIn := "[Service]\nExecStart=\nExecStart=" + loftboxBin + " portal -config /var/lib/loftbox/check-portal.json\n"
 	b64Drop := base64.StdEncoding.EncodeToString([]byte(dropIn))
 	setupCmd := fmt.Sprintf("printf '%%s' %q | base64 -d > /var/lib/loftbox/check-portal.json && chmod 0644 /var/lib/loftbox/check-portal.json && mkdir -p /run/systemd/system/loftbox-portal.service.d && printf '%%s' %q | base64 -d > /run/systemd/system/loftbox-portal.service.d/99-check-host.conf && systemctl daemon-reload && systemctl restart loftbox-portal", b64Cfg, b64Drop)
-	if _, err := h.env.output(ctx, h.env.root, "ssh", h.env.sshArgs("bash", "-c", setupCmd)...); err != nil {
+	if _, err := h.hostBash(ctx, setupCmd); err != nil {
 		return nil, fmt.Errorf("apply capacity=1 drop-in: %w", err)
 	}
 
 	restore := func() {
 		cleanCmd := "rm -f /run/systemd/system/loftbox-portal.service.d/99-check-host.conf /var/lib/loftbox/check-portal.json && rmdir /run/systemd/system/loftbox-portal.service.d 2>/dev/null || true; systemctl daemon-reload && systemctl restart loftbox-portal"
-		_, _ = h.env.output(ctx, h.env.root, "ssh", h.env.sshArgs("bash", "-c", cleanCmd)...)
+		_, _ = h.hostBash(ctx, cleanCmd)
 		_ = h.env.waitFor(ctx, time.Minute, func(ctx context.Context) bool { return devHealthz(ctx) == nil })
 	}
 	if err := h.env.waitFor(ctx, time.Minute, func(ctx context.Context) bool { return devHealthz(ctx) == nil }); err != nil {
