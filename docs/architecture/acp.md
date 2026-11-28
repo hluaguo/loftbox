@@ -208,6 +208,12 @@ One row per mismatch or missing feature. The web column cites `web/workspace/src
 4. To stop: `{"type":"cancel","id":<id>}`, and answer every open permission with `{"type":"permission","id":<id>,"requestId":<rid>,"outcome":{"outcome":"cancelled"}}`. Expect the end of the turn as a `turn` frame, not as a reply to `cancel`.
 5. After a reconnect the socket is a stranger to `loftd`: send `sessions.list`, then `session.attach` for the active id. The `session` reply clears that view before the logged updates replay, and its `busy` says whether a turn survived the gap. Nothing replays by itself, and anything queued while the socket was down is re-sent on open (`acp-socket.ts:85,149`), so keep prompts out of that outbox.
 
+## Traps
+
+- **An agent line is capped at 16 MiB, and the cap is enforced while reading.** `MaxLineBytes` (`conn.go:20`) is read through `readLine` (`conn.go:221-256`), which accumulates into a buffer whose capacity never exceeds `MaxLineBytes+1` and refuses at the chunk that would cross it, so an oversized line is never in memory whole.
+- **The read used to be unbounded.** `bufio.Reader.ReadBytes('\n')` buffered a whole line before the JSON decoder saw it: one 20 MiB `session/update` cost the guest 83960480 bytes of allocation, and a `computer_screenshot` result carrying a multi-megabyte base64 PNG is a realistic producer.
+- **Over the limit is a disconnect, not a hang.** The connection fails the way a read error does (`conn.go:190-219`): in-flight calls get `acp agent "loft": message too large (limit 16777216 bytes)`, one `acp message over limit` warning goes to the journal with the agent and the limit, and `onClose` runs, so the UI sees the agent disconnect instead of a turn waiting on a line the guest is still reading. A line at the limit and a 15 MiB line are delivered intact, an 8 MiB base64 screenshot fits, and `TestAgentLineOverTheLimitClosesTheConnection` and `TestAgentLinesUpToTheLimitAreDelivered` hold both sides. The 16 MiB is `loftd`'s number, not ACP's: an agent that legitimately needs a longer line needs a larger cap here.
+
 ## Sources
 
 | URL | Taken from it |

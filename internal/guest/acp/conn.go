@@ -8,11 +8,18 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"net"
+	"path/filepath"
 	"strconv"
+	"strings"
 	"sync"
 	"sync/atomic"
 )
+
+const MaxLineBytes = 16 << 20
+
+var errMessageTooLarge = errors.New("message too large")
 
 type NotifyFunc func(c *Conn, method string, params json.RawMessage)
 
@@ -27,6 +34,7 @@ type rpcReply struct {
 
 type Conn struct {
 	rw      io.ReadWriteCloser
+	peer    string
 	writeMu sync.Mutex
 	pendMu  sync.Mutex
 	pending map[string]chan rpcReply
@@ -49,13 +57,22 @@ func DialUnix(dialCtx, connCtx context.Context, socket string, onNotify NotifyFu
 	if err != nil {
 		return nil, fmt.Errorf("dial acp socket %s: %w", socket, err)
 	}
-	return NewConn(connCtx, nc, onNotify, onRequest, onClose), nil
+	return newConn(connCtx, nc, agentFromSocket(socket), onNotify, onRequest, onClose), nil
 }
 
 func NewConn(ctx context.Context, rw io.ReadWriteCloser, onNotify NotifyFunc, onRequest RequestFunc, onClose CloseFunc) *Conn {
+	return newConn(ctx, rw, "", onNotify, onRequest, onClose)
+}
+
+func agentFromSocket(socket string) string {
+	return strings.TrimSuffix(filepath.Base(socket), ".sock")
+}
+
+func newConn(ctx context.Context, rw io.ReadWriteCloser, peer string, onNotify NotifyFunc, onRequest RequestFunc, onClose CloseFunc) *Conn {
 	reqCtx, cancelAll := context.WithCancel(ctx)
 	c := &Conn{
 		rw:        rw,
+		peer:      peer,
 		pending:   make(map[string]chan rpcReply),
 		onNotify:  onNotify,
 		onRequest: onRequest,
@@ -174,13 +191,18 @@ func (c *Conn) readLoop() {
 	reader := bufio.NewReaderSize(c.rw, 64*1024)
 	var loopErr error
 	for {
-		line, err := reader.ReadBytes('\n')
+		line, err := readLine(reader)
 		trimmed := bytes.TrimSpace(line)
 		if len(trimmed) > 0 {
 			var msg rpcMessage
 			if uerr := json.Unmarshal(trimmed, &msg); uerr == nil {
 				c.dispatch(msg)
 			}
+		}
+		if errors.Is(err, errMessageTooLarge) {
+			loopErr = fmt.Errorf("acp agent %q: %w (limit %d bytes)", c.peer, errMessageTooLarge, MaxLineBytes)
+			slog.Default().Warn("acp message over limit", "agent", c.peer, "limit", MaxLineBytes)
+			break
 		}
 		if err != nil {
 			if !errors.Is(err, io.EOF) {
@@ -194,6 +216,43 @@ func (c *Conn) readLoop() {
 	if c.onClose != nil {
 		c.onClose(c, loopErr)
 	}
+}
+
+func readLine(reader *bufio.Reader) ([]byte, error) {
+	var line []byte
+	for {
+		chunk, err := reader.ReadSlice('\n')
+		limit := MaxLineBytes
+		if err == nil {
+			limit = MaxLineBytes + 1
+		}
+		if len(line)+len(chunk) > limit {
+			return nil, errMessageTooLarge
+		}
+		if err == nil {
+			if line == nil {
+				return chunk, nil
+			}
+			return appendLine(line, chunk), nil
+		}
+		if !errors.Is(err, bufio.ErrBufferFull) {
+			if line == nil {
+				return chunk, err
+			}
+			return appendLine(line, chunk), err
+		}
+		line = appendLine(line, chunk)
+	}
+}
+
+func appendLine(line, chunk []byte) []byte {
+	need := len(line) + len(chunk)
+	if need <= cap(line) {
+		return append(line, chunk...)
+	}
+	grown := make([]byte, len(line), min(max(need, 2*cap(line)), MaxLineBytes+1))
+	copy(grown, line)
+	return append(grown, chunk...)
 }
 
 func (c *Conn) dispatch(msg rpcMessage) {
