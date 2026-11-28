@@ -228,8 +228,8 @@ func writeAgentsJSON(w io.Writer, defaultAgent string, terminalToken secret.Valu
 }
 
 type slotPolicy struct {
-	Tenant       tenant.ID        `json:"tenant"`
-	DefaultAgent string           `json:"defaultAgent"`
+	Tenant       tenant.ID         `json:"tenant"`
+	DefaultAgent string            `json:"defaultAgent"`
 	Agents       []slotPolicyAgent `json:"agents"`
 }
 

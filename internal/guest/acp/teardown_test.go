@@ -78,7 +78,11 @@ func TestCloseWaitsForThePromptTurn(t *testing.T) {
 		if info.Size() != size {
 			t.Fatalf("the manager wrote to %s after Close returned: a teardown would race that write", filepath.Base(logPath))
 		}
-		time.Sleep(time.Millisecond)
+		select {
+		case <-time.After(time.Millisecond):
+		case <-t.Context().Done():
+			t.Fatalf("the manager did not settle after Close returned")
+		}
 	}
 
 	if err := mgr.StartPrompt(snap.Meta.ID, []json.RawMessage{json.RawMessage(`{"type":"text","text":"again"}`)}); err == nil {
