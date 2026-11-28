@@ -37,7 +37,7 @@ pnpm is pinned to 12.9.0 in each `packageManager`, matching nixpkgs `pnpm_12`; a
 
 `nix/modules/host` declares `services.loftbox` and every host unit, `nix/modules/guest` builds the guest image, `nix/modules/targets` holds the SSH profile and the disko layout for deployment, plus the dev VM.
 
-Static invariants are assertions rather than prose. The host module asserts that RAM is never exactly 2048 MiB, that TAP names fit 15 characters, that the two origins differ, that at least one OIDC provider exists, that TLS files are set together, and that no OIDC secret path is inside `/nix/store`. The guest module asserts the four `RestrictSUIDSGID`/`PrivateTmp`/socket-ordering properties and validates agent names, `defaultAgent` and commands; [../architecture/guest.md](../architecture/guest.md) explains why each exists.
+Static invariants are assertions rather than prose. The host module asserts that RAM is never exactly 2048 MiB, that TAP names fit 15 characters, that the two origins differ, that at least one OIDC provider exists, that TLS files are set together, that no OIDC secret path is inside `/nix/store`, and that every `loftbox-*` unit keeps the shared `hardening` sandbox (`NoNewPrivileges`, `ProtectSystem=strict`, `ProtectHome`, `PrivateTmp`). `loftbox-secrets` writes the service tokens as root and now runs under that sandbox too, with `ReadWritePaths` on the secrets directory only. The guest module asserts the four `RestrictSUIDSGID`/`PrivateTmp`/socket-ordering properties and validates agent names, `defaultAgent` and commands; [../architecture/guest.md](../architecture/guest.md) explains why each exists.
 
 ## Iterating
 

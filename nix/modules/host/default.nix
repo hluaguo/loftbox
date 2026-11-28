@@ -523,6 +523,16 @@ in
         ) cfg.egress.rules;
         message = "Egress rule agent filters must name guest, terminal, or a configured agent.";
       }
+      {
+        assertion = lib.all (
+          name:
+          let
+            sc = config.systemd.services.${name}.serviceConfig;
+          in
+          sc.NoNewPrivileges == true && sc.ProtectSystem == "strict" && sc.ProtectHome == true && sc.PrivateTmp == true
+        ) (lib.filter (name: builtins.match "loftbox-.*" name != null) (builtins.attrNames config.systemd.services));
+        message = "Every loftbox-* host unit must keep the shared sandbox: NoNewPrivileges, ProtectSystem=strict, ProtectHome and PrivateTmp.";
+      }
     ];
 
     environment.systemPackages = [ cfg.package ];
@@ -573,11 +583,12 @@ in
       loftbox-secrets = {
         description = "Generate missing Loftbox service tokens";
         wantedBy = [ "multi-user.target" ];
-        serviceConfig = {
+        serviceConfig = hardening // {
           Type = "oneshot";
           RemainAfterExit = true;
           ExecStart = "${lib.getExe cfg.package} secrets -dir ${secretsDir}";
           UMask = "0077";
+          ReadWritePaths = [ secretsDir ];
         };
       };
 
