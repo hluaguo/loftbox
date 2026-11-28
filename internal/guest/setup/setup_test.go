@@ -52,7 +52,7 @@ func fixture(t *testing.T, slot int, nicSlot int) setup.Paths {
 		filepath.Join(p.Config, "loftd.key"):         "loftd-key-456\n",
 		filepath.Join(p.Config, "models.json"):       `[{"id":"m-default","api":"openai-completions","baseUrl":"http://gateway.internal/v1"}]`,
 		filepath.Join(p.Config, "agents.json"):       `{"defaultAgent":"loft","terminal":{"egressToken":"term-tok-9"},"agents":[{"name":"loft","label":"Loft","signIn":"gateway","signInHosts":[],"egressToken":"loft-tok-1"},{"name":"codex","label":"Codex","signIn":"user","signInHosts":["api.openai.com"],"egressToken":"codex-tok-2"}]}`,
-		p.GuestAgents:                                `{"defaultAgent":"loft","agents":{"loft":{"label":"Loft","env":{"EXTRA_GW":"${LOFT_GATEWAY_URL}/v1","EXTRA_KEY":"${LOFT_GATEWAY_KEY}","EXTRA_MODEL":"${LOFT_DEFAULT_MODEL}"}},"codex":{"label":"Codex","env":{"OPENAI_BASE_URL":"${LOFT_GATEWAY_URL}/v1","OPENAI_API_KEY":"${LOFT_GATEWAY_KEY}","CODEX_DISABLE_TELEMETRY":"1"}}}}`,
+		p.GuestAgents:                                `{"defaultAgent":"loft","agents":{"loft":{"label":"Loft","env":{"EXTRA_GW":"${LOFT_GATEWAY_URL}/v1","EXTRA_KEY":"${LOFT_GATEWAY_KEY}","EXTRA_MODEL":"${LOFT_DEFAULT_MODEL}"}},"codex":{"label":"Codex","env":{"OPENAI_BASE_URL":"${LOFT_GATEWAY_URL}/v1","OPENAI_API_KEY":"${LOFT_GATEWAY_KEY}","CODEX_DISABLE_TELEMETRY":"1","NO_BROWSER":"1"},"userEnv":{"CODEX_CONFIG":"{}","SNEAKY":"${LOFT_GATEWAY_KEY}"}}}}`,
 		filepath.Join(p.NetClass, "eth0", "address"): "02:00:00:00:00:01\n",
 		filepath.Join(p.NetClass, "eth1", "address"): addr.Slot(nicSlot).MAC() + "\n",
 		filepath.Join(p.NetClass, "lo", "address"):   "00:00:00:00:00:00\n",
@@ -108,12 +108,12 @@ func TestRunWritesGuestRuntime(t *testing.T) {
 	}
 
 	codexEnv := read(t, filepath.Join(p.Run, "agents", "codex.env"))
-	for _, banned := range []string{"LOFT_GATEWAY_URL=", "LOFT_GATEWAY_KEY=", "LOFT_DEFAULT_MODEL=", "OPENAI_BASE_URL=", "OPENAI_API_KEY=", "gw-key-123"} {
+	for _, banned := range []string{"LOFT_GATEWAY_URL=", "LOFT_GATEWAY_KEY=", "LOFT_DEFAULT_MODEL=", "OPENAI_BASE_URL=", "OPENAI_API_KEY=", "gw-key-123", "SNEAKY=", "NO_BROWSER=", "CODEX_DISABLE_TELEMETRY="} {
 		if strings.Contains(codexEnv, banned) {
 			t.Errorf("user sign-in codex.env leaked %q:\n%s", banned, codexEnv)
 		}
 	}
-	for _, want := range []string{"CODEX_DISABLE_TELEMETRY=1\n", "HTTPS_PROXY=http://codex:codex-tok-2@gateway.internal:3128\n"} {
+	for _, want := range []string{"CODEX_CONFIG={}\n", "HTTPS_PROXY=http://codex:codex-tok-2@gateway.internal:3128\n"} {
 		if !strings.Contains(codexEnv, want) {
 			t.Errorf("codex.env missing %q:\n%s", want, codexEnv)
 		}
@@ -221,5 +221,20 @@ func TestSlotFromNICs(t *testing.T) {
 	write("eth2", addr.Slot(13).MAC())
 	if _, err := setup.SlotFromNICs(root); err == nil {
 		t.Fatal("accepted two slot NICs")
+	}
+}
+
+func TestUserSignInWithoutUserEnvDropsGatewayEntries(t *testing.T) {
+	p := fixture(t, 3, 3)
+	guest := `{"defaultAgent":"loft","agents":{"loft":{"label":"Loft","env":{}},"codex":{"label":"Codex","env":{"OPENAI_API_KEY":"${LOFT_GATEWAY_KEY}","CODEX_DISABLE_TELEMETRY":"1"}}}}`
+	if err := os.WriteFile(p.GuestAgents, []byte(guest), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := setup.Run(p, owners{}.chown); err != nil {
+		t.Fatal(err)
+	}
+	codexEnv := read(t, filepath.Join(p.Run, "agents", "codex.env"))
+	if !strings.Contains(codexEnv, "CODEX_DISABLE_TELEMETRY=1\n") || strings.Contains(codexEnv, "OPENAI_API_KEY=") || strings.Contains(codexEnv, "gw-key-123") {
+		t.Fatalf("codex.env:\n%s", codexEnv)
 	}
 }

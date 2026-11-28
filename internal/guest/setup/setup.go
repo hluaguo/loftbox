@@ -94,8 +94,9 @@ type tenantAgentsFile struct {
 type guestAgentsFile struct {
 	DefaultAgent string `json:"defaultAgent"`
 	Agents       map[string]struct {
-		Label string            `json:"label"`
-		Env   map[string]string `json:"env"`
+		Label   string            `json:"label"`
+		Env     map[string]string `json:"env"`
+		UserEnv map[string]string `json:"userEnv"`
 	} `json:"agents"`
 }
 
@@ -281,6 +282,23 @@ func writeProxyEnvLines(w io.Writer, ident string, tok secret.Value) error {
 	return nil
 }
 
+func agentEnv(signIn string, env, userEnv map[string]string) map[string]string {
+	if signIn == "gateway" {
+		return env
+	}
+	src := env
+	if userEnv != nil {
+		src = userEnv
+	}
+	out := make(map[string]string, len(src))
+	for k, v := range src {
+		if !referencesGateway(v) {
+			out[k] = v
+		}
+	}
+	return out
+}
+
 func referencesGateway(tmpl string) bool {
 	return strings.Contains(tmpl, "${LOFT_GATEWAY_URL}") ||
 		strings.Contains(tmpl, "${LOFT_GATEWAY_KEY}") ||
@@ -437,7 +455,7 @@ func Run(p Paths, chown Owner) error {
 		})
 		agentName := a.Name
 		signIn := a.SignIn
-		extraEnv := spec.Env
+		extraEnv := agentEnv(signIn, spec.Env, spec.UserEnv)
 		files = append(files, file{
 			path:  filepath.Join(p.Run, "agents", agentName+".env"),
 			perm:  0o600,
@@ -467,11 +485,7 @@ func Run(p Paths, chown Owner) error {
 				}
 				slices.Sort(keys)
 				for _, k := range keys {
-					tmpl := extraEnv[k]
-					if signIn != "gateway" && referencesGateway(tmpl) {
-						continue
-					}
-					if err := writeExpandedEnv(w, k, tmpl, key, defaultModel); err != nil {
+					if err := writeExpandedEnv(w, k, extraEnv[k], key, defaultModel); err != nil {
 						return err
 					}
 				}
