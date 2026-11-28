@@ -1,15 +1,19 @@
 import type { AcpChannel, AgentInfo, ClientMessage, Loftd, ServerMessage, TerminalApi } from "@loftbox/shared/api"
 import { signInTerminalPath } from "@loftbox/shared/api"
-import { fireEvent, render, screen, waitFor } from "@solidjs/testing-library"
+import { fireEvent, render, screen, waitFor, within } from "@solidjs/testing-library"
 import { createRoot, flush } from "solid-js"
-import { expect, test } from "vitest"
+import { afterEach, expect, test, vi } from "vitest"
 import { App } from "../src/app.tsx"
 import { createWorkspace } from "../src/state/workspace.ts"
 import { LoftdContext } from "../src/loftd-context.ts"
-import { plainTerminalText, signInMethods } from "../src/views/sign-in.tsx"
+import { deviceCode, plainTerminalText, signInMethods } from "../src/views/sign-in.tsx"
 import { createTestLoftd } from "./fixtures/test-loftd.ts"
 
 const ESC = String.fromCharCode(27)
+
+afterEach(() => {
+  vi.restoreAllMocks()
+})
 
 function channel() {
   const sent: ClientMessage[] = []
@@ -81,22 +85,60 @@ test("sign-in methods hide gateway and API-key methods and the browser flow next
   expect(signInMethods({ ...codex, authMethods: [{ id: "chat-gpt", name: "ChatGPT" }] }).map((m) => m.id)).toEqual(["chat-gpt"])
 })
 
-test("device-code sign-in shows the link, answers it, and reports signed in", async () => {
+test("the code is read from the provider's device-code message", () => {
+  expect(deviceCode("Sign in to ChatGPT and enter this code: ABCD-1234")).toBe("ABCD-1234")
+  expect(deviceCode("Enter this code: ABCD-1234.")).toBe("ABCD-1234")
+  expect(deviceCode("Sign in to ChatGPT in your browser")).toBeNull()
+})
+
+test("device-code sign-in shows numbered steps, the link, the code and two Copy buttons", async () => {
+  const writeText = vi.spyOn(navigator.clipboard, "writeText").mockResolvedValue(undefined)
   const { api, sent, emit } = channel()
   renderWith(api)
   emit({ type: "agents", defaultAgent: "codex", agents: [codex] })
   await openSettings()
 
-  const card = await screen.findByRole("region", { name: "Sign in to Codex" })
-  expect(card.textContent).toContain("uses your own account")
-  expect(screen.queryByRole("button", { name: "API Key" })).toBeNull()
-  fireEvent.click(screen.getByRole("button", { name: "ChatGPT (device code)" }))
+  fireEvent.click(await screen.findByRole("button", { name: "ChatGPT (device code)" }))
   expect(sent).toContainEqual({ type: "authenticate", agent: "codex", methodId: "chat-gpt-device-code" })
+  emit({ type: "elicitation", agent: "codex", requestId: "r1", message: "Sign in to ChatGPT and enter this code: ABCD-1234", url: "https://auth.openai.com/codex/device" })
+
+  const row = screen.getByRole("region", { name: "Sign in to Codex" })
+  const steps = await within(row).findByRole("list")
+  expect(within(steps).getAllByRole("listitem")).toHaveLength(2)
+  expect(screen.getByText("Open this link in your browser")).toBeTruthy()
+  expect(screen.getByText("Enter this code")).toBeTruthy()
+
+  const url = within(steps).getByText("https://auth.openai.com/codex/device")
+  expect(url.className).toContain("font-mono")
+  const code = within(steps).getByText("ABCD-1234")
+  expect(code.className).toContain("tabular-nums")
+  expect(screen.queryByText(/Sign in to ChatGPT and enter this code/)).toBeNull()
+
+  const copies = within(steps).getAllByRole("button", { name: "Copy" })
+  expect(copies).toHaveLength(2)
+  const [urlCopy, codeCopy] = copies
+  if (!urlCopy || !codeCopy) throw new Error("expected a Copy button for the link and the code")
+  fireEvent.click(urlCopy)
+  await waitFor(() => expect(writeText).toHaveBeenLastCalledWith("https://auth.openai.com/codex/device"))
+  await waitFor(() => expect(urlCopy.textContent).toBe("Copied"))
+  fireEvent.click(codeCopy)
+  await waitFor(() => expect(writeText).toHaveBeenLastCalledWith("ABCD-1234"))
+  await waitFor(() => expect(codeCopy.textContent).toBe("Copied"))
+  expect(urlCopy.textContent).toBe("Copied")
+})
+
+test("device-code sign-in opens the URL, answers it, and reports signed in", async () => {
+  const { api, sent, emit } = channel()
+  renderWith(api)
+  emit({ type: "agents", defaultAgent: "codex", agents: [codex] })
+  await openSettings()
+
+  fireEvent.click(await screen.findByRole("button", { name: "ChatGPT (device code)" }))
   await waitFor(() => expect(screen.getAllByText("Signing in…").length).toBeGreaterThan(0))
 
   emit({ type: "elicitation", agent: "codex", requestId: "r1", message: "Sign in to ChatGPT and enter this code: ABCD-1234", url: "https://auth.openai.com/codex/device" })
-  await screen.findByText(/ABCD-1234/)
-  const link = screen.getByRole("link", { name: "Open auth.openai.com" })
+  await screen.findByText("ABCD-1234")
+  const link = screen.getByRole("link", { name: "Open link" })
   expect(link.getAttribute("href")).toBe("https://auth.openai.com/codex/device")
   expect(link.getAttribute("rel")).toBe("noopener noreferrer")
   link.addEventListener("click", (event) => event.preventDefault())
@@ -122,7 +164,7 @@ test("a failed sign-in says so and offers the methods again", async () => {
   expect(screen.getByRole("button", { name: "ChatGPT (device code)" })).toBeTruthy()
 })
 
-test("a terminal method opens the sign-in terminal for that agent and method", async () => {
+test("a terminal method opens the sign-in terminal with one heading and no second title", async () => {
   const { api, emit } = channel()
   const opened: string[] = []
   const terminal = (agent: string, methodId: string): TerminalApi => ({
@@ -137,9 +179,33 @@ test("a terminal method opens the sign-in terminal for that agent and method", a
   await openSettings()
   fireEvent.click(await screen.findByRole("button", { name: "Claude Subscription" }))
   await waitFor(() => expect(opened).toEqual(["/auth/claude/terminal?method=claude-ai-login"]))
+
+  const row = screen.getByRole("region", { name: "Sign in to Claude Code" })
+  expect(within(row).getAllByRole("heading")).toHaveLength(1)
+  expect(within(row).getByRole("heading", { name: "Claude Code" })).toBeTruthy()
+  expect(within(row).getByText("Claude Code uses your own account, not your workspace's.")).toBeTruthy()
+  expect(within(row).getByLabelText("Sign-in output")).toBeTruthy()
+  expect(within(row).queryByRole("button", { name: "Claude Subscription" })).toBeNull()
+  expect(within(row).queryByText(/^Sign in to Claude Code$/)).toBeNull()
+
   const link = await screen.findByRole("link", { name: "https://claude.ai/oauth/authorize?x=1" })
   expect(link.getAttribute("rel")).toBe("noopener noreferrer")
   expect(screen.getByRole("textbox", { name: "Sign-in input" })).toBeTruthy()
+})
+
+test("a method that is neither terminal nor device code is one button", async () => {
+  const { api, sent, emit } = channel()
+  renderWith(api)
+  emit({ type: "agents", defaultAgent: "codex", agents: [{ ...codex, authMethods: [{ id: "chat-gpt", name: "ChatGPT" }] }] })
+  await openSettings()
+
+  const row = await screen.findByRole("region", { name: "Sign in to Codex" })
+  const buttons = within(row).getAllByRole("button")
+  expect(buttons.map((button) => button.textContent)).toEqual(["ChatGPT"])
+  const [only] = buttons
+  if (!only) throw new Error("expected one method button")
+  fireEvent.click(only)
+  expect(sent).toContainEqual({ type: "authenticate", agent: "codex", methodId: "chat-gpt" })
 })
 
 test("a task started before sign-in starts again once sign-in succeeds", () => {

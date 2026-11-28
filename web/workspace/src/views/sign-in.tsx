@@ -1,11 +1,11 @@
 import type { AuthMethod } from "@agentclientprotocol/sdk"
 import type { AgentInfo, ElicitationAction, TerminalSession } from "@loftbox/shared/api"
-import { useDocumentEvent, useStickToBottom, useSubscription } from "@loftbox/shared/effects"
+import { useDocumentEvent, useStickToBottom, useSubscription, useTimeout } from "@loftbox/shared/effects"
 import { Button } from "@loftbox/shared/ui/button"
 import { ErrorNotice } from "@loftbox/shared/ui/error-notice"
 import { Icon, Spinner } from "@loftbox/shared/ui/icon"
 import { Input } from "@ui-sdk/solid/input"
-import { createSignal, For, Show } from "solid-js"
+import { createMemo, createSignal, For, Show } from "solid-js"
 import { useLoftd } from "../loftd-context.ts"
 import type { SignInPrompt, SignInState, VaultView } from "../state/workspace.ts"
 
@@ -41,6 +41,11 @@ export function signInMethods(agent: AgentInfo): AuthMethod[] {
   })
   const ids = new Set(methods.map((method) => method.id))
   return methods.filter((method) => !(ids.has(`${method.id}-device-code`) && !("type" in method && method.type === "terminal")))
+}
+
+export function deviceCode(message: string): string | null {
+  const last = message.trim().split(/\s+/).at(-1)?.replace(/[.,;:!?]+$/, "") ?? ""
+  return /^[A-Za-z0-9]{4,}(?:-[A-Za-z0-9]{4,})+$/.test(last) ? last : null
 }
 
 function isTerminal(method: AuthMethod): boolean {
@@ -98,38 +103,98 @@ function SignInTerminal(props: { view: TerminalView }) {
   )
 }
 
-function LinkPrompt(props: { prompt: SignInPrompt; onAnswer: (action: ElicitationAction) => void }) {
-  const host = () => {
-    try {
-      return new URL(props.prompt.url).host
-    } catch (error) {
-      void error
-      return props.prompt.url
-    }
+function CopyButton(props: { value: string }) {
+  const [copied, setCopied] = createSignal(false)
+  const later = useTimeout()
+  const copy = () => {
+    const clipboard = navigator.clipboard
+    if (!clipboard) return
+    void clipboard.writeText(props.value).then(
+      () => {
+        setCopied(true)
+        later(() => setCopied(false), 2000)
+      },
+      () => undefined,
+    )
   }
+  return (
+    <Button size="xs" variant="ghost" onClick={copy}>
+      {copied() ? "Copied" : "Copy"}
+    </Button>
+  )
+}
+
+function acceptedHost(url: string): string {
+  try {
+    return new URL(url).host
+  } catch (error) {
+    void error
+    return url
+  }
+}
+
+function Accepted(props: { url: string }) {
+  return (
+    <span class="inline-flex items-center gap-1.5 text-xs text-ink-muted">
+      <Spinner class="size-3.5" />
+      Finish signing in on {acceptedHost(props.url)}. This page continues by itself.
+    </span>
+  )
+}
+
+function OpenLink(props: { url: string; label: string; onAnswer: (action: ElicitationAction) => void }) {
+  return (
+    <a
+      href={props.url}
+      target="_blank"
+      rel="noopener noreferrer"
+      onClick={() => props.onAnswer("accept")}
+      class="ui-button-frame ui-btn-primary inline-flex h-7 items-center gap-1.5 rounded-full px-3 text-[13px] font-medium whitespace-nowrap select-none"
+    >
+      <Icon name="external" />
+      {props.label}
+    </a>
+  )
+}
+
+function DeviceCodePrompt(props: { prompt: SignInPrompt; code: string; onAnswer: (action: ElicitationAction) => void }) {
+  return (
+    <div class="flex flex-col gap-3 rounded-lg border border-line bg-sunken p-3">
+      <Show when={!props.prompt.accepted} fallback={<Accepted url={props.prompt.url} />}>
+        <ol class="flex list-decimal flex-col gap-2 ps-5 marker:text-xs marker:text-ink-subtle">
+          <li class="flex flex-col gap-1">
+            <span class="text-xs/5 text-ink">Open this link in your browser</span>
+            <span class="flex flex-wrap items-center gap-2">
+              <span class="min-w-0 font-mono text-xs break-all text-ink">{props.prompt.url}</span>
+              <CopyButton value={props.prompt.url} />
+            </span>
+          </li>
+          <li class="flex flex-col gap-1">
+            <span class="text-xs/5 text-ink">Enter this code</span>
+            <span class="flex flex-wrap items-center gap-2">
+              <span class="font-mono text-xl font-medium tabular-nums text-ink">{props.code}</span>
+              <CopyButton value={props.code} />
+            </span>
+          </li>
+        </ol>
+        <div class="flex flex-wrap items-center gap-2">
+          <OpenLink url={props.prompt.url} label="Open link" onAnswer={props.onAnswer} />
+          <Button size="sm" variant="ghost" onClick={() => props.onAnswer("decline")}>
+            Cancel
+          </Button>
+        </div>
+      </Show>
+    </div>
+  )
+}
+
+function LinkPrompt(props: { prompt: SignInPrompt; onAnswer: (action: ElicitationAction) => void }) {
   return (
     <div class="flex flex-col gap-2 rounded-lg border border-line bg-sunken p-3">
       <p class="text-xs/5 text-ink">{props.prompt.message}</p>
-      <Show
-        when={!props.prompt.accepted}
-        fallback={
-          <span class="inline-flex items-center gap-1.5 text-xs text-ink-muted">
-            <Spinner class="size-3.5" />
-            Finish signing in on {host()}. This page continues by itself.
-          </span>
-        }
-      >
+      <Show when={!props.prompt.accepted} fallback={<Accepted url={props.prompt.url} />}>
         <div class="flex flex-wrap items-center gap-2">
-          <a
-            href={props.prompt.url}
-            target="_blank"
-            rel="noopener noreferrer"
-            onClick={() => props.onAnswer("accept")}
-            class="ui-button-frame ui-btn-primary inline-flex h-7 items-center gap-1.5 rounded-full px-3 text-[13px] font-medium whitespace-nowrap select-none"
-          >
-            <Icon name="external" />
-            Open {host()}
-          </a>
+          <OpenLink url={props.prompt.url} label={`Open ${acceptedHost(props.prompt.url)}`} onAnswer={props.onAnswer} />
           <Button size="sm" variant="ghost" onClick={() => props.onAnswer("decline")}>
             Cancel
           </Button>
@@ -142,6 +207,7 @@ function LinkPrompt(props: { prompt: SignInPrompt; onAnswer: (action: Elicitatio
 export type SignInCardProps = {
   agent: AgentInfo
   state: SignInState | undefined
+  status: string
   vault?: VaultView | undefined
   prompts: readonly SignInPrompt[]
   onSignInAgain?: () => void
@@ -151,7 +217,7 @@ export type SignInCardProps = {
 }
 
 export function accountBlurb(label: string): string {
-  return `${label} uses your own account, not your workspace's. You sign in on the provider's own page, and the sign-in stays inside your workspace.`
+  return `${label} uses your own account, not your workspace's.`
 }
 
 export function SignInCardBody(props: SignInCardProps) {
@@ -192,15 +258,57 @@ export function SignInCardBody(props: SignInCardProps) {
   }
   return (
     <>
+      <div class="flex flex-col gap-3 sm:flex-row sm:items-start sm:gap-6">
+        <div class="flex min-w-0 flex-col gap-0.5 sm:w-56 sm:shrink-0">
+          <div class="flex items-baseline gap-2">
+            <h3 class="min-w-0 flex-1 truncate text-[13px] font-medium text-ink">{props.agent.label}</h3>
+            <span class="shrink-0 text-xs text-ink-subtle">{props.status}</span>
+          </div>
+          <p class="text-xs/5 text-ink-muted">{accountBlurb(props.agent.label)}</p>
+        </div>
+        <div class="flex min-w-0 flex-1 flex-col gap-2 sm:items-end">
+          <Show when={!lost() && !busy()}>
+            <Show
+              when={methods().length > 0}
+              fallback={<p class="text-xs/5 text-ink-muted">{props.agent.label} didn't offer a way to sign in from here. Ask your admin to switch it to your workspace's account.</p>}
+            >
+              <div class="flex flex-wrap items-center gap-2 sm:justify-end">
+                <For each={methods()}>
+                  {(method, index) => (
+                    <Button size="sm" variant={index() === 0 ? "primary" : "secondary"} onClick={() => start(method)}>
+                      {method.name}
+                    </Button>
+                  )}
+                </For>
+              </div>
+            </Show>
+          </Show>
+          <Show when={busy() && props.prompts.length === 0 && terminal() === null}>
+            <span class="inline-flex items-center gap-1.5 text-xs text-ink-muted">
+              <Spinner class="size-3.5" />
+              Signing in…
+            </span>
+          </Show>
+        </div>
+      </div>
       <Show when={props.state?.error}>{(error) => <ErrorNotice message={error()} />}</Show>
-      <For each={props.prompts}>{(prompt) => <LinkPrompt prompt={prompt} onAnswer={(action) => props.onAnswer(prompt.requestId, action)} />}</For>
+      <For each={props.prompts}>
+        {(prompt) => {
+          const code = createMemo(() => deviceCode(prompt.message))
+          return (
+            <Show when={code()} fallback={<LinkPrompt prompt={prompt} onAnswer={(action) => props.onAnswer(prompt.requestId, action)} />}>
+              {(value) => <DeviceCodePrompt prompt={prompt} code={value()} onAnswer={(action) => props.onAnswer(prompt.requestId, action)} />}
+            </Show>
+          )
+        }}
+      </For>
       <Show when={terminal()}>{(view) => <SignInTerminal view={view()} />}</Show>
       <Show when={lost() && !busy()}>
         <Show
           when={confirming()}
           fallback={
             <>
-              <p class="text-xs/5 text-ink-muted">This browser doesn't have your {props.agent.label} sign-in. It may have been made in another browser, or this one's site data was cleared.</p>
+              <p class="text-xs/5 text-ink-muted">This browser doesn't have your {props.agent.label} sign-in.</p>
               <div class="flex flex-wrap items-center gap-2">
                 <Button size="sm" variant="primary" onClick={() => setConfirming(true)}>
                   Sign in again
@@ -227,45 +335,6 @@ export function SignInCardBody(props: SignInCardProps) {
           </div>
         </Show>
       </Show>
-      <Show when={!lost() && !busy()}>
-        <Show
-          when={methods().length > 0}
-          fallback={<p class="text-xs/5 text-ink-muted">{props.agent.label} didn't offer a way to sign in from here. Ask your admin to switch it to your workspace's account.</p>}
-        >
-          <div class="flex flex-wrap items-center gap-2">
-            <For each={methods()}>
-              {(method, index) => (
-                <Button size="sm" variant={index() === 0 ? "primary" : "secondary"} onClick={() => start(method)}>
-                  {method.name}
-                </Button>
-              )}
-            </For>
-          </div>
-        </Show>
-      </Show>
-      <Show when={(props.state?.busy === true || preparing()) && props.prompts.length === 0 && terminal() === null}>
-        <span class="inline-flex items-center gap-1.5 text-xs text-ink-muted">
-          <Spinner class="size-3.5" />
-          Signing in…
-        </span>
-      </Show>
     </>
-  )
-}
-
-export function SignInCard(props: SignInCardProps) {
-  return (
-    <section aria-label={`Sign in to ${props.agent.label}`} class="flex flex-col gap-3 rounded-xl border border-line-strong bg-raised p-4">
-      <div class="flex items-start gap-3">
-        <span class="grid size-8 shrink-0 place-items-center rounded-lg bg-accent-soft text-accent-ink">
-          <Icon name="lock" />
-        </span>
-        <div class="flex min-w-0 flex-1 flex-col gap-0.5">
-          <h2 class="text-[13px] font-medium text-ink">Sign in to {props.agent.label}</h2>
-          <p class="text-xs/5 text-ink-muted">{accountBlurb(props.agent.label)}</p>
-        </div>
-      </div>
-      <SignInCardBody {...props} />
-    </section>
   )
 }

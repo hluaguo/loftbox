@@ -1,5 +1,5 @@
 import type { AcpChannel, AgentInfo, ClientMessage, Loftd, ServerMessage } from "@loftbox/shared/api"
-import { fireEvent, render, screen, waitFor } from "@solidjs/testing-library"
+import { fireEvent, render, screen, waitFor, within } from "@solidjs/testing-library"
 import { expect, test } from "vitest"
 import { App } from "../src/app.tsx"
 import { LoftdContext } from "../src/loftd-context.ts"
@@ -64,6 +64,20 @@ test("signing in again explains the reset before sending anything", async () => 
   expect(screen.getByRole("region", { name: "Sign in to Claude Code" }).textContent).toContain(
     "This browser gets a new key, Claude Code signs in again from scratch, its local conversation history is deleted, and other browsers are signed out.",
   )
+  expect(vaultMessages(sent)).toEqual([])
+})
+
+test("the vault line is one sentence, and the reset still asks before it starts", async () => {
+  const { sent } = await showLostVault()
+  const row = await screen.findByRole("region", { name: "Sign in to Claude Code" })
+  expect(row.textContent).toContain("This browser doesn't have your Claude Code sign-in.")
+  expect(row.textContent).not.toContain("It may have been made in another browser")
+
+  fireEvent.click(within(row).getByRole("button", { name: "Sign in again" }))
+
+  const confirm = await within(row).findByRole("button", { name: "Reset and sign in" })
+  expect(document.activeElement).toBe(confirm)
+  expect(within(row).getByRole("button", { name: "Cancel" })).toBeTruthy()
   expect(vaultMessages(sent)).toEqual([])
 })
 

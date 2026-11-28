@@ -60,10 +60,11 @@ Both portal apps are SolidJS on the same two layers the workspace uses: `@ui-sdk
 
 The rule: show the provider's own sign-in step, not a form of ours.
 
-- **Terminal methods** (Claude Code's `claude auth login`) already render the CLI's own screen in the embedded terminal. The card is a heading, one line of context, and that terminal at the conversation's width. No second title, no per-line labels, no badge.
-- **Device-code methods** (Codex's `chat-gpt-device-code`) show what Codex shows: numbered steps, the URL as monospace text with **Copy**, the code in large tabular type with **Copy**, and one primary action that opens the URL. The code and URL are the content; they are not wrapped in labelled fields.
-- **What stays ours:** the vault state (one muted line when a key is missing, with **Sign in again** behind its confirmation), and the failure line. The agent's own error text never appears here; the interface says sign-in did not finish.
-- **No chrome around chrome:** the card sits in Settings → Agent accounts after the navigation change, so it drops the bordered card frame it needed above a conversation and uses a section heading plus rows instead.
+- **Terminal methods** (Claude Code's `claude auth login`) already render the CLI's own screen in the embedded terminal. The row is a heading, one line of context, and that terminal at the row's full width. No second title, no repeated agent name, no per-line labels, no badge, no lock tile. The terminal keeps its own links, input line and failure notice.
+- **Device-code methods** (Codex's `chat-gpt-device-code`) show what Codex shows: numbered steps, the URL as monospace text with **Copy**, the code in large tabular type with **Copy**, and one primary **Open link** action that opens the URL in a new tab, plus a ghost **Cancel**. The code and URL are the content; they are not wrapped in labelled fields, and the URL is not repeated behind an `Open <host>` label. **Copy** says **Copied** for two seconds, then returns, and does nothing when the clipboard is unavailable. After the answer the row says "Finish signing in on \<host\>. This page continues by itself."
+- **Any other method** is one button, as before.
+- **What stays ours:** the vault state (one muted sentence when a key is missing, "This browser doesn't have your \<Agent\> sign-in.", with **Sign in again** behind its confirmation), and the failure line. The agent's own error text never appears here; the interface says sign-in did not finish.
+- **No chrome around chrome:** the row sits in Settings → Agent accounts after the navigation change, so it drops the bordered card frame it needed above a conversation. It is a hairline-separated section row with the agent's label and state on the left and its methods on the right, below the label at small widths.
 
 ## Changes in this round
 
