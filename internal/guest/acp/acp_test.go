@@ -52,6 +52,7 @@ type fakeMockAgent struct {
 	history    []json.RawMessage
 
 	promptHook func(sendNotify func(any), callClient func(string, any, any) error, params acp.PromptParams) (acp.PromptResult, error)
+	authHook   func(callClient func(string, any, any) error, notify func(string, any)) error
 	cancelHook func()
 
 	activeMu    sync.Mutex
@@ -236,7 +237,18 @@ func (m *fakeMockAgent) handleRPC(
 		_ = json.Unmarshal(msg.Params, &p)
 		m.mu.Lock()
 		m.authSeen = p.MethodID
+		ahook := m.authHook
 		m.mu.Unlock()
+		if ahook != nil {
+			notify := func(method string, params any) {
+				raw, _ := json.Marshal(params)
+				_ = writeMsg(fakeRPC{JSONRPC: "2.0", Method: method, Params: raw})
+			}
+			if err := ahook(callClient, notify); err != nil {
+				reply(nil, &acp.RPCError{Code: -32000, Message: err.Error()})
+				return
+			}
+		}
 		reply(map[string]any{}, nil)
 
 	case "session/new":

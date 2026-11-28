@@ -2,9 +2,13 @@ package acp
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
+	"net/url"
+	"strings"
+	"sync"
 
 	"loftbox/internal/guest/pty"
 	"loftbox/internal/shared/httpx"
@@ -89,4 +93,166 @@ func (m *Manager) broadcastAllLocked(msg wsServerMsg) {
 	for sub := range m.clients {
 		sub.enqueue(msg)
 	}
+}
+
+type ElicitationPrompt struct {
+	Agent     string `json:"agent"`
+	RequestID string `json:"requestId"`
+	Message   string `json:"message"`
+	URL       string `json:"url"`
+}
+
+type pendingElicitation struct {
+	prompt        ElicitationPrompt
+	elicitationID string
+	answered      bool
+	ch            chan string
+	once          sync.Once
+}
+
+func (p *pendingElicitation) resolve(action string) {
+	p.once.Do(func() {
+		p.ch <- action
+	})
+}
+
+func allowedSignInURL(raw string, hosts []string) bool {
+	u, err := url.Parse(raw)
+	if err != nil || u.Scheme != "https" || u.User != nil || u.Port() != "" {
+		return false
+	}
+	host := strings.ToLower(u.Hostname())
+	for _, h := range hosts {
+		h = strings.ToLower(h)
+		if host == h {
+			return true
+		}
+		if suffix, ok := strings.CutPrefix(h, "*."); ok && strings.HasSuffix(host, "."+suffix) {
+			return true
+		}
+	}
+	return false
+}
+
+func (m *Manager) createElicitation(ctx context.Context, agentName string, params json.RawMessage) (any, error) {
+	ac, err := m.userAgent(agentName)
+	if err != nil {
+		return nil, &RPCError{Code: -32601, Message: "elicitation is only offered to agents on user sign-in"}
+	}
+	var req CreateElicitationParams
+	if err := json.Unmarshal(params, &req); err != nil {
+		return nil, &RPCError{Code: -32602, Message: "invalid elicitation params"}
+	}
+	if req.Mode != "url" {
+		return CreateElicitationResult{Action: "decline"}, nil
+	}
+	if !allowedSignInURL(req.URL, ac.spec.SignInHosts) {
+		m.cfg.Log.Warn("declined elicitation outside signInHosts", "agent", agentName, "url", req.URL)
+		return CreateElicitationResult{Action: "decline"}, nil
+	}
+	reqID, err := randomID(8)
+	if err != nil {
+		return nil, &RPCError{Code: -32603, Message: err.Error()}
+	}
+	pe := &pendingElicitation{
+		prompt:        ElicitationPrompt{Agent: agentName, RequestID: reqID, Message: req.Message, URL: req.URL},
+		elicitationID: req.ElicitationID,
+		ch:            make(chan string, 1),
+	}
+	m.mu.Lock()
+	m.elicitations[reqID] = pe
+	m.broadcastAllLocked(elicitationMsg(pe.prompt))
+	m.mu.Unlock()
+
+	select {
+	case action := <-pe.ch:
+		m.mu.Lock()
+		if action != "accept" || pe.elicitationID == "" {
+			m.dropElicitationLocked(reqID, pe)
+		}
+		m.mu.Unlock()
+		return CreateElicitationResult{Action: action}, nil
+	case <-ctx.Done():
+		m.mu.Lock()
+		m.dropElicitationLocked(reqID, pe)
+		m.mu.Unlock()
+		return CreateElicitationResult{Action: "cancel"}, nil
+	}
+}
+
+func (m *Manager) ResolveElicitation(requestID, action string) error {
+	switch action {
+	case "accept", "decline", "cancel":
+	default:
+		return fmt.Errorf("invalid elicitation action %q", action)
+	}
+	m.mu.Lock()
+	pe, ok := m.elicitations[requestID]
+	if ok && pe.answered {
+		ok = false
+	}
+	if ok {
+		pe.answered = true
+	}
+	m.mu.Unlock()
+	if !ok {
+		return fmt.Errorf("unknown elicitation request %q", requestID)
+	}
+	pe.resolve(action)
+	return nil
+}
+
+func (m *Manager) completeElicitation(agentName string, params json.RawMessage) {
+	var note CompleteElicitationNotification
+	if err := json.Unmarshal(params, &note); err != nil || note.ElicitationID == "" {
+		return
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	for reqID, pe := range m.elicitations {
+		if pe.prompt.Agent == agentName && pe.elicitationID == note.ElicitationID {
+			m.dropElicitationLocked(reqID, pe)
+		}
+	}
+}
+
+func (m *Manager) dropElicitationLocked(reqID string, pe *pendingElicitation) {
+	if m.elicitations[reqID] != pe {
+		return
+	}
+	delete(m.elicitations, reqID)
+	pe.resolve("cancel")
+	m.broadcastAllLocked(wsServerMsg{Type: "elicitation.done", Agent: pe.prompt.Agent, RequestID: reqID})
+}
+
+func (m *Manager) pendingElicitationsLocked() []wsServerMsg {
+	out := make([]wsServerMsg, 0, len(m.elicitations))
+	for _, pe := range m.elicitations {
+		if !pe.answered {
+			out = append(out, elicitationMsg(pe.prompt))
+		}
+	}
+	return out
+}
+
+func elicitationMsg(p ElicitationPrompt) wsServerMsg {
+	return wsServerMsg{Type: "elicitation", Agent: p.Agent, RequestID: p.RequestID, Message: p.Message, URL: p.URL}
+}
+
+func (m *Manager) authenticateAsync(sub *wsSubscriber, agentName, methodID string) {
+	if agentName == "" {
+		agentName = m.cfg.DefaultAgent
+	}
+	go func() {
+		method, err := m.Authenticate(m.ctx, agentName, methodID)
+		if err != nil {
+			sub.enqueue(wsServerMsg{Type: "error", Agent: agentName, Message: err.Error()})
+			return
+		}
+		agents := m.Agents()
+		m.mu.Lock()
+		defer m.mu.Unlock()
+		m.broadcastAllLocked(wsServerMsg{Type: "authenticated", Agent: agentName, MethodID: method, OK: boolPtr(true)})
+		m.broadcastAllLocked(wsServerMsg{Type: "agents", DefaultAgent: m.cfg.DefaultAgent, Agents: agents})
+	}()
 }

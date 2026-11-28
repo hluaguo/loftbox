@@ -26,7 +26,7 @@ The socket is ACP's stdio transport with a socket in place of a pipe: same newli
 }
 ```
 
-Why: `fs/*` and `terminal/*` would make `loftd` the process performing an agent's file and shell work, outside that agent's own unit and outside the workspace boundary it already runs inside as `agent-<name>`. Agents read files and run commands themselves. `auth.terminal` is `true` only for agents configured with `signIn = "user"`, because that is the only method type that can reproduce an interactive login; a gateway agent's credential is the tenant key in its environment. A terminal method doesn't go through `authenticate` at all: the browser opens `GET /auth/<agent>/terminal?method=<id>`, which runs the agent's own command with that method's `args` and `env` as `agent-<name>` (`internal/guest/acp/signin.go`), and when it exits `loftd` drops its connection to the agent and sends every tab `authenticated` (with `ok` from the exit code) and `agents`. Both capabilities are pinned by `TestInitializeCapabilitiesAndLazyStatus` (`internal/guest/acp/acp_test.go:439-481`).
+Why: `fs/*` and `terminal/*` would make `loftd` the process performing an agent's file and shell work, outside that agent's own unit and outside the workspace boundary it already runs inside as `agent-<name>`. Agents read files and run commands themselves. `auth.terminal` is `true` only for agents configured with `signIn = "user"`, because that is the only method type that can reproduce an interactive login; a gateway agent's credential is the tenant key in its environment. Agents on `user` sign-in are also offered `"elicitation": {"url": {}}`, which is how `codex-acp` offers device-code sign-in. `loftd` declines form-mode elicitations and any URL that isn't `https` on one of the agent's `signInHosts`, and runs `authenticate` off the socket's read loop, because the answer to the elicitation arrives on the same socket. A terminal method doesn't go through `authenticate` at all: the browser opens `GET /auth/<agent>/terminal?method=<id>`, which runs the agent's own command with that method's `args` and `env` as `agent-<name>` (`internal/guest/acp/signin.go`), and when it exits `loftd` drops its connection to the agent and sends every tab `authenticated` (with `ok` from the exit code) and `agents`. Both capabilities are pinned by `TestInitializeCapabilitiesAndLazyStatus` (`internal/guest/acp/acp_test.go:439-481`).
 
 Capabilities the spec defines and we do not send: `plan`, `session.notices`, `session.compaction`, `subagents`, `session.configOptions.boolean`. The spec says an omitted capability means unsupported, so a conforming agent must not send `plan_update`, `plan_removed`, `notice`, compaction updates, subagent updates, or `type: "boolean"` config options to `loftd`. `ClientCapabilities` (`internal/guest/acp/protocol.go:44`) has no field for any of them, so they could not be advertised without a code change.
 
@@ -59,6 +59,7 @@ One JSON object per text frame. Non-JSON gets `{"type":"error","message":"invali
 | `permission` | `id`, `requestId`, `optionId` or `outcome` | answer one permission request | nothing on success; `error` with `id` otherwise |
 | `config` | `id`, `configId`, `value` | set one session config option | nothing directly; an `update` with `config_option_update` follows, or `error` with `id` |
 | `authenticate` | `agent`, `methodId` | run the agent's `authenticate` method (user sign-in agents only, not `type: "terminal"` methods, which run at `/auth/<agent>/terminal`) | `authenticated`, then `agents`, or `error` with `agent` |
+| `elicitation` | `requestId`, `action` (`accept`, `decline` or `cancel`) | answer an `elicitation`; the first answer from any tab wins | nothing on success; `error` otherwise |
 
 ```json
 { "type": "sessions.list" }
@@ -92,7 +93,9 @@ One JSON object per text frame. Non-JSON gets `{"type":"error","message":"invali
 | `permission` | `id`, `requestId`, `toolCall`, `options[]` | the agent asked for permission (`manager.go:803-809`), or one is still pending on attach (`ws.go:267-273`) | both |
 | `turn` | `id`, `status`, `stopReason`, `error`, `busy` | turn started (`manager.go:394-399`), finished or cancelled (`manager.go:440-446`), failed (`manager.go:424-430`) | unsolicited |
 | `error` | `id`, `agent`, `message` | a client message was rejected; `id` echoes the target when there was one, `agent` is set for `authenticate` (`ws.go:315`) | yes |
-| `authenticated` | `agent`, `methodId`, `ok` | answer to `authenticate` (`ws.go:322-326`) | yes |
+| `authenticated` | `agent`, `methodId`, `ok` | `authenticate` finished, or a sign-in terminal exited; sent to every tab, followed by `agents` (`signin.go`) | unsolicited |
+| `elicitation` | `agent`, `requestId`, `message`, `url` | an agent on `user` sign-in sent `elicitation/create` in URL mode with an `https` URL on its `signInHosts`; sent to every tab, and to a tab that opens while it is unanswered | unsolicited |
+| `elicitation.done` | `agent`, `requestId` | the agent sent `elicitation/complete`, the answer wasn't `accept`, or the agent connection closed | unsolicited |
 
 ```json
 { "type": "agents", "defaultAgent": "loft", "agents": [

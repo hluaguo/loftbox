@@ -41,10 +41,33 @@ type AuthCapabilities struct {
 	Terminal bool `json:"terminal"`
 }
 
+type ElicitationURLCapabilities struct{}
+
+type ElicitationCapabilities struct {
+	URL *ElicitationURLCapabilities `json:"url,omitempty"`
+}
+
 type ClientCapabilities struct {
-	FS       FSCapabilities   `json:"fs"`
-	Terminal bool             `json:"terminal"`
-	Auth     AuthCapabilities `json:"auth"`
+	FS          FSCapabilities           `json:"fs"`
+	Terminal    bool                     `json:"terminal"`
+	Auth        AuthCapabilities         `json:"auth"`
+	Elicitation *ElicitationCapabilities `json:"elicitation,omitempty"`
+}
+
+type CreateElicitationParams struct {
+	Mode          string `json:"mode"`
+	Message       string `json:"message"`
+	ElicitationID string `json:"elicitationId,omitempty"`
+	URL           string `json:"url,omitempty"`
+	SessionID     string `json:"sessionId,omitempty"`
+}
+
+type CreateElicitationResult struct {
+	Action string `json:"action"`
+}
+
+type CompleteElicitationNotification struct {
+	ElicitationID string `json:"elicitationId"`
 }
 
 type InitializeParams struct {

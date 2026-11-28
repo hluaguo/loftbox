@@ -107,6 +107,7 @@ type Manager struct {
 	pendingPerms map[string]*pendingPerm
 	subscribers  map[string]map[*wsSubscriber]struct{}
 	clients      map[*wsSubscriber]struct{}
+	elicitations map[string]*pendingElicitation
 	lastBusy     bool
 }
 
@@ -153,6 +154,7 @@ func NewManager(ctx context.Context, cfg Config) (*Manager, error) {
 		pendingPerms: make(map[string]*pendingPerm),
 		subscribers:  make(map[string]map[*wsSubscriber]struct{}),
 		clients:      make(map[*wsSubscriber]struct{}),
+		elicitations: make(map[string]*pendingElicitation),
 	}, nil
 }
 
@@ -731,14 +733,18 @@ func (m *Manager) ensureConn(ctx context.Context, agentName string) (*Conn, Init
 	conn = c
 
 	var initRes InitializeResult
+	caps := ClientCapabilities{
+		FS:       FSCapabilities{ReadTextFile: false, WriteTextFile: false},
+		Terminal: false,
+		Auth:     AuthCapabilities{Terminal: ac.spec.SignIn == "user"},
+	}
+	if ac.spec.SignIn == "user" {
+		caps.Elicitation = &ElicitationCapabilities{URL: &ElicitationURLCapabilities{}}
+	}
 	err = c.Call(dialCtx, "initialize", InitializeParams{
-		ProtocolVersion: ProtocolVersion,
-		ClientCapabilities: ClientCapabilities{
-			FS:       FSCapabilities{ReadTextFile: false, WriteTextFile: false},
-			Terminal: false,
-			Auth:     AuthCapabilities{Terminal: ac.spec.SignIn == "user"},
-		},
-		ClientInfo: Implementation{Name: "loftd", Version: "1.0.0"},
+		ProtocolVersion:    ProtocolVersion,
+		ClientCapabilities: caps,
+		ClientInfo:         Implementation{Name: "loftd", Version: "1.0.0"},
 	}, &initRes)
 	if err != nil {
 		_ = c.Close()
@@ -753,6 +759,10 @@ func (m *Manager) ensureConn(ctx context.Context, agentName string) (*Conn, Init
 }
 
 func (m *Manager) handleNotify(agentName string, conn *Conn, method string, params json.RawMessage) {
+	if method == "elicitation/complete" {
+		m.completeElicitation(agentName, params)
+		return
+	}
 	if method != "session/update" {
 		return
 	}
@@ -779,6 +789,9 @@ func (m *Manager) handleNotify(agentName string, conn *Conn, method string, para
 }
 
 func (m *Manager) handleRequest(ctx context.Context, agentName, method string, params json.RawMessage) (any, error) {
+	if method == "elicitation/create" {
+		return m.createElicitation(ctx, agentName, params)
+	}
 	if method != "session/request_permission" {
 		return nil, &RPCError{Code: -32601, Message: fmt.Sprintf("unsupported client method %q", method)}
 	}
@@ -849,6 +862,11 @@ func (m *Manager) handleConnClose(agentName string, conn *Conn, err error) {
 		if ls := m.sessions[pp.prompt.ID]; ls != nil && ls.meta.Agent == agentName {
 			delete(m.pendingPerms, reqID)
 			pp.resolve(PermissionOutcome{Outcome: "cancelled"})
+		}
+	}
+	for reqID, pe := range m.elicitations {
+		if pe.prompt.Agent == agentName {
+			m.dropElicitationLocked(reqID, pe)
 		}
 	}
 }

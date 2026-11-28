@@ -25,6 +25,7 @@ type wsClientMsg struct {
 	ConfigID  string             `json:"configId,omitempty"`
 	Value     string             `json:"value,omitempty"`
 	MethodID  string             `json:"methodId,omitempty"`
+	Action    string             `json:"action,omitempty"`
 }
 
 func (m wsClientMsg) targetID() string {
@@ -83,6 +84,7 @@ type wsServerMsg struct {
 	Agent         string             `json:"agent,omitempty"`
 	MethodID      string             `json:"methodId,omitempty"`
 	OK            *bool              `json:"ok,omitempty"`
+	URL           string             `json:"url,omitempty"`
 }
 
 type wsSubscriber struct {
@@ -142,8 +144,16 @@ func (m *Manager) ServeWS(w http.ResponseWriter, r *http.Request) {
 	defer conn.CloseNow()
 
 	sub := newSubscriber()
+	sub.enqueue(wsServerMsg{
+		Type:         "agents",
+		DefaultAgent: m.cfg.DefaultAgent,
+		Agents:       m.Agents(),
+	})
 	m.mu.Lock()
 	m.clients[sub] = struct{}{}
+	for _, msg := range m.pendingElicitationsLocked() {
+		sub.enqueue(msg)
+	}
 	m.mu.Unlock()
 	defer func() {
 		m.mu.Lock()
@@ -155,12 +165,6 @@ func (m *Manager) ServeWS(w http.ResponseWriter, r *http.Request) {
 
 	ctx, cancel := context.WithCancel(r.Context())
 	defer cancel()
-
-	sub.enqueue(wsServerMsg{
-		Type:         "agents",
-		DefaultAgent: m.cfg.DefaultAgent,
-		Agents:       m.Agents(),
-	})
 
 	var writeWG sync.WaitGroup
 	writeWG.Add(1)
@@ -316,26 +320,13 @@ func (m *Manager) handleWSMessage(ctx context.Context, sub *wsSubscriber, req ws
 
 	case "authenticate":
 		m.touchInput()
-		methodID, err := m.Authenticate(ctx, req.Agent, req.MethodID)
-		if err != nil {
-			sub.enqueue(wsServerMsg{Type: "error", Agent: req.Agent, Message: err.Error()})
-			return
+		m.authenticateAsync(sub, req.Agent, req.MethodID)
+
+	case "elicitation":
+		m.touchInput()
+		if err := m.ResolveElicitation(req.RequestID, req.Action); err != nil {
+			sub.enqueue(wsServerMsg{Type: "error", Message: err.Error()})
 		}
-		agentName := req.Agent
-		if agentName == "" {
-			agentName = m.cfg.DefaultAgent
-		}
-		sub.enqueue(wsServerMsg{
-			Type:     "authenticated",
-			Agent:    agentName,
-			MethodID: methodID,
-			OK:       boolPtr(true),
-		})
-		sub.enqueue(wsServerMsg{
-			Type:         "agents",
-			DefaultAgent: m.cfg.DefaultAgent,
-			Agents:       m.Agents(),
-		})
 
 	default:
 		sub.enqueue(wsServerMsg{Type: "error", Message: "unknown message type"})

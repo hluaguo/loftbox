@@ -120,7 +120,7 @@ The per-slot source address is not built. It needs IPv6 egress on the host, whic
 |---|---|---|
 | 1 | `userEnv`; the two profiles use the unmodified clients | built |
 | 2 | Terminal auth as the agent user: `loft-auth-<name>`, `loftd pty -exec`, `/auth/<agent>/terminal` | built |
-| 3 | URL elicitation, `authenticate` off the read loop | planned |
+| 3 | URL elicitation, `authenticate` off the read loop | built |
 | 4 | The sign-in card in `web/workspace` | planned |
 | 5 | The vault: `loftd vault`, `loft-vault` units, `vault.*` messages, `HOME` on the mount | planned |
 | 6 | A check that a stopped tenant image holds no plaintext credential | planned |

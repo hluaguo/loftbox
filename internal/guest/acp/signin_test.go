@@ -10,6 +10,7 @@ import (
 
 	"github.com/coder/websocket"
 
+	"loftbox/internal/guest/acp"
 	"loftbox/internal/guest/pty"
 	"loftbox/internal/guest/setup"
 	"loftbox/internal/shared/addr"
@@ -110,5 +111,105 @@ func TestTerminalSignInRunsMethodAndReconnects(t *testing.T) {
 	}
 	if mock.accepts.Load() != accepts+1 {
 		t.Fatalf("accepts %d, want a fresh connection after sign-in (was %d)", mock.accepts.Load(), accepts)
+	}
+}
+
+func TestURLElicitationDuringAuthenticate(t *testing.T) {
+	dir := shortSockDir(t)
+	sock := filepath.Join(dir, "agent.sock")
+	gwSock := filepath.Join(dir, "gw.sock")
+	mock := startFakeAgent(t, sock, true)
+	gwMock := startFakeAgent(t, gwSock, true)
+
+	answers := make(chan string, 4)
+	mock.mu.Lock()
+	mock.authHook = func(call func(string, any, any) error, notify func(string, any)) error {
+		for _, u := range []string{"https://evil.example/phish", "http://auth.openai.com/codex/device"} {
+			var res acp.CreateElicitationResult
+			if err := call("elicitation/create", map[string]any{"mode": "url", "message": "x", "elicitationId": "bad", "url": u}, &res); err != nil {
+				return err
+			}
+			answers <- res.Action
+		}
+		var res acp.CreateElicitationResult
+		if err := call("elicitation/create", map[string]any{
+			"mode": "url", "message": "Sign in to ChatGPT and enter this code: ABCD-1234",
+			"elicitationId": "login-1", "url": "https://auth.openai.com/codex/device",
+		}, &res); err != nil {
+			return err
+		}
+		answers <- res.Action
+		notify("elicitation/complete", map[string]any{"elicitationId": "login-1"})
+		return nil
+	}
+	mock.mu.Unlock()
+
+	mgr, _ := newTestManager(t, []setup.RuntimeAgent{
+		{Name: "codex", Label: "Codex", SignIn: "user", Socket: sock, SignInHosts: []string{"auth.openai.com", "chatgpt.com"}},
+		{Name: "gw", Label: "GW", SignIn: "gateway", Socket: gwSock},
+	}, nil, nil)
+	wsURL := startWSServer(t, mgr)
+	tab1 := dialWS(t, wsURL)
+	_ = readWS(t, tab1)
+
+	writeWS(t, tab1, map[string]any{"type": "authenticate", "agent": "codex", "methodId": "oauth"})
+	for _, want := range []string{"decline", "decline"} {
+		select {
+		case got := <-answers:
+			if got != want {
+				t.Fatalf("off-list elicitation answered %q, want %q", got, want)
+			}
+		case <-time.After(5 * time.Second):
+			t.Fatal("no answer to off-list elicitation")
+		}
+	}
+	m := readWS(t, tab1)
+	if m["type"] != "elicitation" || m["agent"] != "codex" || m["url"] != "https://auth.openai.com/codex/device" || !strings.Contains(m["message"].(string), "ABCD-1234") {
+		t.Fatalf("elicitation frame %v", m)
+	}
+	reqID := m["requestId"].(string)
+
+	tab2 := dialWS(t, wsURL)
+	if m := readWS(t, tab2); m["type"] != "agents" {
+		t.Fatalf("tab2 first frame %v", m)
+	}
+	if m := readWS(t, tab2); m["type"] != "elicitation" || m["requestId"] != reqID {
+		t.Fatalf("tab2 did not get the pending elicitation: %v", m)
+	}
+
+	writeWS(t, tab2, map[string]any{"type": "elicitation", "requestId": reqID, "action": "accept"})
+	select {
+	case got := <-answers:
+		if got != "accept" {
+			t.Fatalf("answer %q", got)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("agent never got the answer")
+	}
+	writeWS(t, tab1, map[string]any{"type": "elicitation", "requestId": reqID, "action": "decline"})
+
+	seen := map[string]bool{}
+	for !seen["authenticated"] || !seen["error"] {
+		m := readWS(t, tab1)
+		seen[m["type"].(string)] = true
+		if m["type"] == "elicitation.done" && m["requestId"] != reqID {
+			t.Fatalf("done for %v", m)
+		}
+		if m["type"] == "authenticated" && (m["ok"] != true || m["agent"] != "codex") {
+			t.Fatalf("authenticated %v", m)
+		}
+	}
+	if !seen["elicitation.done"] {
+		t.Fatalf("tab1 saw %v; want elicitation.done", seen)
+	}
+
+	if _, err := mgr.NewSession(t.Context(), "gw", ""); err != nil {
+		t.Fatal(err)
+	}
+	if gwMock.initParams.ClientCapabilities.Elicitation != nil {
+		t.Fatalf("gateway agent offered elicitation: %+v", gwMock.initParams.ClientCapabilities)
+	}
+	if mock.initParams.ClientCapabilities.Elicitation == nil || mock.initParams.ClientCapabilities.Elicitation.URL == nil {
+		t.Fatalf("user agent not offered url elicitation: %+v", mock.initParams.ClientCapabilities)
 	}
 }
