@@ -85,7 +85,7 @@ The gateway is headless: its inference listener serves the provider API paths on
 | `web/workspace` | `loftd` | `/` on the workspace origin (sessions with any configured agent, over `/acp/ws`) | built, wired to `loftd`; connectors still stubbed |
 | `web/shared` | (library) | the Loftbox design system (Tailwind theme tokens and components built on UI SDK), API clients, noVNC wrapper | built |
 | `web/portal` | `loftbox portal` | sign-in, wake and signed-out pages on the portal origin | built: sign-in, signed-out, failure and wake pages |
-| `web/admin` | `loftbox portal` | `/admin/*` on the portal origin | shell: it builds and is embedded, the five admin pages land next |
+| `web/admin` | `loftbox portal` | `/admin/*` on the portal origin | shell, Tenants and Agents built; Models & budgets, Egress and Activity land next |
 | `web/desktop` | `loftd` | `/desktop/` on the workspace origin (noVNC viewer) | planned |
 
 Provider wire formats are pi-ai's job: Loftbox writes no provider adapters, and upgrading provider support means bumping the pinned pi-ai version. The host runs only Go plus third-party processes (Caddy). The guest runs `loftd` (Go), the configured agents (by default `loft-agent`, Node), and third-party `cua-computer-server` (Python, pinned in Nix), Xvnc, openbox and Chromium. The repo has no Python service code and no shell scripts. Dev and ops tooling is `loftdev` (`cmd/loftdev`), which is kept out of the production binaries:
@@ -254,7 +254,7 @@ The internal ports (`8090`, `3000`, `13080+n`, metrics) bind `127.0.0.1`. The eg
 - **Key delivery:** at bind, the portal writes `LOFT_GATEWAY_KEY` to `gateway.env`, and writes `models.json` from the control API: each entitled model with its pi-ai `api`, its gateway `baseUrl`, context window and max output tokens. Model changes apply on the next bind.
 - **Auth:** `Authorization: Bearer` or `x-api-key` on the TAP inference listener. On the loopback control listener (`127.0.0.1:3000`), `gateway-admin.token` grants full control and `egress-policy.token` only reads egress policy.
 
-The admin UI (`web/admin`) is embedded in and served by the portal at `/admin/*`, gated on the portal's own admin session cookie; the app exists as a shell, so `/admin/*` answers with that shell after the gate until its five pages land. The sign-in, signed-out, failure and wake pages are served by `web/portal`. The API those pages need is built and calls the gateway's loopback control API for key, budget, pricing, request-log and egress operations:
+The admin UI (`web/admin`) is embedded in and served by the portal at `/admin/*`, gated on the portal's own admin session cookie; the shell, Tenants and Agents are built, and Models & budgets, Egress and Activity land next. The sign-in, signed-out, failure and wake pages are served by `web/portal`. The API those pages need is built and calls the gateway's loopback control API for key, budget, pricing, request-log and egress operations:
 
 | Admin page (`web/admin`) | Contents |
 |---|---|

@@ -2,7 +2,7 @@
 
 What the two portal surfaces are and what the ACP sign-in card looks like. `PRODUCT.md` §3, §6 and §7.5 hold the behaviour; this page holds the look and the rules of response, plus the study behind the admin panel.
 
-Status: `web/portal` is built: the sign-in page, the signed-out and failure states, and the wake page. `web/admin` is planned; `/admin/*` serves a placeholder page from `internal/host/portal/webdist/admin` until its five pages are built. The agent card exists in `web/workspace` and moves to Settings → Agent accounts with the navigation change in [workspace-pane-and-extensions.md](workspace-pane-and-extensions.md#navigation-and-settings-2026-11-28).
+Status: `web/portal` and `web/admin` are built in part. The portal serves the sign-in page, the signed-out and failure lines, and the wake page. The admin app is its shell with Tenants and Agents; Models & budgets, Egress and Activity sit in the rail disabled until their round. The agent card lives in Settings → Agent accounts ([workspace-pane-and-extensions.md](workspace-pane-and-extensions.md#navigation-and-settings-2026-11-28)).
 
 ## The Bifrost study
 
@@ -27,7 +27,7 @@ Served by the portal at `/admin/*`, gated on the admin session cookie, shell and
 
 Five pages, fixed, in this order: **Tenants**, **Agents**, **Models & budgets**, **Egress**, **Activity**. The sidebar is the brand row, those five, and the footer with the signed-in admin and **Sign out**. No palette, no notifications, no per-tenant switcher: an admin sees every tenant on one list.
 
-- **Tenants:** the table is name, provider, state dot with a word, slot, last seen, spend of budget. Suspend, resume, stop and delete live in the row's sheet, with delete confirmed in place. Opening a tenant shows a fact strip (VM, slot, spend, budget, last seen) and its agent overrides.
+- **Tenants:** the table is name, provider, state dot with a word, slot, last seen, spend of budget. Suspend, resume, stop and delete live in the row's sheet, with delete confirmed in place. Opening a tenant shows a fact strip (VM, slot, spend, budget, last seen) and its actions; an agent's per-tenant overrides are listed on the Agents sheet.
 - **Agents:** a row per installed agent, with its sign-in mode as one segmented control and its tenant policy as the row's sheet. An agent's own policy is the default; a tenant row only appears once it differs.
 - **Models & budgets:** entitled models, prices, hosted tools with prices, default budget and per-tenant overrides. A table with an inline edit per row, not a form per model.
 - **Egress:** the mode as one segmented control at the top, then the rule table. A new rule is one row added in place, not a dialog.
@@ -81,7 +81,8 @@ The rule: show the provider's own sign-in step, not a form of ours.
 | Area | Change |
 |---|---|
 | `web/portal` | Built the sign-in page (mark, sentence, provider rows, signed-out and failure lines), the wake page with its polling and **Try again**, and the `/?error=<code>` redirects from `/login` and `/callback` |
-| `web/admin` (new) | Vite app: shell and the five pages |
+| `web/admin` (new) | Vite app: the shell with five rail rows and **Sign out**, the Tenants table and sheet, the Agents table and overrides sheet; Models & budgets, Egress and Activity stay disabled |
+| `web/admin/src/table.tsx` (new) | a semantic table built in the app: there is no shared table primitive, and rows open a sheet through the name cell and the row |
 | `nix/packages/web-portal.nix`, `web-admin.nix` (new), `flake.nix` | build both and embed them into `internal/host/portal/webdist/{portal,admin}` |
 | `web/workspace/src/views/sign-in.tsx` | the provider-shaped card above |
 | `PRODUCT.md` §2.1, §6, §7.5 | what each surface does once it exists |
