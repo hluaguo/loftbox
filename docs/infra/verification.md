@@ -14,7 +14,7 @@ Runs `lint --only go`, `lint --only web`, the lint rule self-tests, `go test -p 
 
 ## `loftdev check host`
 
-Run against a running dev VM or a deployment, with `--real` to include the assertions that need a live provider. It covers what unit tests cannot: isolation between two tenants, header stripping, the origin boundary, guest egress refusals, guest loopback, agent turns through `/acp/ws`, agent policy and egress identities, budgets, admission and suspend, slot queueing and data survival, and computer use through a stock Cua client.
+Run against a running dev VM or a deployment, with `--real` to include the assertions that need a live provider. It covers what unit tests cannot: isolation between two tenants, header stripping, the origin boundary, guest egress refusals, guest loopback, agent turns through `/acp/ws`, agent policy and egress identities, the per-slot user boundary (each bound slot's unit reports its own user, and one slot's user, another slot's user and the shared `microvm` user read that slot's `loftd.key` as their identities allow), budgets, admission and suspend, slot queueing and data survival, and computer use through a stock Cua client.
 
 It lives in `cmd/loftdev/check_host.go` and nothing automates it, so it is the part of verification most likely to rot.
 
@@ -59,20 +59,21 @@ loftdev ssh 'mount | grep -c /run/loft/vault; ls -ld /var/lib/loft/vault'
 ```
 
 The per-slot boundary from `docs/architecture/tenancy.md` is a boot check because it is a kernel
-permission, not an assertion: while slot 0 is bound, three identities must disagree.
+permission, not an assertion. While two tenants are bound, `loftdev check host` reads one bound
+slot's `loftd.key` as three identities, and asserts `systemctl show -p User` on each bound
+`microvm@slot-<n>.service`. It runs inside the agent-policy step, which rebinds both tenants, before
+that step restores the policy. A regression fails with `slot 1 (loftbox-slot-1) read slot 0's key
+/var/lib/loftbox/slots/0/config/loftd.key: the per-slot user boundary regressed`; a slot whose unit
+is not loaded is skipped with the reason instead of passing. Each identity runs with
+`setpriv --init-groups`, not `--clear-groups`: `slots/<n>` is `2750 loftbox-portal:loftbox-vm` and
+the slot user's `loftbox-vm` membership is what lets it search that parent, so a cleared-group
+identity is refused at `slots/<n>` and proves nothing about the key. To reproduce one identity by
+hand:
 
 ```text
-loftdev ssh 'systemctl show -p User microvm@slot-0.service'
-     User=loftbox-slot-0, not the shared microvm user
-
-loftdev ssh 'setpriv --reuid loftbox-slot-0 --regid loftbox-slot-0 --clear-groups cat /var/lib/loftbox/slots/0/config/loftd.key >/dev/null; echo $?'
-     0  the slot's own user reads its tenant's key
-
-loftdev ssh 'setpriv --reuid loftbox-slot-1 --regid loftbox-slot-1 --clear-groups cat /var/lib/loftbox/slots/0/config/loftd.key; echo $?'
-     Permission denied, exit 1  another slot's user cannot
-
-loftdev ssh 'setpriv --reuid microvm --regid kvm --clear-groups cat /var/lib/loftbox/slots/0/config/loftd.key; echo $?'
-     Permission denied, exit 1  and neither can the shared group's user
+loftdev ssh 'setpriv --reuid loftbox-slot-1 --regid loftbox-slot-1 --init-groups cat /var/lib/loftbox/slots/0/config/loftd.key; echo $?'
+     Permission denied, exit 1  while slot 0 is bound; the other slot's user still searches
+     slots/0 through loftbox-vm, so what refuses it is the config directory and the key
 ```
 
 The tenant volume stays readable across slots (`0660 loftbox-vm`) and is recorded as the next

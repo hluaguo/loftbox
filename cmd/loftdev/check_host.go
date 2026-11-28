@@ -883,7 +883,11 @@ func (h *hostCheck) checkAgentPolicyAndEgress(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	if _, err := h.bob.wakeAndEnter(ctx); err != nil {
+	bobSlot, err := h.bob.wakeAndEnter(ctx)
+	if err != nil {
+		return err
+	}
+	if err := h.checkSlotUserBoundary(ctx, aliceSlot, bobSlot); err != nil {
 		return err
 	}
 
@@ -1058,6 +1062,156 @@ PY`
 			return ev.Action == "allow" || ev.Reason == "dial_failed" || ev.Reason == "resolve_failed"
 		}) {
 		return fmt.Errorf("missing expected egress audit identities in %+v", events[:min(len(events), 10)])
+	}
+	return nil
+}
+
+const (
+	slotStateDir      = "/var/lib/loftbox"
+	slotSharedUser    = "microvm"
+	slotSharedUserGID = "$(id -g microvm)"
+	slotKeyProbeDone  = "__loftbox-slot-key-exit__"
+)
+
+func slotUnitName(s addr.Slot) string { return fmt.Sprintf("microvm@slot-%d.service", int(s)) }
+
+func slotUserName(s addr.Slot) string { return fmt.Sprintf("loftbox-slot-%d", int(s)) }
+
+func slotKeyPath(s addr.Slot) string {
+	return fmt.Sprintf("%s/slots/%d/config/loftd.key", slotStateDir, int(s))
+}
+
+func setprivReadCommand(path, user, group string) string {
+	return fmt.Sprintf("LC_ALL=C setpriv --reuid %s --regid %s --init-groups cat %s 2>&1; printf '\\n%s%%d\\n' $?", user, group, path, slotKeyProbeDone)
+}
+
+type slotKeyRead struct {
+	Output string
+	Status int
+}
+
+func parseSlotKeyRead(raw string) (slotKeyRead, error) {
+	idx := strings.LastIndex(raw, slotKeyProbeDone)
+	if idx < 0 {
+		return slotKeyRead{}, fmt.Errorf("probe output has no %s marker: %q", slotKeyProbeDone, raw)
+	}
+	tail := strings.TrimSpace(raw[idx+len(slotKeyProbeDone):])
+	status, err := strconv.Atoi(tail)
+	if err != nil {
+		return slotKeyRead{}, fmt.Errorf("probe exit status %q: %w", tail, err)
+	}
+	return slotKeyRead{Output: strings.TrimSpace(raw[:idx]), Status: status}, nil
+}
+
+func parseSlotUnitUser(raw string) (string, error) {
+	for _, line := range strings.Split(raw, "\n") {
+		if user, ok := strings.CutPrefix(strings.TrimSpace(line), "User="); ok {
+			return strings.TrimSpace(user), nil
+		}
+	}
+	return "", fmt.Errorf("systemctl show printed no User= line: %q", raw)
+}
+
+func judgeSlotUnitUser(s addr.Slot, raw string) error {
+	user, err := parseSlotUnitUser(raw)
+	if err != nil {
+		return fmt.Errorf("slot %d %s: %w", int(s), slotUnitName(s), err)
+	}
+	if user == "" {
+		return fmt.Errorf("slot %d %s reports no User=, so its QEMU runs as root and reads %s: the per-slot user boundary regressed", int(s), slotUnitName(s), slotKeyPath(s))
+	}
+	if want := slotUserName(s); user != want {
+		return fmt.Errorf("slot %d %s runs as %q, want %q, so that identity reads %s: the per-slot user boundary regressed", int(s), slotUnitName(s), user, want, slotKeyPath(s))
+	}
+	return nil
+}
+
+func judgeSlotKeyReadable(s addr.Slot, identity string, read slotKeyRead) error {
+	path := slotKeyPath(s)
+	if read.Status != 0 {
+		return fmt.Errorf("slot %d's own identity %s could not read %s (exit %d, output %q): the slot's user must read the key its QEMU mounts", int(s), identity, path, read.Status, read.Output)
+	}
+	if read.Output == "" {
+		return fmt.Errorf("slot %d's own identity %s read %s and got an empty value: the key its QEMU mounts is missing", int(s), identity, path)
+	}
+	return nil
+}
+
+func judgeSlotKeyRefused(owner addr.Slot, reader string, read slotKeyRead) error {
+	path := slotKeyPath(owner)
+	if read.Status == 0 {
+		return fmt.Errorf("%s read slot %d's key %s: the per-slot user boundary regressed", reader, int(owner), path)
+	}
+	if read.Output == "" {
+		return fmt.Errorf("%s read slot %d's key %s and exited %d with an empty read instead of a permission error: the per-slot user boundary cannot be verified", reader, int(owner), path, read.Status)
+	}
+	if !strings.Contains(read.Output, "Permission denied") {
+		return fmt.Errorf("%s could not be shown to be refused slot %d's key %s (exit %d, output %q): the identity could not be assumed, so the per-slot user boundary cannot be verified", reader, int(owner), path, read.Status, read.Output)
+	}
+	return nil
+}
+
+func (h *hostCheck) slotKeyRead(ctx context.Context, command string) (slotKeyRead, error) {
+	out, err := h.env.output(ctx, h.env.root, "ssh", h.env.sshArgs(command)...)
+	if err != nil {
+		return slotKeyRead{}, fmt.Errorf("key probe %q: %w", command, err)
+	}
+	read, err := parseSlotKeyRead(string(out))
+	if err != nil {
+		return slotKeyRead{}, fmt.Errorf("key probe %q: %w", command, err)
+	}
+	return read, nil
+}
+
+func (h *hostCheck) checkSlotUserBoundary(ctx context.Context, slots ...addr.Slot) error {
+	bound := make([]addr.Slot, 0, len(slots))
+	for _, s := range slots {
+		raw, err := h.env.output(ctx, h.env.root, "ssh", h.env.sshArgs("systemctl", "show", "-p", "User", slotUnitName(s))...)
+		if err != nil {
+			fmt.Fprintf(h.env.stdout, "   skipped slot %d (%s is not loaded): %v\n", int(s), slotUnitName(s), err)
+			continue
+		}
+		if err := judgeSlotUnitUser(s, string(raw)); err != nil {
+			return err
+		}
+		bound = append(bound, s)
+	}
+	for _, s := range bound {
+		read, err := h.slotKeyRead(ctx, setprivReadCommand(slotKeyPath(s), slotUserName(s), slotUserName(s)))
+		if err != nil {
+			return err
+		}
+		if err := judgeSlotKeyReadable(s, slotUserName(s), read); err != nil {
+			return err
+		}
+	}
+	if len(bound) < 2 {
+		fmt.Fprintln(h.env.stdout, "   skipped the cross-slot key refusal: fewer than two slots are bound")
+	} else {
+		for _, owner := range bound {
+			for _, other := range bound {
+				if other == owner {
+					continue
+				}
+				reader := slotUserName(other)
+				read, err := h.slotKeyRead(ctx, setprivReadCommand(slotKeyPath(owner), reader, reader))
+				if err != nil {
+					return err
+				}
+				if err := judgeSlotKeyRefused(owner, fmt.Sprintf("slot %d (%s)", int(other), reader), read); err != nil {
+					return err
+				}
+			}
+		}
+	}
+	for _, owner := range bound {
+		read, err := h.slotKeyRead(ctx, setprivReadCommand(slotKeyPath(owner), slotSharedUser, slotSharedUserGID))
+		if err != nil {
+			return err
+		}
+		if err := judgeSlotKeyRefused(owner, fmt.Sprintf("the shared %s user (%s)", slotSharedUser, slotSharedUser), read); err != nil {
+			return err
+		}
 	}
 	return nil
 }
