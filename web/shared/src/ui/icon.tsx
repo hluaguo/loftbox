@@ -40,6 +40,14 @@ const paths = {
   book: ["M5 5.5A2.5 2.5 0 0 1 7.5 3H19v15H7.5A2.5 2.5 0 0 0 5 20.5z", "M5 20.5A2.5 2.5 0 0 1 7.5 18H19v3H7.5"],
   lock: ["M6 11h12v9H6z", "M8.5 11V8a3.5 3.5 0 0 1 7 0v3"],
   external: ["M14 4h6v6", "m20 4-9 9", "M18 14v6H4V6h6"],
+  menu: ["M4 7h16", "M4 12h16", "M4 17h16"],
+  quote: ["M10 7 6 12h4v5H5v-5l3-5z", "M20 7l-4 5h4v5h-5v-5l3-5z"],
+  shield: ["M12 3 5 6v6c0 4 3 7 7 9 4-2 7-5 7-9V6z"],
+  expand: ["M4 9V4h5", "M20 9V4h-5", "M4 15v5h5", "M20 15v5h-5"],
+  compress: ["M9 4v5H4", "M15 4v5h5", "M9 20v-5H4", "M15 20v-5h5"],
+  code: ["m8 8-4 4 4 4", "m16 8 4 4-4 4"],
+  trash: ["M4 7h16", "M9 7V5h6v2", "M6 7l1 13h10l1-13", "M10.5 11v5", "M13.5 11v5"],
+  info: ["M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18z", "M12 11v5", "M12 8v.01"],
 } as const
 
 export type IconName = keyof typeof paths

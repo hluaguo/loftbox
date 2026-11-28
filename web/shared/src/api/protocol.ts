@@ -38,10 +38,14 @@ export type ServerMessage =
   | { readonly type: "turn"; readonly id: string; readonly stopReason: StopReason }
   | { readonly type: "error"; readonly id?: string; readonly message: string }
 
+export type ConnectionPhase = "connecting" | "live" | "reconnecting" | "offline"
+
 export interface AcpChannel {
   send(message: ClientMessage): void
   subscribe(listener: (message: ServerMessage) => void): () => void
   close(): void
+  onPhase?(listener: (phase: ConnectionPhase) => void): () => void
+  reconnect?(): void
 }
 
 export type WorkspaceEntry = {
@@ -76,7 +80,7 @@ export interface TerminalApi {
 export type WorkspaceStatus = {
   readonly ready: boolean
   readonly busy: boolean
-  readonly desktop: { readonly ok: boolean }
+  readonly desktop: { readonly ok: boolean; readonly control?: boolean }
   readonly disk: { readonly usedBytes: number; readonly totalBytes: number }
 }
 
