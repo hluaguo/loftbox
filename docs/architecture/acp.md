@@ -60,6 +60,7 @@ One JSON object per text frame. Non-JSON gets `{"type":"error","message":"invali
 | `config` | `id`, `configId`, `value` | set one session config option | nothing directly; an `update` with `config_option_update` follows, or `error` with `id` |
 | `authenticate` | `agent`, `methodId` | run the agent's `authenticate` method (user sign-in agents only, not `type: "terminal"` methods, which run at `/auth/<agent>/terminal`) | `authenticated`, then `agents`, or `error` with `agent` |
 | `elicitation` | `requestId`, `action` (`accept`, `decline` or `cancel`) | answer an `elicitation`; the first answer from any tab wins | nothing on success; `error` otherwise |
+| `vault.create`, `vault.unlock`, `vault.reset` | `agent`, `key` | create, unlock, or replace the encrypted `HOME` of an agent on `user` sign-in ([byo-subscription.md](byo-subscription.md#the-vault)); `key` is 43 characters of base64url | `vault` to this tab on failure; on success `vault` and `agents` to every tab |
 
 ```json
 { "type": "sessions.list" }
@@ -96,6 +97,7 @@ One JSON object per text frame. Non-JSON gets `{"type":"error","message":"invali
 | `authenticated` | `agent`, `methodId`, `ok` | `authenticate` finished, or a sign-in terminal exited; sent to every tab, followed by `agents` (`signin.go`) | unsolicited |
 | `elicitation` | `agent`, `requestId`, `message`, `url` | an agent on `user` sign-in sent `elicitation/create` in URL mode with an `https` URL on its `signInHosts`; sent to every tab, and to a tab that opens while it is unanswered | unsolicited |
 | `elicitation.done` | `agent`, `requestId` | the agent sent `elicitation/complete`, the answer wasn't `accept`, or the agent connection closed | unsolicited |
+| `vault` | `agent`, `ok`, `code`, `message` | a `vault.*` message finished; `code` is `wrong-key`, `exists` or `absent` when the helper said so (`vault.go`) | yes on failure, to every tab on success |
 
 ```json
 { "type": "agents", "defaultAgent": "loft", "agents": [

@@ -204,6 +204,7 @@ Do NOT use `rounded-2xl` on UI frames or invent intermediate arbitrary radii.
 | ACP `available_commands` / slash command | **Skill** (*Weekly update*, "· From your admin") |
 | Remote MCP server / OAuth | **Connector** — **Connect** / **Signing in…** / **Connected** |
 | Agent on `user` sign-in, ACP `authenticate` | **Sign in to \<Agent\>** — *uses your own account, not your workspace's* |
+| Vault locked and this browser has no key | **Sign in again** — *This browser doesn't have your \<Agent\> sign-in.* |
 | Tenant policy denies a connector or hosted tool | **Not turned on for your workspace** — **Ask admin** → **Asked** |
 | HTML file in a sandboxed iframe | **Shown in a sandbox: the page can't reach your workspace or sign-ins.** |
 
