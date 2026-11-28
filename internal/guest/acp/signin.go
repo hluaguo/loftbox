@@ -9,6 +9,7 @@ import (
 	"net/url"
 	"strings"
 	"sync"
+	"time"
 
 	"loftbox/internal/guest/pty"
 	"loftbox/internal/shared/httpx"
@@ -75,6 +76,8 @@ func (m *Manager) authTerminal(ctx context.Context, agentName, methodID string) 
 
 const authRequiredCode = -32000
 
+const signInProbeTimeout = 60 * time.Second
+
 func authRequired(err error) bool {
 	var rpcErr *RPCError
 	return errors.As(err, &rpcErr) && rpcErr.Code == authRequiredCode
@@ -114,19 +117,56 @@ func (m *Manager) finishSignIn(agentName, methodID string, ok bool) {
 	ac := m.agentConns[agentName]
 	m.mu.Lock()
 	conn := ac.conn
-	if ok {
-		ac.needsSignIn = false
-	}
 	m.mu.Unlock()
 	if conn != nil {
 		_ = conn.Close()
 		m.handleConnClose(agentName, conn, nil)
+	}
+	if ok {
+		ok = m.verifySignIn(m.ctx, agentName)
 	}
 	agents := m.Agents()
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	m.broadcastAllLocked(wsServerMsg{Type: "authenticated", Agent: agentName, MethodID: methodID, OK: boolPtr(ok)})
 	m.broadcastAllLocked(wsServerMsg{Type: "agents", DefaultAgent: m.cfg.DefaultAgent, Agents: agents})
+}
+
+func (m *Manager) verifySignIn(ctx context.Context, agentName string) bool {
+	err := m.probeAgentSession(ctx, agentName)
+	ac := m.agentConns[agentName]
+	m.mu.Lock()
+	ac.needsSignIn = err != nil
+	m.mu.Unlock()
+	if err != nil {
+		m.cfg.Log.Warn("agent cannot start a session after sign-in", "agent", agentName, "err", err)
+		return false
+	}
+	return true
+}
+
+func (m *Manager) probeAgentSession(ctx context.Context, agentName string) error {
+	probeCtx, cancel := context.WithTimeout(ctx, signInProbeTimeout)
+	defer cancel()
+	ac := m.agentConns[agentName]
+	m.mu.Lock()
+	conn := ac.conn
+	m.mu.Unlock()
+	if conn == nil {
+		var err error
+		conn, _, err = m.ensureConn(probeCtx, agentName)
+		if err != nil {
+			return fmt.Errorf("connect %s after sign-in: %w", agentName, err)
+		}
+	}
+	var res NewSessionResult
+	if err := conn.Call(probeCtx, "session/new", NewSessionParams{
+		Cwd:        m.cfg.WorkspaceDir,
+		McpServers: m.mcpServers(),
+	}, &res); err != nil {
+		return fmt.Errorf("session/new %s: %w", agentName, err)
+	}
+	return nil
 }
 
 func (m *Manager) broadcastAllLocked(msg wsServerMsg) {
@@ -289,10 +329,11 @@ func (m *Manager) authenticateAsync(sub *wsSubscriber, agentName, methodID strin
 			sub.enqueue(wsServerMsg{Type: "error", Agent: agentName, Message: err.Error()})
 			return
 		}
+		ok := m.verifySignIn(m.ctx, agentName)
 		agents := m.Agents()
 		m.mu.Lock()
 		defer m.mu.Unlock()
-		m.broadcastAllLocked(wsServerMsg{Type: "authenticated", Agent: agentName, MethodID: method, OK: boolPtr(true)})
+		m.broadcastAllLocked(wsServerMsg{Type: "authenticated", Agent: agentName, MethodID: method, OK: boolPtr(ok)})
 		m.broadcastAllLocked(wsServerMsg{Type: "agents", DefaultAgent: m.cfg.DefaultAgent, Agents: agents})
 	}()
 }

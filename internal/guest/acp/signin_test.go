@@ -103,8 +103,15 @@ func TestTerminalSignInRunsMethodAndReconnects(t *testing.T) {
 		t.Fatalf("agents frame %v", m)
 	}
 	for _, a := range m["agents"].([]any) {
-		if a.(map[string]any)["name"] == "usr" && a.(map[string]any)["connected"] == true {
-			t.Fatalf("agent still connected after sign-in: %v", a)
+		agent := a.(map[string]any)
+		if agent["name"] != "usr" {
+			continue
+		}
+		if agent["connected"] != true {
+			t.Fatalf("sign-in did not reconnect the agent: %v", agent)
+		}
+		if agent["needsSignIn"] == true {
+			t.Fatalf("agent still needs sign-in after a verified sign-in: %v", agent)
 		}
 	}
 	if _, err := mgr.NewSession(t.Context(), "usr", ""); err != nil {
@@ -113,6 +120,149 @@ func TestTerminalSignInRunsMethodAndReconnects(t *testing.T) {
 	if mock.accepts.Load() != accepts+1 {
 		t.Fatalf("accepts %d, want a fresh connection after sign-in (was %d)", mock.accepts.Load(), accepts)
 	}
+}
+
+func assertNoStoredSessions(t *testing.T, store *acp.SessionStore) {
+	t.Helper()
+	metas, err := store.List()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(metas) != 0 {
+		t.Fatalf("probe session reached the store: %v", metas)
+	}
+}
+
+func TestAuthenticateProbeStartsSession(t *testing.T) {
+	dir := shortSockDir(t)
+	sock := filepath.Join(dir, "agent.sock")
+	mock := startFakeAgent(t, sock, true)
+	mock.mu.Lock()
+	mock.newErr = &acp.RPCError{Code: -32000, Message: "Authentication required"}
+	mock.mu.Unlock()
+
+	mgr, store := newTestManager(t, []setup.RuntimeAgent{{Name: "codex", Label: "Codex", SignIn: "user", Socket: sock}}, nil, nil)
+	wsURL := startWSServer(t, mgr)
+	tab := dialWS(t, wsURL)
+	if m := readWS(t, tab); m["type"] != "agents" {
+		t.Fatalf("first frame %v", m)
+	}
+	if _, err := mgr.NewSession(t.Context(), "codex", ""); err == nil {
+		t.Fatal("session/new should fail before sign-in")
+	}
+	if m := readWS(t, tab); m["type"] != "agents" || m["agents"].([]any)[0].(map[string]any)["needsSignIn"] != true {
+		t.Fatalf("agents after auth_required %v", m)
+	}
+
+	mock.mu.Lock()
+	mock.newErr = nil
+	mock.mu.Unlock()
+	writeWS(t, tab, map[string]any{"type": "authenticate", "agent": "codex", "methodId": "oauth"})
+	m := readWS(t, tab)
+	if m["type"] != "authenticated" || m["agent"] != "codex" || m["methodId"] != "oauth" || m["ok"] != true {
+		t.Fatalf("authenticated frame %v", m)
+	}
+	m = readWS(t, tab)
+	if m["type"] != "agents" {
+		t.Fatalf("agents frame %v", m)
+	}
+	agent := m["agents"].([]any)[0].(map[string]any)
+	if agent["needsSignIn"] == true || agent["connected"] != true {
+		t.Fatalf("agent after a verified sign-in %v", agent)
+	}
+	assertNoStoredSessions(t, store)
+}
+
+func TestAuthenticateProbeAuthRequiredKeepsSignIn(t *testing.T) {
+	dir := shortSockDir(t)
+	sock := filepath.Join(dir, "agent.sock")
+	mock := startFakeAgent(t, sock, true)
+	mock.mu.Lock()
+	mock.newErr = &acp.RPCError{Code: -32000, Message: "Authentication required"}
+	mock.mu.Unlock()
+
+	mgr, store := newTestManager(t, []setup.RuntimeAgent{{Name: "codex", Label: "Codex", SignIn: "user", Socket: sock}}, nil, nil)
+	wsURL := startWSServer(t, mgr)
+	tab := dialWS(t, wsURL)
+	if m := readWS(t, tab); m["type"] != "agents" {
+		t.Fatalf("first frame %v", m)
+	}
+	writeWS(t, tab, map[string]any{"type": "authenticate", "agent": "codex", "methodId": "oauth"})
+	m := readWS(t, tab)
+	if m["type"] != "authenticated" || m["agent"] != "codex" || m["methodId"] != "oauth" || m["ok"] != false {
+		t.Fatalf("authenticated frame %v", m)
+	}
+	m = readWS(t, tab)
+	if m["type"] != "agents" {
+		t.Fatalf("agents frame %v", m)
+	}
+	agent := m["agents"].([]any)[0].(map[string]any)
+	if agent["needsSignIn"] != true {
+		t.Fatalf("sign-in reported done without a usable session: %v", agent)
+	}
+	if len(agent["authMethods"].([]any)) == 0 {
+		t.Fatalf("sign-in card lost its methods: %v", agent)
+	}
+	assertNoStoredSessions(t, store)
+}
+
+func TestTerminalSignInProbeFailsKeepsSignIn(t *testing.T) {
+	dir := shortSockDir(t)
+	sock := filepath.Join(dir, "agent.sock")
+	authSock := filepath.Join(dir, "auth.sock")
+	mock := startFakeAgent(t, sock, true)
+	mock.mu.Lock()
+	mock.newErr = &acp.RPCError{Code: -32000, Message: "Authentication required"}
+	mock.mu.Unlock()
+	startExecPTY(t, authSock)
+
+	mgr, store := newTestManager(t, []setup.RuntimeAgent{
+		{Name: "usr", Label: "Usr", SignIn: "user", Socket: sock, AuthSocket: authSock},
+	}, nil, nil)
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /acp/ws", mgr.ServeWS)
+	mux.HandleFunc("GET /auth/{agent}/terminal", mgr.ServeAuthTerminal)
+	srv := httptest.NewServer(mux)
+	t.Cleanup(srv.Close)
+	base := "ws" + strings.TrimPrefix(srv.URL, "http")
+
+	acpWS := dialWS(t, base+"/acp/ws")
+	if m := readWS(t, acpWS); m["type"] != "agents" {
+		t.Fatalf("first frame %v", m)
+	}
+	term, _, err := websocket.Dial(t.Context(), base+"/auth/usr/terminal?method=cli", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var out strings.Builder
+	for {
+		_, data, err := term.Read(t.Context())
+		if err != nil {
+			break
+		}
+		out.Write(data)
+	}
+	_ = term.CloseNow()
+	if !strings.Contains(out.String(), "__SIGNED_IN_claudeai__") {
+		t.Fatalf("sign-in terminal output %q", out.String())
+	}
+
+	m := readWS(t, acpWS)
+	if m["type"] != "authenticated" || m["agent"] != "usr" || m["methodId"] != "cli" || m["ok"] != false {
+		t.Fatalf("authenticated frame %v", m)
+	}
+	m = readWS(t, acpWS)
+	if m["type"] != "agents" {
+		t.Fatalf("agents frame %v", m)
+	}
+	agent := m["agents"].([]any)[0].(map[string]any)
+	if agent["needsSignIn"] != true {
+		t.Fatalf("terminal sign-in reported done without a usable session: %v", agent)
+	}
+	if len(agent["authMethods"].([]any)) == 0 {
+		t.Fatalf("sign-in card lost its methods: %v", agent)
+	}
+	assertNoStoredSessions(t, store)
 }
 
 func TestURLElicitationDuringAuthenticate(t *testing.T) {
