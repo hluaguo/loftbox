@@ -32,6 +32,7 @@ let
     spec = cfg.agents.${name};
   }) agentNames;
   agentSockets = map (n: "loft-agent-${n}.socket") agentNames;
+  authSockets = map (n: "loft-auth-${n}.socket") agentNames;
 
   agentModule = types.submodule {
     options = {
@@ -99,13 +100,76 @@ let
     "RestartSec"
   ];
 
-  agentExecStart =
+  agentArgv =
     a:
     let
       bin = builtins.head a.command;
       exe = if lib.hasPrefix "/" bin then bin else "${a.package}/bin/${bin}";
     in
-    lib.escapeShellArgs ([ exe ] ++ builtins.tail a.command);
+    [ exe ] ++ builtins.tail a.command;
+
+  agentExecStart = a: lib.escapeShellArgs (agentArgv a);
+
+  agentSocketUnit = description: name: listen: {
+    inherit description;
+    wantedBy = [ "multi-user.target" ];
+    conflicts = [ "shutdown.target" ];
+    requires = [ "loft-setup.service" ];
+    after = [ "loft-setup.service" ];
+    before = [
+      "loftd.service"
+      "shutdown.target"
+    ];
+    unitConfig = {
+      DefaultDependencies = false;
+      ConditionPathExists = "${run}/agents/${name}.env";
+    };
+    socketConfig = {
+      ListenStream = listen;
+      Accept = true;
+      SocketUser = "loftd";
+      SocketGroup = "loftd";
+      SocketMode = "0600";
+    };
+  };
+
+  agentServiceUnit = e: description: execStart: {
+    inherit description;
+    requires = [ "loft-setup.service" ];
+    after = [ "loft-setup.service" ];
+    path = [
+      e.spec.package
+      loftPkgs.loftd
+      pkgs.bash
+      pkgs.coreutils
+      pkgs.findutils
+      pkgs.gnugrep
+      pkgs.gnused
+    ]
+    ++ cfg.packages;
+    serviceConfig = socketConfined // {
+      User = "agent-${e.name}";
+      Group = "agent-${e.name}";
+      SupplementaryGroups = [ "loftws" ];
+      UMask = "0007";
+      EnvironmentFile = "${run}/agents/${e.name}.env";
+      WorkingDirectory = "${state}/workspace";
+      StandardInput = "socket";
+      StandardOutput = "socket";
+      StandardError = "journal";
+      ExecStart = execStart;
+      ReadWritePaths = [
+        "${state}/workspace"
+        "${state}/agents/${e.name}"
+      ];
+      InaccessiblePaths = [
+        "/etc/loft"
+        "-${desktopRun}"
+        "${state}/sessions"
+        "${state}/terminal"
+      ];
+    };
+  };
 
   desktopUnit =
     {
@@ -228,7 +292,11 @@ in
       {
         assertion = lib.all (
           name: (config.systemd.sockets.${name}.unitConfig.DefaultDependencies or true) == false
-        ) ([ "loft-terminal" ] ++ map (name: "loft-agent-${name}") agentNames);
+        ) (
+          [ "loft-terminal" ]
+          ++ map (name: "loft-agent-${name}") agentNames
+          ++ map (name: "loft-auth-${name}") agentNames
+        );
         message = "Guest agent and terminal sockets must disable DefaultDependencies so they do not cycle with loft-setup.service through sockets.target.";
       }
     ];
@@ -413,31 +481,16 @@ in
         };
       }
       // lib.listToAttrs (
-        map (name: {
-          name = "loft-agent-${name}";
-          value = {
-            description = "Loftbox ACP socket for ${name}";
-            wantedBy = [ "multi-user.target" ];
-            conflicts = [ "shutdown.target" ];
-            requires = [ "loft-setup.service" ];
-            after = [ "loft-setup.service" ];
-            before = [
-              "loftd.service"
-              "shutdown.target"
-            ];
-            unitConfig = {
-              DefaultDependencies = false;
-              ConditionPathExists = "${run}/agents/${name}.env";
-            };
-            socketConfig = {
-              ListenStream = "${run}/agents/${name}.sock";
-              Accept = true;
-              SocketUser = "loftd";
-              SocketGroup = "loftd";
-              SocketMode = "0600";
-            };
-          };
-        }) agentNames
+        lib.concatMap (name: [
+          {
+            name = "loft-agent-${name}";
+            value = agentSocketUnit "Loftbox ACP socket for ${name}" name "${run}/agents/${name}.sock";
+          }
+          {
+            name = "loft-auth-${name}";
+            value = agentSocketUnit "Loftbox sign-in terminal socket for ${name}" name "${run}/auth/${name}.sock";
+          }
+        ]) agentNames
       );
 
     systemd.services =
@@ -451,7 +504,8 @@ in
             "loft-desktop.service"
             "loft-terminal.socket"
           ]
-          ++ agentSockets;
+          ++ agentSockets
+          ++ authSockets;
           unitConfig.RequiresMountsFor = [
             "/etc/loft"
             state
@@ -466,14 +520,15 @@ in
         loftd = {
           description = "Loftbox guest daemon";
           wantedBy = [ "multi-user.target" ];
-          wants = [ "loft-terminal.socket" ] ++ agentSockets;
+          wants = [ "loft-terminal.socket" ] ++ agentSockets ++ authSockets;
           requires = [ "loft-setup.service" ];
           after = [
             "loft-setup.service"
             "systemd-networkd.service"
             "loft-terminal.socket"
           ]
-          ++ agentSockets;
+          ++ agentSockets
+          ++ authSockets;
           serviceConfig = confined // {
             RestrictSUIDSGID = false;
             User = "loftd";
@@ -612,46 +667,26 @@ in
         };
       }
       // lib.listToAttrs (
-        map (e: {
-          name = "loft-agent-${e.name}@";
-          value = {
-            description = "Loftbox ACP agent (${e.name})";
-            requires = [ "loft-setup.service" ];
-            after = [ "loft-setup.service" ];
-            path = [
-              e.spec.package
-              loftPkgs.loftd
-              pkgs.bash
-              pkgs.coreutils
-              pkgs.findutils
-              pkgs.gnugrep
-              pkgs.gnused
-            ]
-            ++ cfg.packages;
-            serviceConfig = socketConfined // {
-              User = "agent-${e.name}";
-              Group = "agent-${e.name}";
-              SupplementaryGroups = [ "loftws" ];
-              UMask = "0007";
-              EnvironmentFile = "${run}/agents/${e.name}.env";
-              WorkingDirectory = "${state}/workspace";
-              StandardInput = "socket";
-              StandardOutput = "socket";
-              StandardError = "journal";
-              ExecStart = agentExecStart e.spec;
-              ReadWritePaths = [
-                "${state}/workspace"
-                "${state}/agents/${e.name}"
-              ];
-              InaccessiblePaths = [
-                "/etc/loft"
-                "-${desktopRun}"
-                "${state}/sessions"
-                "${state}/terminal"
-              ];
-            };
-          };
-        }) agentEntries
+        lib.concatMap (e: [
+          {
+            name = "loft-agent-${e.name}@";
+            value = agentServiceUnit e "Loftbox ACP agent (${e.name})" (agentExecStart e.spec);
+          }
+          {
+            name = "loft-auth-${e.name}@";
+            value = agentServiceUnit e "Loftbox sign-in terminal (${e.name})" (
+              lib.escapeShellArgs (
+                [
+                  (lib.getExe' loftPkgs.loftd "loftd")
+                  "pty"
+                  "-exec"
+                  "--"
+                ]
+                ++ agentArgv e.spec
+              )
+            );
+          }
+        ]) agentEntries
       );
   };
 }
