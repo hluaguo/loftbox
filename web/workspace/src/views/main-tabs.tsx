@@ -3,11 +3,12 @@ import { Icon } from "@loftbox/shared/ui/icon"
 import type { JSX } from "@solidjs/web"
 import { Button as BaseButton } from "@ui-sdk/solid/button"
 import { Tabs, TabsList, TabsPanel, TabsTab } from "@ui-sdk/solid/tabs"
-import { For } from "solid-js"
+import { For, Show } from "solid-js"
 import { type CiteSelection, FilePreview } from "./file-preview.tsx"
 import { fileFormat, fileName } from "./format.ts"
 
 export const TASK_TAB = "task"
+export const VIEW_TAB = "view"
 
 const tabClass =
   "relative inline-flex h-full max-w-56 items-center gap-1.5 ps-3 text-[13px] font-medium text-ink-muted transition-colors hover:text-ink data-selected:text-ink after:absolute after:inset-x-0 after:bottom-0 after:h-0.5 after:bg-transparent data-selected:after:bg-ink motion-reduce:transition-none"
@@ -21,6 +22,7 @@ export function MainTabs(props: {
   onShowInFiles: (path: string) => void
   actions: JSX.Element
   task: JSX.Element
+  view?: { readonly label: string; readonly body: JSX.Element } | undefined
   leading?: JSX.Element
   onAskToRevise?: (path: string) => void
   onCite?: (cite: CiteSelection) => void
@@ -68,12 +70,26 @@ export function MainTabs(props: {
               </div>
             )}
           </For>
+          <Show when={props.view}>
+            {(view) => (
+              <TabsTab value={VIEW_TAB} class={cls(tabClass, "pe-3")}>
+                <span class="truncate">{view().label}</span>
+              </TabsTab>
+            )}
+          </Show>
         </TabsList>
         <div class="flex shrink-0 items-center gap-2">{props.actions}</div>
       </header>
       <TabsPanel value={TASK_TAB} keepMounted class="hidden min-h-0 flex-1 flex-col data-selected:flex">
         {props.task}
       </TabsPanel>
+      <Show when={props.view}>
+        {(view) => (
+          <TabsPanel value={VIEW_TAB} class="hidden min-h-0 flex-1 flex-col data-selected:flex">
+            {view().body}
+          </TabsPanel>
+        )}
+      </Show>
       <For each={props.files}>
         {(path) => (
           <TabsPanel

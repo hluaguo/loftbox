@@ -65,6 +65,11 @@ function renderWith(sessions: AcpChannel, overrides: Partial<Loftd> = {}) {
   ))
 }
 
+async function openSettings() {
+  fireEvent.click(await screen.findByRole("button", { name: "Settings" }))
+  await screen.findByRole("heading", { name: "Settings" })
+}
+
 test("terminal output loses escape sequences but keeps text and links", () => {
   const raw = `${ESC}[1mOpen${ESC}[0m ${ESC}]8;;https://claude.ai/x${ESC}\\link${ESC}]8;;${ESC}\\ https://claude.ai/oauth?code=1\r\nPaste code: `
   expect(plainTerminalText(raw)).toBe("Open link https://claude.ai/oauth?code=1\nPaste code: ")
@@ -76,17 +81,18 @@ test("sign-in methods hide gateway and API-key methods and the browser flow next
   expect(signInMethods({ ...codex, authMethods: [{ id: "chat-gpt", name: "ChatGPT" }] }).map((m) => m.id)).toEqual(["chat-gpt"])
 })
 
-test("device-code sign-in shows the link, answers it, and clears the card", async () => {
+test("device-code sign-in shows the link, answers it, and reports signed in", async () => {
   const { api, sent, emit } = channel()
   renderWith(api)
   emit({ type: "agents", defaultAgent: "codex", agents: [codex] })
+  await openSettings()
 
   const card = await screen.findByRole("region", { name: "Sign in to Codex" })
   expect(card.textContent).toContain("uses your own account")
   expect(screen.queryByRole("button", { name: "API Key" })).toBeNull()
   fireEvent.click(screen.getByRole("button", { name: "ChatGPT (device code)" }))
   expect(sent).toContainEqual({ type: "authenticate", agent: "codex", methodId: "chat-gpt-device-code" })
-  await screen.findByText("Signing in…")
+  await waitFor(() => expect(screen.getAllByText("Signing in…").length).toBeGreaterThan(0))
 
   emit({ type: "elicitation", agent: "codex", requestId: "r1", message: "Sign in to ChatGPT and enter this code: ABCD-1234", url: "https://auth.openai.com/codex/device" })
   await screen.findByText(/ABCD-1234/)
@@ -101,13 +107,15 @@ test("device-code sign-in shows the link, answers it, and clears the card", asyn
   emit({ type: "elicitation.done", agent: "codex", requestId: "r1" })
   emit({ type: "authenticated", agent: "codex", methodId: "chat-gpt-device-code", ok: true })
   emit({ type: "agents", defaultAgent: "codex", agents: [{ ...codex, needsSignIn: false }] })
-  await waitFor(() => expect(screen.queryByRole("region", { name: "Sign in to Codex" })).toBeNull())
+  await waitFor(() => expect(screen.getByText("Signed in")).toBeTruthy())
+  expect(screen.getByRole("button", { name: "ChatGPT (device code)" })).toBeTruthy()
 })
 
 test("a failed sign-in says so and offers the methods again", async () => {
   const { api, emit } = channel()
   renderWith(api)
   emit({ type: "agents", defaultAgent: "codex", agents: [codex] })
+  await openSettings()
   fireEvent.click(await screen.findByRole("button", { name: "ChatGPT (device code)" }))
   emit({ type: "error", agent: "codex", message: "authenticate codex: login timed out" })
   await screen.findByText("authenticate codex: login timed out")
@@ -126,6 +134,7 @@ test("a terminal method opens the sign-in terminal for that agent and method", a
   })
   renderWith(api, { signIn: { terminal } })
   emit({ type: "agents", defaultAgent: "claude", agents: [claude] })
+  await openSettings()
   fireEvent.click(await screen.findByRole("button", { name: "Claude Subscription" }))
   await waitFor(() => expect(opened).toEqual(["/auth/claude/terminal?method=claude-ai-login"]))
   const link = await screen.findByRole("link", { name: "https://claude.ai/oauth/authorize?x=1" })

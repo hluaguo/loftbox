@@ -79,6 +79,7 @@ test("a browser without the key offers to sign in again, which resets the vault"
     </LoftdContext>
   ))
   emit({ type: "agents", defaultAgent: "claude", agents: [{ ...claude, vault: "locked" }] })
+  fireEvent.click(await screen.findByRole("button", { name: "Settings" }))
   const card = await screen.findByRole("region", { name: "Sign in to Claude Code" })
   expect(card.textContent).toContain("This browser doesn't have your Claude Code sign-in")
   expect(screen.queryByRole("button", { name: "Claude Subscription" })).toBeNull()
@@ -86,7 +87,7 @@ test("a browser without the key offers to sign in again, which resets the vault"
   fireEvent.click(screen.getByRole("button", { name: "Sign in again" }))
   fireEvent.click(await screen.findByRole("button", { name: "Reset and sign in" }))
   await waitFor(() => expect(vaultMessages(sent).map((m) => m.type)).toEqual(["vault.reset"]))
-  await screen.findByText("Signing in…")
+  await waitFor(() => expect(screen.getAllByText("Signing in…").length).toBeGreaterThan(0))
 
   emit({ type: "vault", agent: "claude", ok: true })
   emit({ type: "agents", defaultAgent: "claude", agents: [{ ...claude, vault: "open", needsSignIn: true }] })

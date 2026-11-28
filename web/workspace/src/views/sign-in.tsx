@@ -139,7 +139,7 @@ function LinkPrompt(props: { prompt: SignInPrompt; onAnswer: (action: Elicitatio
   )
 }
 
-export function SignInCard(props: {
+export type SignInCardProps = {
   agent: AgentInfo
   state: SignInState | undefined
   vault?: VaultView | undefined
@@ -148,7 +148,13 @@ export function SignInCard(props: {
   onMethod: (methodId: string) => void
   onTerminal: () => void
   onAnswer: (requestId: string, action: ElicitationAction) => void
-}) {
+}
+
+export function accountBlurb(label: string): string {
+  return `${label} uses your own account, not your workspace's. You sign in on the provider's own page, and the sign-in stays inside your workspace.`
+}
+
+export function SignInCardBody(props: SignInCardProps) {
   const { signIn } = useLoftd()
   const [terminal, setTerminal] = createSignal<TerminalView | null>(null)
   const [confirming, setConfirming] = createSignal(false)
@@ -185,18 +191,7 @@ export function SignInCard(props: {
     props.onTerminal()
   }
   return (
-    <section aria-label={`Sign in to ${props.agent.label}`} class="flex flex-col gap-3 rounded-xl border border-line-strong bg-raised p-4">
-      <div class="flex items-start gap-3">
-        <span class="grid size-8 shrink-0 place-items-center rounded-lg bg-accent-soft text-accent-ink">
-          <Icon name="lock" />
-        </span>
-        <div class="flex min-w-0 flex-1 flex-col gap-0.5">
-          <h2 class="text-[13px] font-medium text-ink">Sign in to {props.agent.label}</h2>
-          <p class="text-xs/5 text-ink-muted">
-            {props.agent.label} uses your own account, not your workspace's. You sign in on the provider's own page, and the sign-in stays inside your workspace.
-          </p>
-        </div>
-      </div>
+    <>
       <Show when={props.state?.error}>{(error) => <ErrorNotice message={error()} />}</Show>
       <For each={props.prompts}>{(prompt) => <LinkPrompt prompt={prompt} onAnswer={(action) => props.onAnswer(prompt.requestId, action)} />}</For>
       <Show when={terminal()}>{(view) => <SignInTerminal view={view()} />}</Show>
@@ -254,6 +249,23 @@ export function SignInCard(props: {
           Signing in…
         </span>
       </Show>
+    </>
+  )
+}
+
+export function SignInCard(props: SignInCardProps) {
+  return (
+    <section aria-label={`Sign in to ${props.agent.label}`} class="flex flex-col gap-3 rounded-xl border border-line-strong bg-raised p-4">
+      <div class="flex items-start gap-3">
+        <span class="grid size-8 shrink-0 place-items-center rounded-lg bg-accent-soft text-accent-ink">
+          <Icon name="lock" />
+        </span>
+        <div class="flex min-w-0 flex-1 flex-col gap-0.5">
+          <h2 class="text-[13px] font-medium text-ink">Sign in to {props.agent.label}</h2>
+          <p class="text-xs/5 text-ink-muted">{accountBlurb(props.agent.label)}</p>
+        </div>
+      </div>
+      <SignInCardBody {...props} />
     </section>
   )
 }

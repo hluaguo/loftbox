@@ -4,21 +4,23 @@ import { stubsOf } from "@loftbox/shared/stub"
 import { Badge } from "@loftbox/shared/ui/badge"
 import { Button, IconButton } from "@loftbox/shared/ui/button"
 import { cls } from "@loftbox/shared/ui/cls"
-import { Spinner } from "@loftbox/shared/ui/icon"
+import { Icon, Spinner } from "@loftbox/shared/ui/icon"
 import { useWorkspaceLayout } from "@loftbox/shared/ui/layout"
 import { SplitView } from "@loftbox/shared/ui/split"
 import { StubNotice } from "@loftbox/shared/ui/stub-notice"
+import { Button as BaseButton } from "@ui-sdk/solid/button"
 import { createMemo, createSignal, createStore, Show } from "solid-js"
 import { useLoftd } from "./loftd-context.ts"
 import { needsYouReason, statusOf, vaultNeedsYou } from "./state/workspace.ts"
 import { createWorkspace, pendingPermission, type Prompt, type TimelineItem } from "./state/workspace.ts"
 import { savedFiles, type WorkItem } from "./views/activity.tsx"
+import { Connectors } from "./views/connectors.tsx"
 import { Conversation, type Draft, emptyDraft, Welcome } from "./views/conversation.tsx"
 import type { CiteSelection } from "./views/file-preview.tsx"
 import { type SideTab, SidePane } from "./views/side-pane.tsx"
-import { MainTabs, TASK_TAB } from "./views/main-tabs.tsx"
-import { Sidebar } from "./views/sidebar.tsx"
-import { SignInCard } from "./views/sign-in.tsx"
+import { MainTabs, TASK_TAB, VIEW_TAB } from "./views/main-tabs.tsx"
+import { Settings } from "./views/settings.tsx"
+import { Sidebar, type WorkspaceDestination } from "./views/sidebar.tsx"
 
 const NEW_TASK = "new"
 const DRAFTS_KEY = "loftbox:drafts:v1"
@@ -90,7 +92,10 @@ export function App() {
   const [status, setStatus] = createSignal<WorkspaceStatus | null>(null)
   const [draftAgent, setDraftAgent] = createSignal<string | null>(null)
   const [drafts, setDrafts] = createSignal<Record<string, Draft>>(readDrafts())
+  const [view, setView] = createSignal<WorkspaceDestination | null>(null)
+  const [viewAgent, setViewAgent] = createSignal<string | null>(null)
   let tasksButton: HTMLButtonElement | undefined
+  let viewOpener: HTMLElement | undefined
   let composerElement: HTMLTextAreaElement | undefined
   const pollStatus = async () => {
     const next = await loftd.status.get()
@@ -107,11 +112,36 @@ export function App() {
     tasksButton?.focus()
   }
   const closeSide = () => toggleSide(false)
+  const closeView = (restoreFocus: boolean) => {
+    if (!view()) return
+    setView(null)
+    setViewAgent(null)
+    if (!restoreFocus) {
+      viewOpener = undefined
+      return
+    }
+    const target = viewOpener?.isConnected ? viewOpener : tasksButton
+    viewOpener = undefined
+    queueMicrotask(() => target?.focus())
+  }
+  const openView = (destination: WorkspaceDestination, agent: string | null, opener?: HTMLElement) => {
+    if (opener) viewOpener = opener
+    setViewAgent(agent)
+    setView(destination)
+    if (drawerOpen()) setDrawerOpen(false)
+  }
+  const openTask = (id: string) => {
+    closeView(false)
+    workspace.open(id)
+  }
 
   useDocumentEvent("keydown", (event) => {
     if (event.key !== "Escape") return
     if (drawerOpen()) closeDrawer()
     else if (sideOpen() && layout().sideMode === "sheet") closeSide()
+    else if (view()) queueMicrotask(() => {
+      if (!event.defaultPrevented) closeView(true)
+    })
   })
 
   const defaultAgent = () => state.agents.find((a) => a.default) ?? state.agents[0]
@@ -222,17 +252,15 @@ export function App() {
     <>
       <Show when={signInAgent()}>
         {(agent) => (
-          <div class="mx-auto w-full max-w-2xl shrink-0 px-6 pt-6">
-            <SignInCard
-              agent={agent()}
-              state={state.signIn[agent().name]}
-              vault={state.vaults[agent().name]}
-              onSignInAgain={() => void workspace.signInAgain(agent().name)}
-              prompts={state.signInPrompts.filter((prompt) => prompt.agent === agent().name)}
-              onMethod={(methodId) => workspace.signIn(agent().name, methodId)}
-              onTerminal={() => workspace.signInTerminalStarted(agent().name)}
-              onAnswer={(requestId, action) => workspace.answerSignIn(requestId, action)}
-            />
+          <div class="mx-auto flex w-full max-w-2xl shrink-0 items-center gap-3 px-6 pt-6 text-xs text-ink-muted">
+            <Icon name="lock" class="size-3.5 text-ink-subtle" />
+            <p class="min-w-0 flex-1 truncate">Sign in to {agent().label} to continue</p>
+            <BaseButton
+              class="ui-button-frame ui-btn-secondary inline-flex h-6 items-center rounded-full px-2.5 text-xs font-medium select-none"
+              onClick={(event) => openView("settings", agent().name, event.currentTarget)}
+            >
+              Sign in
+            </BaseButton>
           </div>
         )}
       </Show>
@@ -324,19 +352,45 @@ export function App() {
     </span>
   )
 
+  const viewTab = () => {
+    const destination = view()
+    if (destination === "connectors") return { label: "Connectors", body: <Connectors /> }
+    if (destination === "settings")
+      return {
+        label: "Settings",
+        body: (
+          <Settings
+            agents={state.agents}
+            signIn={state.signIn}
+            vaults={state.vaults}
+            prompts={state.signInPrompts}
+            agent={viewAgent()}
+            onSignInAgain={(agent) => void workspace.signInAgain(agent)}
+            onMethod={(agent, methodId) => workspace.signIn(agent, methodId)}
+            onTerminal={(agent) => workspace.signInTerminalStarted(agent)}
+            onAnswer={(requestId, action) => workspace.answerSignIn(requestId, action)}
+          />
+        ),
+      }
+    return undefined
+  }
+
   const main = (
     <div class="flex min-h-0 min-w-0 flex-1 flex-col bg-surface">
       {banner}
       <MainTabs
         title={active()?.title ?? "New task"}
         files={taskTabs().files}
-        active={taskTabs().active}
+        active={view() ? VIEW_TAB : taskTabs().active}
+        view={viewTab()}
         leading={layout().railMode === "drawer" ? drawerLeading : undefined}
-        onActive={(tab) =>
+        onActive={(tab) => {
+          if (tab === VIEW_TAB) return
+          closeView(false)
           updateTabs((current) => {
             current.active = tab
           })
-        }
+        }}
         onClose={closeFile}
         onShowInFiles={showInFiles}
         onAskToRevise={askToRevise}
@@ -361,8 +415,9 @@ export function App() {
     <Sidebar
       agents={state.agents}
       sessions={state.sessions}
-      activeId={state.activeId}
-      drafting={state.activeId === null}
+      activeId={view() ? null : state.activeId}
+      drafting={view() === null && state.activeId === null}
+      view={view()}
       status={status()}
       phase={state.phase}
       statusOf={(session) => statusOf(state, session)}
@@ -371,8 +426,10 @@ export function App() {
       onOpen={onOpen}
       onSettle={(id) => workspace.settle(id)}
       onUnsettle={(id) => workspace.unsettle(id)}
+      onOpenView={(destination, opener) => openView(destination, null, opener)}
       onReconnect={() => workspace.reconnect()}
       onNew={(agent) => {
+        closeView(false)
         setDraftAgent(agent)
         workspace.clear()
       }}
@@ -418,12 +475,12 @@ export function App() {
 
   return (
     <div class="flex h-full bg-canvas">
-      <Show when={layout().railMode === "inline"}>{sidebar((id) => workspace.open(id))}</Show>
+      <Show when={layout().railMode === "inline"}>{sidebar(openTask)}</Show>
       <Show when={layout().railMode === "drawer" && drawerOpen()}>
         <button type="button" aria-label="Close tasks" class="fixed inset-0 z-30 bg-scrim" onClick={() => closeDrawer()} />
         <div class="fixed inset-y-0 start-0 z-40 flex w-64 flex-col border-e border-line bg-sunken">
           {sidebar((id) => {
-            workspace.open(id)
+            openTask(id)
             closeDrawer()
           })}
         </div>

@@ -1,5 +1,5 @@
-import type { AgentInfo, ConnectionPhase, SessionSummary, WorkspaceStatus } from "@loftbox/shared/api"
-import { useDelayedValue, useNow } from "@loftbox/shared/effects"
+import type { AgentInfo, ConnectionPhase, Connector, SessionSummary, WorkspaceStatus } from "@loftbox/shared/api"
+import { useDelayedValue, useNow, useSubscription } from "@loftbox/shared/effects"
 import { StatusDot } from "@loftbox/shared/ui/badge"
 import { cls } from "@loftbox/shared/ui/cls"
 import { Icon, Spinner } from "@loftbox/shared/ui/icon"
@@ -9,8 +9,11 @@ import { Collapsible, CollapsiblePanel, CollapsibleTrigger } from "@ui-sdk/solid
 import { Input } from "@ui-sdk/solid/input"
 import { Popover, PopoverContent, PopoverTitle, PopoverTrigger } from "@ui-sdk/solid/popover"
 import { createMemo, createSignal, For, Match, Show, Switch } from "solid-js"
+import { useLoftd } from "../loftd-context.ts"
 import { foldNeedsYou, type TaskStatus } from "../state/attention.ts"
 import { formatBytes, formatDuration, relativeTime } from "./format.ts"
+
+export type WorkspaceDestination = "settings" | "connectors"
 
 function StatusSlot(props: { status: TaskStatus }) {
   return (
@@ -167,18 +170,19 @@ function SettledSection(props: { sessions: readonly SessionSummary[]; row: (sess
 
 type FooterState = "ready" | "starting" | "reconnecting" | "offline"
 
-function WorkspaceFooter(props: { status: WorkspaceStatus | null; phase: ConnectionPhase; onReconnect?: () => void }) {
+function WorkspaceFooter(props: { status: WorkspaceStatus | null; phase: ConnectionPhase; onReconnect?: () => void; onOpenSettings: (opener: HTMLElement) => void }) {
   const source = (): FooterState =>
     props.phase === "offline" ? "offline" : props.phase === "reconnecting" ? "reconnecting" : props.status?.ready ? "ready" : "starting"
   const shown = useDelayedValue(source, (state) => state === "ready", 400, 400)
   const label = () =>
     shown() === "offline" ? "Offline" : shown() === "reconnecting" ? "Reconnecting…" : shown() === "starting" ? "Starting workspace…" : "Workspace"
   return (
-    <Popover>
-      <PopoverTrigger
-        aria-label="Workspace details"
-        class="flex h-10 w-full items-center gap-2 border-t border-line px-4 text-start text-xs text-ink-muted transition-colors hover:bg-hover hover:text-ink motion-reduce:transition-none"
-      >
+    <div class="flex h-10 shrink-0 items-center gap-1 border-t border-line px-2">
+      <Popover>
+        <PopoverTrigger
+          aria-label="Workspace details"
+          class="flex h-8 min-w-0 flex-1 items-center gap-2 rounded-lg px-2 text-start text-xs text-ink-muted transition-colors hover:bg-hover hover:text-ink motion-reduce:transition-none"
+        >
         <Switch fallback={<Icon name="monitor" class="size-3.5" />}>
           <Match when={shown() === "starting"}>
             <StatusDot tone="warning" pulse />
@@ -191,41 +195,49 @@ function WorkspaceFooter(props: { status: WorkspaceStatus | null; phase: Connect
           </Match>
         </Switch>
         <span class="truncate">{label()}</span>
-      </PopoverTrigger>
-      <PopoverContent side="top" align="start" sideOffset={6} class="w-72 rounded-xl border border-line bg-raised p-4 text-ink shadow-pop">
-        <PopoverTitle class="text-sm font-semibold">Your workspace</PopoverTitle>
-        <Show
-          when={props.status}
-          fallback={<p class="mt-1 text-xs text-ink-muted">Starting up. You can start typing; your message sends once it's ready.</p>}
-        >
-          {(status) => (
-            <dl class="mt-3 grid grid-cols-[auto_1fr] gap-x-4 gap-y-2 text-xs">
-              <dt class="text-ink-subtle">Status</dt>
-              <dd class="flex items-center gap-1.5 text-ink">
-                <StatusDot tone={props.phase === "offline" ? "danger" : status().ready ? "success" : "warning"} />
-                {props.phase === "offline" ? "Offline" : status().ready ? (status().busy ? "Working" : "Ready") : "Starting"}
-              </dd>
-              <dt class="text-ink-subtle">Browser</dt>
-              <dd class="text-ink">{status().desktop.ok ? "Available" : "Unavailable"}</dd>
-              <dt class="text-ink-subtle">Storage</dt>
-              <dd class="text-ink tabular-nums">
-                {formatBytes(status().disk.usedBytes)} of {formatBytes(status().disk.totalBytes)} used
-              </dd>
-            </dl>
-          )}
-        </Show>
-        <p class="mt-3 text-xs text-ink-muted">Your work runs in your workspace — you can close this tab and it keeps going.</p>
-        <p class="mt-1 text-xs text-ink-subtle">Files and the browser stay here between visits.</p>
-        <Show when={props.phase === "offline" && props.onReconnect}>
-          <BaseButton
-            onClick={() => props.onReconnect?.()}
-            class="ui-button-frame ui-btn-secondary mt-3 inline-flex h-6 items-center rounded-full px-2.5 text-xs font-medium select-none"
+        </PopoverTrigger>
+        <PopoverContent side="top" align="start" sideOffset={6} class="w-72 rounded-xl border border-line bg-raised p-4 text-ink shadow-pop">
+          <PopoverTitle class="text-sm font-semibold">Your workspace</PopoverTitle>
+          <Show
+            when={props.status}
+            fallback={<p class="mt-1 text-xs text-ink-muted">Starting up. You can start typing; your message sends once it's ready.</p>}
           >
-            Reconnect
-          </BaseButton>
-        </Show>
-      </PopoverContent>
-    </Popover>
+            {(status) => (
+              <dl class="mt-3 grid grid-cols-[auto_1fr] gap-x-4 gap-y-2 text-xs">
+                <dt class="text-ink-subtle">Status</dt>
+                <dd class="flex items-center gap-1.5 text-ink">
+                  <StatusDot tone={props.phase === "offline" ? "danger" : status().ready ? "success" : "warning"} />
+                  {props.phase === "offline" ? "Offline" : status().ready ? (status().busy ? "Working" : "Ready") : "Starting"}
+                </dd>
+                <dt class="text-ink-subtle">Browser</dt>
+                <dd class="text-ink">{status().desktop.ok ? "Available" : "Unavailable"}</dd>
+                <dt class="text-ink-subtle">Storage</dt>
+                <dd class="text-ink tabular-nums">
+                  {formatBytes(status().disk.usedBytes)} of {formatBytes(status().disk.totalBytes)} used
+                </dd>
+              </dl>
+            )}
+          </Show>
+          <p class="mt-3 text-xs text-ink-muted">Your work runs in your workspace — you can close this tab and it keeps going.</p>
+          <p class="mt-1 text-xs text-ink-subtle">Files and the browser stay here between visits.</p>
+          <Show when={props.phase === "offline" && props.onReconnect}>
+            <BaseButton
+              onClick={() => props.onReconnect?.()}
+              class="ui-button-frame ui-btn-secondary mt-3 inline-flex h-6 items-center rounded-full px-2.5 text-xs font-medium select-none"
+            >
+              Reconnect
+            </BaseButton>
+          </Show>
+        </PopoverContent>
+      </Popover>
+      <BaseButton
+        aria-label="Settings"
+        class="ui-button-frame ui-btn-ghost inline-flex size-7 items-center justify-center rounded-full"
+        onClick={(event) => props.onOpenSettings(event.currentTarget)}
+      >
+        <Icon name="settings" />
+      </BaseButton>
+    </div>
   )
 }
 
@@ -234,6 +246,7 @@ export function Sidebar(props: {
   sessions: readonly SessionSummary[]
   activeId: string | null
   drafting: boolean
+  view: WorkspaceDestination | null
   status: WorkspaceStatus | null
   phase: ConnectionPhase
   statusOf: (session: SessionSummary) => TaskStatus
@@ -243,8 +256,17 @@ export function Sidebar(props: {
   onNew: (agent: string | null) => void
   onSettle: (id: string) => void
   onUnsettle: (id: string) => void
+  onOpenView: (destination: WorkspaceDestination, opener: HTMLElement) => void
   onReconnect?: () => void
 }) {
+  const { connectors } = useLoftd()
+  const [catalog, setCatalog] = createSignal<readonly Connector[]>([])
+  const refreshCatalog = () => {
+    void connectors.list().then(setCatalog)
+  }
+  refreshCatalog()
+  useSubscription(() => connectors.subscribe(refreshCatalog))
+  const connectedCount = () => catalog().filter((connector) => connector.state === "connected").length
   const [query, setQuery] = createSignal("")
   const now = useNow(1000)
   const defaultAgent = () => props.agents.find((a) => a.default) ?? props.agents[0]
@@ -319,7 +341,28 @@ export function Sidebar(props: {
           <p class="px-2.5 pt-4 text-xs text-ink-subtle">No tasks match "{query().trim()}".</p>
         </Show>
       </div>
-      <WorkspaceFooter status={props.status} phase={props.phase} onReconnect={props.onReconnect} />
+      <nav aria-label="Workspace" class="flex flex-col gap-px border-t border-line px-2 pt-2">
+        <BaseButton
+          aria-current={props.view === "connectors" ? "page" : undefined}
+          onClick={(event) => props.onOpenView("connectors", event.currentTarget)}
+          class={cls(
+            "flex h-8 w-full items-center gap-2 rounded-lg px-2 text-[13px] font-medium transition-colors motion-reduce:transition-none",
+            props.view === "connectors" ? "bg-hover text-ink" : "text-ink-muted hover:bg-hover hover:text-ink",
+          )}
+        >
+          <Icon name="plug" class="text-ink-subtle" />
+          <span class="min-w-0 flex-1 truncate">Connectors</span>
+          <span class="shrink-0 text-xs text-ink-subtle tabular-nums">
+            {connectedCount()}/{catalog().length}
+          </span>
+        </BaseButton>
+      </nav>
+      <WorkspaceFooter
+        status={props.status}
+        phase={props.phase}
+        onReconnect={props.onReconnect}
+        onOpenSettings={(opener) => props.onOpenView("settings", opener)}
+      />
     </nav>
   )
 }

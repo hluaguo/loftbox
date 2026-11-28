@@ -37,7 +37,7 @@ const claude: AgentInfo = {
 
 const vaultMessages = (sent: ClientMessage[]) => sent.filter((message) => message.type.startsWith("vault."))
 
-function showLostVault() {
+async function showLostVault() {
   const { api, sent, emit } = channel()
   const loftd: Loftd = { ...createTestLoftd({ delayScale: 0 }), sessions: api }
   render(() => (
@@ -46,11 +46,13 @@ function showLostVault() {
     </LoftdContext>
   ))
   emit({ type: "agents", defaultAgent: "claude", agents: [{ ...claude, vault: "locked" }] })
+  fireEvent.click(await screen.findByRole("button", { name: "Settings" }))
+  await screen.findByRole("region", { name: "Sign in to Claude Code" })
   return { sent, emit }
 }
 
 test("signing in again explains the reset before sending anything", async () => {
-  const { sent } = showLostVault()
+  const { sent } = await showLostVault()
   await screen.findByRole("button", { name: "Sign in again" })
 
   fireEvent.click(screen.getByRole("button", { name: "Sign in again" }))
@@ -66,20 +68,20 @@ test("signing in again explains the reset before sending anything", async () => 
 })
 
 test("confirming the reset sends one vault.reset with a new vault key and shows the spinner", async () => {
-  const { sent } = showLostVault()
+  const { sent } = await showLostVault()
   fireEvent.click(await screen.findByRole("button", { name: "Sign in again" }))
   fireEvent.click(await screen.findByRole("button", { name: "Reset and sign in" }))
 
   await waitFor(() => expect(vaultMessages(sent)).toHaveLength(1))
   expect(vaultMessages(sent)[0]).toMatchObject({ type: "vault.reset", agent: "claude" })
   expect(vaultMessages(sent)[0]).toHaveProperty("key", expect.stringMatching(/^[A-Za-z0-9_-]{43}$/))
-  await screen.findByText("Signing in…")
+  await waitFor(() => expect(screen.getAllByText("Signing in…").length).toBeGreaterThan(0))
   expect(screen.queryByRole("button", { name: "Reset and sign in" })).toBeNull()
   expect(vaultMessages(sent)).toHaveLength(1)
 })
 
 test("cancelling with the button or Escape sends nothing and restores Sign in again", async () => {
-  const { sent } = showLostVault()
+  const { sent } = await showLostVault()
   fireEvent.click(await screen.findByRole("button", { name: "Sign in again" }))
   fireEvent.click(await screen.findByRole("button", { name: "Cancel" }))
 

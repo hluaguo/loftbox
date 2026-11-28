@@ -277,7 +277,7 @@ test("picks another agent from the sidebar menu", async () => {
 test("a skill from the composer menu shows as a chip and sends as its command", async () => {
   renderApp()
   await openableTask(/Q3 sales summary/)
-  screen.getByRole("button", { name: "Skills and connectors" }).click()
+  screen.getByRole("button", { name: "Skills" }).click()
   const skills = await screen.findByRole("region", { name: "Skills" })
   expect(within(skills).getByText(/From your admin/)).toBeTruthy()
   within(skills).getByRole("button", { name: /Meeting notes/ }).click()
@@ -289,10 +289,9 @@ test("a skill from the composer menu shows as a chip and sends as its command", 
   expect(sent.textContent).toContain("Meeting notes")
 })
 
-test("connectors can be connected, and blocked ones ask the admin", async () => {
+test("connectors open from the rail, can be connected, and blocked ones ask the admin", async () => {
   renderApp()
-  await openableTask(/Q3 sales summary/)
-  screen.getByRole("button", { name: "Skills and connectors" }).click()
+  ;(await screen.findByRole("button", { name: /Connectors/ })).click()
   const connectors = await screen.findByRole("region", { name: "Connectors" })
   within(connectors).getByRole("button", { name: "Connect HubSpot" }).click()
   await waitFor(() => expect(within(connectors).getAllByText("Connected")).toHaveLength(2))
