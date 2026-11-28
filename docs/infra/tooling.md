@@ -7,7 +7,8 @@
 | Command | Does |
 |---|---|
 | `lint [--only go\|web]` | `loftbox-vet`, `loft-oxlint`, typecheck of `agent/`, `web/portal`, `web/admin` and `web/workspace`; `--only go` is vet only, `--only web` is oxlint and typechecks ([lint.md](lint.md)) |
-| `check [host [-real]]` | Everything in [verification.md](verification.md) |
+| `check [--fast] [host [-real]]` | Everything in [verification.md](verification.md); `--fast` stops before the pi-ai pin, gateway e2e and Nix checks |
+| `test <go package\|app>...` | run `go test -p 1` for a Go package, or `pnpm test` for `agent`, `portal`, `admin` or `workspace`; each target prints its own timing |
 | `gen prices -from <pi-ai dir> [-check]` | regenerate `gateway/prices.json`, or verify it matches the pinned pi-ai |
 | `slots [-n N]` | print the slot table (TAP name, host and guest IP, MAC, hostfwd) for N slots |
 | `up`, `status`, `ssh <cmd>`, `down` | the dev host VM ([deploy.md](deploy.md)) |
@@ -29,6 +30,15 @@ The dev shell provides Go 1.27, Node 24 and pnpm 12, which is everything the com
 - `loftdev lint` and `check` run `pnpm install --frozen-lockfile` in `agent/`, `lint/oxlint/` and each `web/` app when that package's `node_modules` is missing.
 - `loftdev lint` runs `loftbox-vet` with `GOMEMLIMIT=2GiB` and batches of 4 packages; set `LOFTDEV_VET_MEMLIMIT` (for example `512MiB`, or `off`) and `LOFTDEV_VET_BATCH` to change them. The limit is soft: see the memory section in [devex.md](devex.md).
 - `loftdev help`, `loftdev --help` and `loftdev help <command>` exit 0; `loftdev <command> --help` prints that command's purpose.
+
+## Targeted tests
+
+`loftdev test` takes one or more targets. A Go target accepts a package path with or without `./` or `loftbox/`, so `gateway`, `./gateway` and `loftbox/gateway` are the same package. An app target is `agent`, `portal`, `admin` or `workspace` (or its `web/` path). Every target runs alone with `go test -p 1` or `pnpm test`, and prints `== <target>` plus its duration and a total.
+
+```bash
+loftdev test ./gateway internal/shared/addr
+loftdev test workspace
+```
 
 ## Web apps
 

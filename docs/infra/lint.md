@@ -43,4 +43,4 @@ The exemption file is also checked here: a stale entry, a glob, a count over `bu
 
 The oxlint JS plugins reserve a large fixed address range; on a Linux box with little RAM and heuristic overcommit they panic in `oxc_allocator`. Give the process more memory or set `vm.overcommit_memory=1`.
 
-`loftbox-vet` now loads one package's syntax at a time through staticcheck's cached runner, in batches of `-batch` packages (default 4). The whole repo run peaked at 784 MB and 15.2 s; one package is 217 MB. `loftdev lint` sets `GOMEMLIMIT=2GiB` by default (`LOFTDEV_VET_MEMLIMIT` overrides it) and `LOFTDEV_VET_BATCH` sets the batch size; the soft limit is a backstop, and one full run per host stays the rule ([devex.md](devex.md)).
+`loftbox-vet` now loads one package's syntax at a time through staticcheck's cached runner, in batches of `-batch` packages (default 4). The whole repo run peaked at 938 MB and 15.2 s; one package is 217 MB. `loftdev lint` sets `GOMEMLIMIT=2GiB` by default (`LOFTDEV_VET_MEMLIMIT` overrides it) and `LOFTDEV_VET_BATCH` sets the batch size; the soft limit is a backstop, and one full run per host stays the rule ([devex.md](devex.md)).

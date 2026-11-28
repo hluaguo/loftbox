@@ -41,6 +41,8 @@ This file is the entry point: the project in one screen, the rules that bite, an
 go build -o .lab/bin/loftdev ./cmd/loftdev
 .lab/bin/loftdev lint                 # loftbox-vet, loft-oxlint, typecheck agent/, web/portal, web/admin, web/workspace; --only go|web for one half
 .lab/bin/loftdev check                # lint, rule self-tests, go test -p 1, agent and web tests, pi-ai pin, gateway e2e, nix checks
+.lab/bin/loftdev check --fast         # same through the app tests; skips pi-ai pin, gateway e2e and nix checks
+.lab/bin/loftdev test <go pkg|app>... # go test -p 1 or pnpm test for agent, portal, admin or workspace
 .lab/bin/loftdev up | status | ssh <cmd> | down   # dev host VM (nixos qemu-vm, examples/dev.nix)
 .lab/bin/loftdev gen prices -from <pi-ai dir> [-check]
 .lab/bin/loftdev init -ssh root@host -domain … -email … -google-client-id … -ssh-allow <cidr> && .lab/bin/loftdev deploy
@@ -71,6 +73,6 @@ These documents are the current agreement, not a constitution. The product will 
 - **`PrivateTmp=` hides `/tmp/.X11-unix`:** desktop X clients must not set it, because Xvnc runs `-nolisten local`.
 - **pnpm 12.9.0 is pinned in every `packageManager`**; a newer global pnpm switches to it automatically.
 - **oxlint's JS plugins panic on little RAM with heuristic overcommit**; give it memory or set `vm.overcommit_memory=1`.
-- **`loftbox-vet` holds one package's syntax at a time, not the whole tree:** 217 MB for one package and 784 MB for the whole repo at `-batch 4`, against 4 GB before batching. It runs staticcheck's cached runner per package and prints each batch boundary. `loftdev lint` also sets `GOMEMLIMIT=2GiB` (`LOFTDEV_VET_MEMLIMIT` overrides it, `LOFTDEV_VET_BATCH` sets the batch size), but the limit is soft: one full lint per host ([devex.md](docs/infra/devex.md)).
+- **`loftbox-vet` holds one package's syntax at a time, not the whole tree:** 217 MB for one package and 938 MB for the whole repo at `-batch 4`, against 4 GB before batching. It runs staticcheck's cached runner per package and prints each batch boundary. `loftdev lint` also sets `GOMEMLIMIT=2GiB` (`LOFTDEV_VET_MEMLIMIT` overrides it, `LOFTDEV_VET_BATCH` sets the batch size), but the limit is soft: one full lint per host ([devex.md](docs/infra/devex.md)).
 
 More, with the reasoning, in [`docs/architecture/`](docs/architecture/README.md) and [`docs/infra/`](docs/infra/README.md).
