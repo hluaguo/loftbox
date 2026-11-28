@@ -26,7 +26,7 @@ The socket is ACP's stdio transport with a socket in place of a pipe: same newli
 }
 ```
 
-Why: `fs/*` and `terminal/*` would make `loftd` the process performing an agent's file and shell work, outside that agent's own unit and outside the workspace boundary it already runs inside as `agent-<name>`. Agents read files and run commands themselves. `auth.terminal` is `true` only for agents configured with `signIn = "user"`, because that is the only method type that can reproduce an interactive login; a gateway agent's credential is the tenant key in its environment. Both are pinned by `TestInitializeCapabilitiesAndLazyStatus` (`internal/guest/acp/acp_test.go:439-481`).
+Why: `fs/*` and `terminal/*` would make `loftd` the process performing an agent's file and shell work, outside that agent's own unit and outside the workspace boundary it already runs inside as `agent-<name>`. Agents read files and run commands themselves. `auth.terminal` is `true` only for agents configured with `signIn = "user"`, because that is the only method type that can reproduce an interactive login; a gateway agent's credential is the tenant key in its environment. A terminal method doesn't go through `authenticate` at all: the browser opens `GET /auth/<agent>/terminal?method=<id>`, which runs the agent's own command with that method's `args` and `env` as `agent-<name>` (`internal/guest/acp/signin.go`), and when it exits `loftd` drops its connection to the agent and sends every tab `authenticated` (with `ok` from the exit code) and `agents`. Both capabilities are pinned by `TestInitializeCapabilitiesAndLazyStatus` (`internal/guest/acp/acp_test.go:439-481`).
 
 Capabilities the spec defines and we do not send: `plan`, `session.notices`, `session.compaction`, `subagents`, `session.configOptions.boolean`. The spec says an omitted capability means unsupported, so a conforming agent must not send `plan_update`, `plan_removed`, `notice`, compaction updates, subagent updates, or `type: "boolean"` config options to `loftd`. `ClientCapabilities` (`internal/guest/acp/protocol.go:44`) has no field for any of them, so they could not be advertised without a code change.
 
@@ -58,7 +58,7 @@ One JSON object per text frame. Non-JSON gets `{"type":"error","message":"invali
 | `cancel` | `id` | ask the agent to stop the turn | nothing on success; `error` with `id` otherwise |
 | `permission` | `id`, `requestId`, `optionId` or `outcome` | answer one permission request | nothing on success; `error` with `id` otherwise |
 | `config` | `id`, `configId`, `value` | set one session config option | nothing directly; an `update` with `config_option_update` follows, or `error` with `id` |
-| `authenticate` | `agent`, `methodId` | run the agent's `authenticate` method (user sign-in agents only) | `authenticated`, then `agents`, or `error` with `agent` |
+| `authenticate` | `agent`, `methodId` | run the agent's `authenticate` method (user sign-in agents only, not `type: "terminal"` methods, which run at `/auth/<agent>/terminal`) | `authenticated`, then `agents`, or `error` with `agent` |
 
 ```json
 { "type": "sessions.list" }

@@ -134,6 +134,18 @@ func TestRunWritesGuestRuntime(t *testing.T) {
 	if err := json.Unmarshal([]byte(rawAgents), &ra); err != nil || ra.DefaultAgent != "loft" || len(ra.Agents) != 2 {
 		t.Fatalf("runtime agents.json: %s %v", rawAgents, err)
 	}
+	for _, a := range ra.Agents {
+		switch a.Name {
+		case "codex":
+			if a.AuthSocket != filepath.Join(p.Run, "auth", "codex.sock") || len(a.SignInHosts) != 1 || a.SignInHosts[0] != "api.openai.com" {
+				t.Errorf("user sign-in runtime agent %+v", a)
+			}
+		case "loft":
+			if a.AuthSocket != "" || a.SignInHosts != nil {
+				t.Errorf("gateway runtime agent %+v", a)
+			}
+		}
+	}
 
 	if hosts := read(t, p.Hosts); !strings.Contains(hosts, "10.77.4.1 gateway.internal") {
 		t.Fatalf("hosts %s", hosts)

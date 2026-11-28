@@ -46,7 +46,7 @@ ACP defines how a client signs an agent in: `initialize` returns `authMethods`, 
 
 ### Terminal methods (Claude Code)
 
-`claude-agent-acp` 0.100.3 offers `claude-ai-login` with `type: "terminal"` and `args: ["--cli", "auth", "login", "--claudeai"]`, which ACP defines as "run the agent's own command with these arguments in a terminal, then reconnect". The CLI writes `~/.claude/.credentials.json`, so the terminal has to run as the agent's user with the agent's `HOME`, not as `loft` in the workspace terminal:
+`claude-agent-acp` (0.36.1 in nixpkgs, and 0.100.3 on npm) offers `claude-ai-login` with `type: "terminal"` and `args: ["--cli", "auth", "login", "--claudeai"]`, which ACP defines as "run the agent's own command with these arguments in a terminal, then reconnect". The CLI writes `~/.claude/.credentials.json`, so the terminal has to run as the agent's user with the agent's `HOME`, not as `loft` in the workspace terminal:
 
 - The guest module declares `loft-auth-<name>.socket` on `/run/loft/auth/<name>.sock` (owner `loftd`, mode 0600, `Accept=yes`) and `loft-auth-<name>@.service`, which runs as `agent-<name>` with the agent's environment file and sandbox, and `ExecStart = loftd pty -exec <agent command>`.
 - `loftd` serves `GET /auth/<agent>/terminal?method=<id>`. It looks the method up in the agent's own `authMethods` (the browser names a method, never arguments), dials the auth socket, sends one exec frame with that method's `args` and `env`, and then bridges the PTY like `/terminal/ws`.
@@ -119,7 +119,7 @@ The per-slot source address is not built. It needs IPv6 egress on the host, whic
 | Step | Change | Status |
 |---|---|---|
 | 1 | `userEnv`; the two profiles use the unmodified clients | built |
-| 2 | Terminal auth as the agent user: `loft-auth-<name>`, `loftd pty -exec`, `/auth/<agent>/terminal` | planned |
+| 2 | Terminal auth as the agent user: `loft-auth-<name>`, `loftd pty -exec`, `/auth/<agent>/terminal` | built |
 | 3 | URL elicitation, `authenticate` off the read loop | planned |
 | 4 | The sign-in card in `web/workspace` | planned |
 | 5 | The vault: `loftd vault`, `loft-vault` units, `vault.*` messages, `HOME` on the mount | planned |

@@ -142,8 +142,14 @@ func (m *Manager) ServeWS(w http.ResponseWriter, r *http.Request) {
 	defer conn.CloseNow()
 
 	sub := newSubscriber()
+	m.mu.Lock()
+	m.clients[sub] = struct{}{}
+	m.mu.Unlock()
 	defer func() {
-		m.Unsubscribe(sub)
+		m.mu.Lock()
+		delete(m.clients, sub)
+		m.unsubscribeAllLocked(sub)
+		m.mu.Unlock()
 		sub.close()
 	}()
 

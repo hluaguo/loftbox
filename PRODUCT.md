@@ -285,6 +285,7 @@ One NixOS closure is shared by every slot. The root is read-only erofs, `/var/li
 | `loft-desktop` | `computer` | `Xvnc :1 -nolisten tcp -rfbunixpath /run/loft/vnc.sock` + openbox + Chromium |
 | `loft-computer-cua` | `computer` | `cua-computer-server` on `127.0.0.1:8000` |
 | `loft-agent-<name>.socket` → `loft-agent-<name>@.service` | `agent-<name>` | one agent process per `loftd` connection (§7.4) |
+| `loft-auth-<name>.socket` → `loft-auth-<name>@.service` | `agent-<name>` | `loftd pty -exec`: the agent's own command with a terminal sign-in method's arguments, in a PTY, for `/auth/<name>/terminal` (§7.4) |
 | `loft-terminal.socket` → `loft-terminal@.service` | `loft` | `loftd pty`: a login shell in a PTY for `/terminal/ws` |
 
 Each agent runs as its own user, `agent-<name>`, so no agent can read another's environment, credentials or home. The agent users, `loft` (the terminal) and `computer` (the desktop) share `/var/lib/loft/workspace` through the `loftws` group (`2770`, setgid, umask `0007`), so files Chromium downloads and files any agent writes are visible to all of them. `guest.packages` (default `git curl python3 ripgrep jq`) are added to `environment.systemPackages` and to every agent and terminal unit's `path`, because systemd's `path` replaces `PATH`.
@@ -295,6 +296,7 @@ Each agent runs as its own user, `agent-<name>`, so no agent can read another's 
 |---|---|
 | `/` | `web/workspace` (a placeholder page until the app is wired and built) |
 | `/acp/ws` | the workspace UI's session channel (§7.5) |
+| `/auth/<agent>/terminal?method=<id>` | a sign-in terminal for an agent on `user` sign-in: `loftd` looks up the method in the agent's own `authMethods`, refuses anything that isn't `type: "terminal"`, and sends its `args` and `env` to `loft-auth-<agent>.socket` (`Accept=yes`) in the first frame. When the process exits, `loftd` reconnects to the agent and tells every tab whether sign-in succeeded. |
 | `/terminal/ws` | a shell as `loft` in the workspace, through `loft-terminal.socket` (`Accept=yes`); `loftd pty` frames data and resize messages over the socket. Its environment (`/run/loft/terminal.env`) has the gateway variables and proxy credentials for identity `terminal`, so CLI agents without ACP also work there. |
 | `/desktop/` | noVNC viewer; `/desktop/ws` ↔ `/run/loft/vnc.sock`. `?control=1` takes control of the desktop. |
 | `/files/*` | `GET` (always `Content-Disposition: attachment`), `PUT`, `DELETE`, confined to the workspace with `openat2` + `RESOLVE_BENEATH`. A `PUT` writes a temporary file and renames it into place, creating any missing parent directories inside the workspace first |
@@ -352,7 +354,7 @@ Names match `[a-z][a-z0-9-]{0,15}` and `defaultAgent` must be one of them (asser
 | Method | Use |
 |---|---|
 | `initialize` | `protocolVersion: 1`, with `fs` and `terminal` client capabilities off. Agents read files and run commands themselves, as their own user, inside their unit's sandbox; `loftd` never acts on an agent's behalf. |
-| `authenticate` | for agents on `gateway` sign-in, never called: they reach models with the gateway key from their environment, and an agent that demands sign-in reports an error in the UI. For agents on `user` sign-in, `loftd` shows the agent's `authMethods` in the UI and calls `authenticate` with the user's choice; it advertises the `auth.terminal` capability, so methods that need a terminal run in the workspace terminal. |
+| `authenticate` | for agents on `gateway` sign-in, never called: they reach models with the gateway key from their environment, and an agent that demands sign-in reports an error in the UI. For agents on `user` sign-in, `loftd` shows the agent's `authMethods` in the UI and calls `authenticate` with the user's choice; it advertises the `auth.terminal` capability, and a `type: "terminal"` method runs at `/auth/<agent>/terminal` as the agent's user with the agent's `HOME`, so the credential lands where the agent reads it, and the browser only carries keystrokes. |
 | `session/new` | `cwd` is the workspace; `mcpServers` is the computer server (§7.3) |
 | `session/prompt`, `session/cancel` | from the UI |
 | `session/load` | resumes a session after the VM restarts, when the agent advertises `loadSession`. Otherwise older sessions stay readable but can't continue. |

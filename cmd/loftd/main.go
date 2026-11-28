@@ -63,8 +63,12 @@ func runComputerMCP(ctx context.Context, args []string) error {
 func runPTY(ctx context.Context, args []string) error {
 	fs := flag.NewFlagSet("pty", flag.ContinueOnError)
 	shell := fs.String("shell", defaultShell(), "shell executable")
+	execMode := fs.Bool("exec", false, "run the command after the flags with the arguments in the first frame")
 	if err := fs.Parse(args); err != nil {
 		return err
+	}
+	if *execMode {
+		return pty.RunExec(ctx, os.Stdin, os.Stdout, fs.Args())
 	}
 	return pty.Run(ctx, os.Stdin, os.Stdout, *shell)
 }

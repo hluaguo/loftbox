@@ -16,7 +16,9 @@ import (
 
 type Terminal struct {
 	Socket  string
+	Exec    *Exec
 	OnInput func(time.Time)
+	OnExit  func(code int, exited bool)
 	Clock   clock.Clock
 }
 
@@ -54,18 +56,41 @@ func (t *Terminal) ServeWS(w http.ResponseWriter, r *http.Request) {
 		defer sockMu.Unlock()
 		return writeFrame(sock, kind, payload)
 	}
+	if t.Exec != nil {
+		payload, err := json.Marshal(t.Exec)
+		if err != nil || sendSock(frameExec, payload) != nil {
+			ws.Close(websocket.StatusInternalError, "terminal unavailable")
+			return
+		}
+	}
 
+	exitCode, exited := 0, false
+	readDone := make(chan struct{})
+	defer func() {
+		cancel()
+		_ = sock.Close()
+		<-readDone
+		if t.OnExit != nil {
+			t.OnExit(exitCode, exited)
+		}
+	}()
 	go func() {
+		defer close(readDone)
 		defer cancel()
 		for {
 			kind, payload, err := readFrame(sock)
 			if err != nil {
 				return
 			}
-			if kind == frameData {
+			switch kind {
+			case frameData:
 				if ws.Write(ctx, websocket.MessageBinary, payload) != nil {
 					return
 				}
+			case frameExit:
+				exitCode, exited = decodeExit(payload)
+				ws.Close(websocket.StatusNormalClosure, "exited")
+				return
 			}
 		}
 	}()

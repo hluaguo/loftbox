@@ -66,10 +66,12 @@ type Identity struct {
 }
 
 type RuntimeAgent struct {
-	Name   string `json:"name"`
-	Label  string `json:"label"`
-	SignIn string `json:"signIn"`
-	Socket string `json:"socket"`
+	Name        string   `json:"name"`
+	Label       string   `json:"label"`
+	SignIn      string   `json:"signIn"`
+	Socket      string   `json:"socket"`
+	AuthSocket  string   `json:"authSocket,omitempty"`
+	SignInHosts []string `json:"signInHosts,omitempty"`
 }
 
 type RuntimeAgents struct {
@@ -379,6 +381,7 @@ func Run(p Paths, chown Owner) error {
 	}{
 		{p.Run, 0o755, "root", "root"},
 		{filepath.Join(p.Run, "agents"), 0o755, "root", "root"},
+		{filepath.Join(p.Run, "auth"), 0o755, "root", "root"},
 		{filepath.Join(p.State, "workspace"), 0o2770 | fs.ModeSetgid, "loft", "loftws"},
 		{filepath.Join(p.State, "sessions"), 0o700, "loftd", "loftd"},
 		{filepath.Join(p.State, "agents"), 0o755, "root", "root"},
@@ -447,12 +450,17 @@ func Run(p Paths, chown Owner) error {
 		if label == "" {
 			label = spec.Label
 		}
-		runtimeAgents.Agents = append(runtimeAgents.Agents, RuntimeAgent{
+		ra := RuntimeAgent{
 			Name:   a.Name,
 			Label:  label,
 			SignIn: a.SignIn,
 			Socket: filepath.Join(p.Run, "agents", a.Name+".sock"),
-		})
+		}
+		if a.SignIn == "user" {
+			ra.AuthSocket = filepath.Join(p.Run, "auth", a.Name+".sock")
+			ra.SignInHosts = a.SignInHosts
+		}
+		runtimeAgents.Agents = append(runtimeAgents.Agents, ra)
 		agentName := a.Name
 		signIn := a.SignIn
 		extraEnv := agentEnv(signIn, spec.Env, spec.UserEnv)

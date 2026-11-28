@@ -225,7 +225,10 @@ func (m *fakeMockAgent) handleRPC(
 			AgentCapabilities: acp.AgentCapabilities{
 				LoadSession: m.supportsL,
 			},
-			AuthMethods: []acp.AuthMethod{{ID: "oauth", Name: "Sign in", Type: "terminal"}},
+			AuthMethods: []acp.AuthMethod{
+				{ID: "oauth", Name: "Sign in"},
+				{ID: "cli", Name: "Sign in in a terminal", Type: "terminal", Args: []string{`printf '__SIGNED_IN_%s__\n' "$AUTH_MODE"`}, Env: map[string]string{"AUTH_MODE": "claudeai"}},
+			},
 		}, nil)
 
 	case "authenticate":

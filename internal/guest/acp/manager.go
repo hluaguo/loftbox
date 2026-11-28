@@ -106,6 +106,7 @@ type Manager struct {
 	byAgentSess  map[agentSessKey]*liveSession
 	pendingPerms map[string]*pendingPerm
 	subscribers  map[string]map[*wsSubscriber]struct{}
+	clients      map[*wsSubscriber]struct{}
 	lastBusy     bool
 }
 
@@ -151,6 +152,7 @@ func NewManager(ctx context.Context, cfg Config) (*Manager, error) {
 		byAgentSess:  make(map[agentSessKey]*liveSession),
 		pendingPerms: make(map[string]*pendingPerm),
 		subscribers:  make(map[string]map[*wsSubscriber]struct{}),
+		clients:      make(map[*wsSubscriber]struct{}),
 	}, nil
 }
 
@@ -583,6 +585,11 @@ func (m *Manager) Authenticate(ctx context.Context, agentName, methodID string) 
 	}
 	if methodID == "" {
 		return "", fmt.Errorf("agent %q has no authMethods", agentName)
+	}
+	for _, am := range init.AuthMethods {
+		if am.ID == methodID && am.Type == "terminal" {
+			return "", fmt.Errorf("auth method %q of agent %q runs in its sign-in terminal, /auth/%s/terminal", methodID, agentName, agentName)
+		}
 	}
 	if err := conn.Call(ctx, "authenticate", AuthenticateParams{MethodID: methodID}, nil); err != nil {
 		return "", fmt.Errorf("authenticate %s: %w", agentName, err)

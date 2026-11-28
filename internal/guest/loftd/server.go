@@ -73,6 +73,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /status", s.status)
 	if s.cfg.ACP != nil {
 		mux.HandleFunc("GET /acp/ws", s.cfg.ACP.ServeWS)
+		mux.HandleFunc("GET /auth/{agent}/terminal", s.cfg.ACP.ServeAuthTerminal)
 	}
 	if s.cfg.Terminal != nil {
 		mux.HandleFunc("GET /terminal/ws", s.cfg.Terminal.ServeWS)
