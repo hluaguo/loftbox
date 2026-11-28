@@ -10,6 +10,7 @@ import { LiveStatus } from "@loftbox/shared/ui/status"
 import { Button as BaseButton } from "@ui-sdk/solid/button"
 import { Collapsible, CollapsiblePanel, CollapsibleTrigger } from "@ui-sdk/solid/collapsible"
 import { FileInput, FileInputDropzone, FileInputTrigger } from "@ui-sdk/solid/file-input"
+import { Input } from "@ui-sdk/solid/input"
 import { Textarea } from "@ui-sdk/solid/textarea"
 import { createMemo, createSignal, For, Match, Show, Switch } from "solid-js"
 import { useLoftd } from "../loftd-context.ts"
@@ -19,6 +20,24 @@ import { fileFormat, fileName } from "./format.ts"
 import { BlockedNotice, blockedBy, cardOf, ConnectCard, connectorOf, HandoffCard, handoffOf, LimitNotice, QuestionCard, questionOf, ScopePopover } from "./cards.tsx"
 import { RichText } from "./rich-text.tsx"
 import { SKILL_PREFIX, skillIn, skillName, skillTitle, ToolsMenu, withoutSkill } from "./tools-menu.tsx"
+
+type FindMatch = { readonly element: HTMLElement }
+
+function findMatches(root: HTMLElement | undefined, raw: string): readonly FindMatch[] {
+  const needle = raw.trim().toLowerCase()
+  if (!root || needle.length === 0) return []
+  const seen = new Set<HTMLElement>()
+  const found: FindMatch[] = []
+  const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT)
+  for (let node = walker.nextNode(); node !== null; node = walker.nextNode()) {
+    if (!(node.nodeValue ?? "").toLowerCase().includes(needle)) continue
+    const element = node.parentElement
+    if (!element || seen.has(element)) continue
+    seen.add(element)
+    found.push({ element })
+  }
+  return found
+}
 
 type Block =
   | { readonly kind: "item"; readonly key: string; readonly item: TimelineItem }
@@ -989,7 +1008,54 @@ export function Conversation(props: {
 }) {
   const [scroller, setScroller] = createSignal<HTMLDivElement>()
   const [cited, setCited] = createSignal<string | null>(null)
+  const [findOpen, setFindOpen] = createSignal(false)
+  const [findQuery, setFindQuery] = createSignal("")
+  const [findAt, setFindAt] = createSignal(0)
+  let findInput: HTMLInputElement | undefined
+  let findReturn: HTMLElement | null = null
   let composerArea: HTMLTextAreaElement | undefined
+  const findFound = () => findMatches(scroller(), findQuery())
+  const clearFindMark = () => {
+    for (const element of document.querySelectorAll("[data-find-hit]")) element.removeAttribute("data-find-hit")
+  }
+  const markFind = (list: readonly FindMatch[], index: number) => {
+    clearFindMark()
+    const match = list[index]
+    if (!match) return
+    match.element.setAttribute("data-find-hit", "")
+    match.element.scrollIntoView({ block: "center" })
+  }
+  const stepFind = (by: number) => {
+    const list = findMatches(scroller(), findQuery())
+    if (list.length === 0) return
+    const next = (findAt() + by + list.length) % list.length
+    setFindAt(next)
+    markFind(list, next)
+  }
+  const openFind = () => {
+    if (findOpen()) {
+      findInput?.focus()
+      return
+    }
+    findReturn = document.activeElement instanceof HTMLElement ? document.activeElement : null
+    setFindOpen(true)
+    queueMicrotask(() => findInput?.focus())
+  }
+  const closeFind = () => {
+    setFindOpen(false)
+    setFindQuery("")
+    setFindAt(0)
+    clearFindMark()
+    const back = findReturn
+    findReturn = null
+    queueMicrotask(() => back?.focus())
+  }
+  const findCount = () => {
+    if (findQuery().trim().length === 0) return ""
+    const total = findFound().length
+    if (total === 0) return "No matches"
+    return `${Math.min(findAt(), total - 1) + 1} of ${total}`
+  }
   const segments = createMemo(() => toSegments(toBlocks(props.view.items)))
   const stick = useStickToBottom(scroller, () => JSON.stringify(props.view.items.at(-1) ?? null) + props.view.items.length)
   const answerQuestion = (text: string) => {
@@ -1011,7 +1077,15 @@ export function Conversation(props: {
     setCited(text.length > 0 && element?.closest("[data-turn-prose]") ? text : null)
   }
   return (
-    <div class="flex min-h-0 flex-1 flex-col">
+    <div
+      class="flex min-h-0 flex-1 flex-col"
+      onKeyDown={(event: KeyboardEvent) => {
+        if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "f") {
+          event.preventDefault()
+          openFind()
+        }
+      }}
+    >
       <div class="relative flex min-h-0 flex-1 flex-col">
         <div
           ref={setScroller}
@@ -1054,6 +1128,39 @@ export function Conversation(props: {
             </Show>
           </div>
         </div>
+        <Show when={findOpen()}>
+          <div class="absolute end-3 top-2 z-10 flex items-center gap-2 rounded-xl border border-line bg-raised px-2 py-1 shadow-pop">
+            <Icon name="search" class="size-3.5 text-ink-subtle" />
+            <Input
+              ref={(element: HTMLInputElement) => {
+                findInput = element
+                queueMicrotask(() => element.focus())
+              }}
+              aria-label="Find in this task"
+              placeholder="Find in this task"
+              value={findQuery()}
+              onValueChange={(value) => {
+                setFindQuery(value)
+                setFindAt(0)
+                markFind(findMatches(scroller(), value), 0)
+              }}
+              onKeyDown={(event: KeyboardEvent) => {
+                if (event.key === "Enter") {
+                  event.preventDefault()
+                  stepFind(event.shiftKey ? -1 : 1)
+                  return
+                }
+                if (event.key === "Escape") {
+                  event.preventDefault()
+                  closeFind()
+                }
+              }}
+              class="h-6 w-44 bg-transparent text-[13px] text-ink outline-none placeholder:text-ink-muted"
+            />
+            <span class="min-w-14 text-end text-xs text-ink-muted tabular-nums">{findCount()}</span>
+            <IconButton icon="close" label="Close find" size="xs" onClick={closeFind} />
+          </div>
+        </Show>
         <Show when={!stick.pinned()}>
           <div class="pointer-events-none absolute inset-x-0 bottom-3 flex justify-center">
             <Button size="sm" variant="secondary" icon="arrowDown" class="pointer-events-auto" onClick={() => stick.toBottom()}>
