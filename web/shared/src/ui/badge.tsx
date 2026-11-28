@@ -14,7 +14,7 @@ const tones: Record<Tone, string> = {
 }
 
 const sizes: Record<BadgeSize, string> = {
-  xs: "gap-0.5 px-2 text-[10px] leading-[1.4]",
+  xs: "gap-1 px-2 text-[10px] leading-[1.4]",
   sm: "gap-1 px-2 text-[11px] leading-[1.45]",
   md: "gap-1 px-2 text-xs leading-[1.5]",
 }

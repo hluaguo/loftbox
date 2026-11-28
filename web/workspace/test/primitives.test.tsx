@@ -1,5 +1,7 @@
 import { ActionMenu } from "@loftbox/shared/ui/menu"
 import { ChoiceSelect } from "@loftbox/shared/ui/select"
+import { Segmented } from "@loftbox/shared/ui/segmented"
+import { StubNotice } from "@loftbox/shared/ui/stub-notice"
 import { fireEvent, render, screen } from "@solidjs/testing-library"
 import { expect, test } from "vitest"
 
@@ -16,7 +18,7 @@ const choices = [
 const description = "Balanced for everyday work"
 const menuDescription = "Files it under Settled and keeps it searchable"
 
-function classes(element: HTMLElement | null | undefined): readonly string[] {
+function classes(element: Element | null | undefined): readonly string[] {
   return (element?.getAttribute("class") ?? "").split(/\s+/).filter(Boolean)
 }
 
@@ -68,4 +70,29 @@ test("an action menu row keeps the shared focus ring", async () => {
     expect(classes(item)).not.toContain("outline-none")
     expect(classes(item)).toContain("data-highlighted:bg-hover")
   }
+})
+
+test("the segmented indicator animates only its position and size", () => {
+  const { container } = render(() => (
+    <Segmented
+      label="View"
+      items={[
+        { value: "list", label: "List" },
+        { value: "grid", label: "Grid" },
+      ]}
+      value="list"
+      onValueChange={() => undefined}
+    />
+  ))
+  const indicator = container.querySelector('[data-slot="segmented-control-indicator"]')
+  expect(classes(indicator)).not.toContain("transition-all")
+  expect(classes(indicator)).toContain("transition-[left,top,width,height]")
+  expect(classes(indicator)).toContain("motion-reduce:transition-none")
+})
+
+test("the stub notice border uses the governed warning token", () => {
+  render(() => <StubNotice stubs={[{ id: "loftd.files", label: "Workspace files", replaceWith: "a FilesApi" }]} />)
+  const trigger = screen.getByRole("button", { name: /Prototype/ })
+  expect(classes(trigger)).toContain("border-warning")
+  expect(classes(trigger)).not.toContain("border-warning/35")
 })

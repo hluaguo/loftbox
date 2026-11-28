@@ -8,7 +8,7 @@ export function StubNotice(props: { stubs?: readonly StubRecord[] }) {
   return (
     <Show when={stubs().length > 0}>
       <Popover>
-        <PopoverTrigger class="inline-flex h-6 items-center gap-1.5 rounded-full border border-warning/35 bg-warning-soft px-2.5 text-[11px] font-medium text-warning transition-colors hover:border-warning">
+        <PopoverTrigger class="inline-flex h-6 items-center gap-1 rounded-full border border-warning bg-warning-soft px-2 text-[11px] font-medium text-warning transition-colors hover:border-warning">
           <Icon name="alert" class="size-3" />
           Prototype · {stubs().length} stubbed
         </PopoverTrigger>
@@ -22,7 +22,7 @@ export function StubNotice(props: { stubs?: readonly StubRecord[] }) {
           <p class="mt-1 text-xs text-ink-muted">
             Each item below is a stubbed() implementation behind a Loftd interface. Replace it with the live client to remove it from this list.
           </p>
-          <ul class="mt-3 flex flex-col gap-2.5">
+          <ul class="mt-3 flex flex-col gap-2">
             <For each={stubs()}>
               {(stub) => (
                 <li class="rounded-lg border border-line bg-sunken px-3 py-2">

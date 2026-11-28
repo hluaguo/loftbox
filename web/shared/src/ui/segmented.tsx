@@ -11,9 +11,9 @@ export type SegmentedDensity = "xs" | "sm" | "md" | "lg"
 
 const densities: Record<SegmentedDensity, { readonly track: string; readonly item: string }> = {
   xs: { track: "h-6 p-0.5", item: "h-5 px-2 text-[11px]" },
-  sm: { track: "h-7 p-0.5", item: "h-6 px-2.5 text-xs" },
+  sm: { track: "h-7 p-0.5", item: "h-6 px-2 text-xs" },
   md: { track: "h-8 p-0.5", item: "h-7 px-3 text-[13px]" },
-  lg: { track: "h-9.5 p-[3px]", item: "h-8 px-3.5 text-[13px]" },
+  lg: { track: "h-9.5 p-[3px]", item: "h-8 px-3 text-[13px]" },
 }
 
 export function Segmented(props: {
@@ -33,7 +33,7 @@ export function Segmented(props: {
       }}
       class={cls("relative isolate inline-flex items-center gap-0.5 rounded-full bg-segmented-track", density().track)}
     >
-      <SegmentedControlIndicator class="absolute top-(--segmented-control-indicator-top) left-(--segmented-control-indicator-left) -z-10 h-(--segmented-control-indicator-height) w-(--segmented-control-indicator-width) rounded-full border border-line bg-raised shadow-segmented transition-all duration-150 motion-reduce:transition-none" />
+      <SegmentedControlIndicator class="absolute top-(--segmented-control-indicator-top) left-(--segmented-control-indicator-left) -z-10 h-(--segmented-control-indicator-height) w-(--segmented-control-indicator-width) rounded-full border border-line bg-raised shadow-segmented transition-[left,top,width,height] duration-150 motion-reduce:transition-none" />
       <For each={props.items}>
         {(item) => (
           <SegmentedControlItem

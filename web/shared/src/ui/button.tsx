@@ -18,9 +18,9 @@ const variants: Record<ButtonVariant, string> = {
 }
 
 const sizes: Record<ButtonSize, string> = {
-  xs: "h-6 px-2.5 text-xs gap-1",
-  sm: "h-7 px-3 text-[13px] gap-1.5",
-  md: "h-8 px-3.5 text-[13px] gap-1.5",
+  xs: "h-6 px-2 text-xs gap-1",
+  sm: "h-7 px-3 text-[13px] gap-1",
+  md: "h-8 px-3 text-[13px] gap-1",
   lg: "h-9 px-4 text-[13px] gap-2",
 }
 
@@ -104,7 +104,7 @@ export function IconButton(props: {
       <TooltipContent
         side="bottom"
         sideOffset={6}
-        class="rounded-xl bg-ink px-2.5 py-1.5 text-xs leading-snug text-canvas select-none shadow-pop transition-opacity duration-100 data-starting-style:opacity-0 data-ending-style:opacity-0 motion-reduce:transition-none"
+        class="rounded-xl bg-ink px-2 py-1 text-xs leading-snug text-canvas select-none shadow-pop transition-opacity duration-100 data-starting-style:opacity-0 data-ending-style:opacity-0 motion-reduce:transition-none"
       >
         {props.label}
       </TooltipContent>
