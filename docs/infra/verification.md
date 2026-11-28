@@ -58,6 +58,22 @@ loftdev ssh 'mount | grep -c /run/loft/vault; ls -ld /var/lib/loft/vault'
      one mounted vault per signed-in agent, containers 0600 root in a 0711 root directory
 ```
 
-The group read of a bound tenant's `loftd.key` and `gateway.env` stays a known window: both files are
-group-readable by `loftbox-vm` while a slot is bound, and deleted on release. `docs/architecture/tenancy.md`
-is the design that closes it.
+The per-slot boundary from `docs/architecture/tenancy.md` is a boot check because it is a kernel
+permission, not an assertion: while slot 0 is bound, three identities must disagree.
+
+```text
+loftdev ssh 'systemctl show -p User microvm@slot-0.service'
+     User=loftbox-slot-0, not the shared microvm user
+
+loftdev ssh 'setpriv --reuid loftbox-slot-0 --regid loftbox-slot-0 --clear-groups cat /var/lib/loftbox/slots/0/config/loftd.key >/dev/null; echo $?'
+     0  the slot's own user reads its tenant's key
+
+loftdev ssh 'setpriv --reuid loftbox-slot-1 --regid loftbox-slot-1 --clear-groups cat /var/lib/loftbox/slots/0/config/loftd.key; echo $?'
+     Permission denied, exit 1  another slot's user cannot
+
+loftdev ssh 'setpriv --reuid microvm --regid kvm --clear-groups cat /var/lib/loftbox/slots/0/config/loftd.key; echo $?'
+     Permission denied, exit 1  and neither can the shared group's user
+```
+
+The tenant volume stays readable across slots (`0660 loftbox-vm`) and is recorded as the next
+finding in `docs/architecture/tenancy.md`; everything else about a bound slot is now per-slot.
