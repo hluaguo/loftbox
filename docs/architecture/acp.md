@@ -60,7 +60,7 @@ One JSON object per text frame. Non-JSON gets `{"type":"error","message":"invali
 | `config` | `id`, `configId`, `value` | set one session config option | nothing directly; an `update` with `config_option_update` follows, or `error` with `id` |
 | `authenticate` | `agent`, `methodId` | run the agent's `authenticate` method (user sign-in agents only, not `type: "terminal"` methods, which run at `/auth/<agent>/terminal`) | `authenticated`, then `agents`, or `error` with `agent` |
 | `elicitation` | `requestId`, `action` (`accept`, `decline` or `cancel`) | answer an `elicitation`; the first answer from any tab wins | nothing on success; `error` otherwise |
-| `vault.create`, `vault.unlock`, `vault.reset` | `agent`, `key` | create, unlock, or replace the encrypted `HOME` of an agent on `user` sign-in ([byo-subscription.md](byo-subscription.md#the-vault)); `key` is 43 characters of base64url | `vault` to this tab on failure; on success `vault` and `agents` to every tab |
+| `vault.create`, `vault.unlock`, `vault.reset` | `agent`, `key` | create, unlock, or replace the encrypted `HOME` of an agent on `user` sign-in ([byo-subscription.md](byo-subscription.md#the-vault)); `key` is 43 characters of base64url | `vault` to this tab on failure and to every tab on success, then `agents` to every tab either way |
 
 ```json
 { "type": "sessions.list" }
@@ -87,7 +87,7 @@ One JSON object per text frame. Non-JSON gets `{"type":"error","message":"invali
 
 | `type` | Fields | When | Solicited? |
 |---|---|---|---|
-| `agents` | `defaultAgent`, `agents[]` | first frame after the socket opens (`ws.go:153-157`), and after `authenticate` (`ws.go:328-332`) | unsolicited |
+| `agents` | `defaultAgent`, `agents[]` | first frame after the socket opens (`ws.go:153-157`), after `authenticate` (`ws.go:328-332`), and after every `vault.*` message (`vault.go`) | unsolicited |
 | `sessions` | `sessions[]` | answer to `sessions.list` (`ws.go:214`) | yes |
 | `session` | `id`, `session`, `configOptions`, `modes`, `models`, `busy` | answer to `session.new` (`ws.go:233-241`) and `session.attach` (`ws.go:250-258`) | yes |
 | `update` | `id`, `update` | a live `session/update` (`manager.go:767-771`), or a replayed one after `session` on attach (`ws.go:260-265`) | both |
@@ -98,6 +98,8 @@ One JSON object per text frame. Non-JSON gets `{"type":"error","message":"invali
 | `elicitation` | `agent`, `requestId`, `message`, `url` | an agent on `user` sign-in sent `elicitation/create` in URL mode with an `https` URL on its `signInHosts`; sent to every tab, and to a tab that opens while it is unanswered | unsolicited |
 | `elicitation.done` | `agent`, `requestId` | the agent sent `elicitation/complete`, the answer wasn't `accept`, or the agent connection closed | unsolicited |
 | `vault` | `agent`, `ok`, `code`, `message` | a `vault.*` message finished; `code` is `wrong-key`, `exists` or `absent` when the helper said so (`vault.go`) | yes on failure, to every tab on success |
+
+Every `vault.*` message ends in two frames: the `vault` reply and a fresh `agents` frame. Only the tab that asked gets the `vault` reply on failure; a success goes to every tab. The `agents` frame follows either way and goes to every tab, because the vault is guest-wide state that every tab has to act on: a tab that loses a create race is told `exists` with no state of its own to fall back on, and a tab that is merely watching has to learn that the vault is now open. The workspace UI therefore drives the vault from `agents` (`web/workspace/src/state/workspace.ts`), not from the outcome of its own request.
 
 ```json
 { "type": "agents", "defaultAgent": "loft", "agents": [

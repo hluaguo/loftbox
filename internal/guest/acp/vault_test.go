@@ -10,6 +10,8 @@ import (
 	"sync"
 	"testing"
 
+	"github.com/coder/websocket"
+
 	"loftbox/internal/guest/acp"
 	"loftbox/internal/guest/setup"
 	"loftbox/internal/guest/vault"
@@ -21,10 +23,11 @@ import (
 const testVaultKey = "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
 
 type fakeVault struct {
-	mu    sync.Mutex
-	state vault.State
-	key   string
-	ops   []vault.Op
+	mu          sync.Mutex
+	state       vault.State
+	key         string
+	ops         []vault.Op
+	createTaken bool
 }
 
 func (f *fakeVault) Status(string) (vault.State, error) {
@@ -44,7 +47,13 @@ func (f *fakeVault) Do(_ context.Context, op vault.Op, _ string, key secret.Valu
 		if b.String() != f.key {
 			return vault.ErrWrongKey
 		}
-	case vault.OpCreate, vault.OpReset:
+	case vault.OpCreate:
+		if f.createTaken {
+			f.state = vault.Locked
+			return vault.ErrExists
+		}
+		f.key = b.String()
+	case vault.OpReset:
 		f.key = b.String()
 	}
 	f.state = vault.Open
@@ -80,6 +89,17 @@ func newVaultManager(t *testing.T, agents []setup.RuntimeAgent, v acp.VaultContr
 	return mgr
 }
 
+func readFrame(t *testing.T, c *websocket.Conn, msgType string) wsMsg {
+	t.Helper()
+	for range 16 {
+		if m := readWS(t, c); m["type"] == msgType {
+			return m
+		}
+	}
+	t.Fatalf("no %s frame", msgType)
+	return nil
+}
+
 func TestVaultGatesAgentAndUnlocks(t *testing.T) {
 	dir := shortSockDir(t)
 	sock := filepath.Join(dir, "agent.sock")
@@ -97,20 +117,20 @@ func TestVaultGatesAgentAndUnlocks(t *testing.T) {
 	}
 
 	writeWS(t, tab, map[string]any{"type": "vault.unlock", "agent": "claude", "key": "short"})
-	if m := readWS(t, tab); m["type"] != "vault" || m["ok"] != false {
+	if m := readFrame(t, tab, "vault"); m["ok"] != false {
 		t.Fatalf("bad key %v", m)
 	}
 	writeWS(t, tab, map[string]any{"type": "vault.unlock", "agent": "claude", "key": strings.Repeat("B", 43)})
-	if m := readWS(t, tab); m["type"] != "vault" || m["ok"] != false || m["code"] != "wrong-key" {
+	if m := readFrame(t, tab, "vault"); m["ok"] != false || m["code"] != "wrong-key" {
 		t.Fatalf("wrong key %v", m)
 	}
 	writeWS(t, tab, map[string]any{"type": "vault.unlock", "agent": "claude", "key": testVaultKey})
-	if m := readWS(t, tab); m["type"] != "vault" || m["ok"] != true {
+	if m := readFrame(t, tab, "vault"); m["ok"] != true {
 		t.Fatalf("unlock %v", m)
 	}
-	m := readWS(t, tab)
+	m := readFrame(t, tab, "agents")
 	agent = m["agents"].([]any)[0].(map[string]any)
-	if m["type"] != "agents" || agent["vault"] != "open" || agent["needsSignIn"] == true {
+	if agent["vault"] != "open" || agent["needsSignIn"] == true {
 		t.Fatalf("agents after unlock %v", m)
 	}
 	if _, err := mgr.NewSession(t.Context(), "claude", ""); err != nil {
@@ -118,20 +138,51 @@ func TestVaultGatesAgentAndUnlocks(t *testing.T) {
 	}
 
 	writeWS(t, tab, map[string]any{"type": "vault.reset", "agent": "claude", "key": strings.Repeat("C", 43)})
-	for {
-		m := readWS(t, tab)
-		if m["type"] != "agents" {
-			continue
-		}
-		agent := m["agents"].([]any)[0].(map[string]any)
-		if agent["needsSignIn"] != true || agent["authMethods"] == nil {
-			t.Fatalf("reset should leave the agent connected and needing sign-in: %v", m)
-		}
-		break
+	m = readFrame(t, tab, "agents")
+	agent = m["agents"].([]any)[0].(map[string]any)
+	if agent["needsSignIn"] != true || agent["authMethods"] == nil {
+		t.Fatalf("reset should leave the agent connected and needing sign-in: %v", m)
 	}
 	fv.mu.Lock()
 	defer fv.mu.Unlock()
 	if want := []vault.Op{vault.OpUnlock, vault.OpUnlock, vault.OpReset}; !slices.Equal(fv.ops, want) {
+		t.Fatalf("ops %v, want %v", fv.ops, want)
+	}
+}
+
+func TestVaultCreateRaceSignalsEveryTab(t *testing.T) {
+	dir := shortSockDir(t)
+	sock := filepath.Join(dir, "agent.sock")
+	startFakeAgent(t, sock, true)
+	fv := &fakeVault{state: vault.Absent, createTaken: true}
+	mgr := newVaultManager(t, []setup.RuntimeAgent{{Name: "claude", Label: "Claude Code", SignIn: "user", Socket: sock, VaultID: "v1"}}, fv)
+	wsURL := startWSServer(t, mgr)
+	requester := dialWS(t, wsURL)
+	other := dialWS(t, wsURL)
+	tabs := map[string]*websocket.Conn{"requester": requester, "other": other}
+	for name, tab := range tabs {
+		m := readWS(t, tab)
+		if m["type"] != "agents" || m["agents"].([]any)[0].(map[string]any)["vault"] != "absent" {
+			t.Fatalf("%s: first frame %v", name, m)
+		}
+	}
+
+	writeWS(t, requester, map[string]any{"type": "vault.create", "agent": "claude", "key": testVaultKey})
+	if m := readWS(t, requester); m["type"] != "vault" || m["ok"] != false || m["code"] != "exists" {
+		t.Fatalf("create that lost the race %v", m)
+	}
+	for name, tab := range tabs {
+		m := readWS(t, tab)
+		if m["type"] != "agents" {
+			t.Fatalf("%s: no agents frame after the failed create: %v", name, m)
+		}
+		if agent := m["agents"].([]any)[0].(map[string]any); agent["vault"] != "locked" {
+			t.Fatalf("%s: agents frame after the failed create %v", name, m)
+		}
+	}
+	fv.mu.Lock()
+	defer fv.mu.Unlock()
+	if want := []vault.Op{vault.OpCreate}; !slices.Equal(fv.ops, want) {
 		t.Fatalf("ops %v, want %v", fv.ops, want)
 	}
 }

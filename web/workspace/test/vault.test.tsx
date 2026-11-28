@@ -92,3 +92,59 @@ test("a browser without the key offers to sign in again, which resets the vault"
   emit({ type: "agents", defaultAgent: "claude", agents: [{ ...claude, vault: "open", needsSignIn: true }] })
   expect(await screen.findByRole("button", { name: "Claude Subscription" })).toBeTruthy()
 })
+
+test("a create that lost the race unlocks from the fresh agents frame", async () => {
+  const { api, sent, emit } = channel()
+  const keys = createMemoryVaultKeys()
+  const { workspace, stop } = createRoot((dispose) => ({ workspace: createWorkspace(api, keys), stop: dispose }))
+  emit({ type: "agents", defaultAgent: "claude", agents: [{ ...claude, vault: "absent" }] })
+  await vi.waitFor(() => expect(vaultMessages(sent).map((m) => m.type)).toEqual(["vault.create"]))
+  const key = await keys.get("v-claude")
+  expect(key).toMatch(/^[A-Za-z0-9_-]{43}$/)
+
+  emit({ type: "vault", agent: "claude", ok: false, code: "exists", message: "vault already exists" })
+  emit({ type: "agents", defaultAgent: "claude", agents: [{ ...claude, vault: "locked" }] })
+  await vi.waitFor(() => expect(vaultMessages(sent).map((m) => m.type)).toEqual(["vault.create", "vault.unlock"]))
+  expect(vaultMessages(sent).at(-1)).toEqual({ type: "vault.unlock", agent: "claude", key })
+
+  emit({ type: "vault", agent: "claude", ok: false, code: "wrong-key", message: "the key does not open this vault" })
+  emit({ type: "agents", defaultAgent: "claude", agents: [{ ...claude, vault: "locked" }] })
+  await vi.waitFor(() => expect(workspace.state.vaults["claude"]).toEqual({ busy: false, lost: true }))
+  expect(vaultMessages(sent)).toHaveLength(2)
+  stop()
+})
+
+test("a repeated locked frame unlocks once with the stored key", async () => {
+  const { api, sent, emit } = channel()
+  const keys = createMemoryVaultKeys()
+  const key = await keys.claim("v-claude")
+  const { workspace, stop } = createRoot((dispose) => ({ workspace: createWorkspace(api, keys), stop: dispose }))
+  emit({ type: "agents", defaultAgent: "claude", agents: [{ ...claude, vault: "locked" }] })
+  await vi.waitFor(() => expect(vaultMessages(sent)).toHaveLength(1))
+
+  emit({ type: "vault", agent: "claude", ok: false, code: "exists", message: "vault already exists" })
+  emit({ type: "agents", defaultAgent: "claude", agents: [{ ...claude, vault: "locked" }] })
+  await Promise.resolve()
+  await Promise.resolve()
+  expect(vaultMessages(sent)).toEqual([{ type: "vault.unlock", agent: "claude", key }])
+  expect(workspace.state.vaults["claude"]).toEqual({ busy: false, lost: false })
+  stop()
+})
+
+test("a locked vault without a stored key ends on the sign-in card", async () => {
+  const { api, sent, emit } = channel()
+  const loftd: Loftd = { ...createTestLoftd({ delayScale: 0 }), sessions: api }
+  render(() => (
+    <LoftdContext value={loftd}>
+      <App />
+    </LoftdContext>
+  ))
+  emit({ type: "agents", defaultAgent: "claude", agents: [{ ...claude, vault: "locked" }] })
+  await screen.findByRole("button", { name: "Sign in again" })
+
+  emit({ type: "vault", agent: "claude", ok: false, code: "exists", message: "vault already exists" })
+  emit({ type: "agents", defaultAgent: "claude", agents: [{ ...claude, vault: "locked" }] })
+  await vi.waitFor(() => expect(screen.getByRole("button", { name: "Sign in again" })).toBeTruthy())
+  expect(vaultMessages(sent)).toEqual([])
+  expect(screen.queryByRole("button", { name: "Claude Subscription" })).toBeNull()
+})

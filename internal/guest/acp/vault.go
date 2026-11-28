@@ -61,21 +61,30 @@ func vaultCode(err error) string {
 }
 
 func (m *Manager) vaultAsync(sub *wsSubscriber, op vault.Op, agentName, rawKey string) {
-	fail := func(err error) {
-		sub.enqueue(wsServerMsg{Type: "vault", Agent: agentName, OK: boolPtr(false), Code: vaultCode(err), Message: err.Error()})
+	settle := func(ok bool, err error) {
+		if !ok {
+			sub.enqueue(wsServerMsg{Type: "vault", Agent: agentName, OK: boolPtr(false), Code: vaultCode(err), Message: err.Error()})
+		}
+		agents := m.Agents()
+		m.mu.Lock()
+		defer m.mu.Unlock()
+		if ok {
+			m.broadcastAllLocked(wsServerMsg{Type: "vault", Agent: agentName, OK: boolPtr(true)})
+		}
+		m.broadcastAllLocked(wsServerMsg{Type: "agents", DefaultAgent: m.cfg.DefaultAgent, Agents: agents})
 	}
 	ac, err := m.userAgent(agentName)
 	if err != nil {
-		fail(err)
+		settle(false, err)
 		return
 	}
 	if ac.spec.VaultID == "" || m.cfg.Vault == nil {
-		fail(fmt.Errorf("agent %q has no vault", agentName))
+		settle(false, fmt.Errorf("agent %q has no vault", agentName))
 		return
 	}
 	key, err := vault.ParseKey([]byte(rawKey))
 	if err != nil {
-		fail(err)
+		settle(false, err)
 		return
 	}
 	go func() {
@@ -84,7 +93,7 @@ func (m *Manager) vaultAsync(sub *wsSubscriber, op vault.Op, agentName, rawKey s
 		ac.vaultMu.Lock()
 		defer ac.vaultMu.Unlock()
 		if op == vault.OpUnlock && m.vaultState(ac) == vault.Open {
-			sub.enqueue(wsServerMsg{Type: "vault", Agent: agentName, OK: boolPtr(true)})
+			settle(true, nil)
 			return
 		}
 		if op != vault.OpUnlock {
@@ -92,7 +101,7 @@ func (m *Manager) vaultAsync(sub *wsSubscriber, op vault.Op, agentName, rawKey s
 		}
 		if err := m.cfg.Vault.Do(ctx, op, agentName, key); err != nil {
 			m.cfg.Log.Warn("vault", "op", op, "agent", agentName, "err", err)
-			fail(err)
+			settle(false, err)
 			return
 		}
 		if op != vault.OpUnlock {
@@ -103,11 +112,7 @@ func (m *Manager) vaultAsync(sub *wsSubscriber, op vault.Op, agentName, rawKey s
 			ac.needsSignIn = true
 			m.mu.Unlock()
 		}
-		agents := m.Agents()
-		m.mu.Lock()
-		defer m.mu.Unlock()
-		m.broadcastAllLocked(wsServerMsg{Type: "vault", Agent: agentName, OK: boolPtr(true)})
-		m.broadcastAllLocked(wsServerMsg{Type: "agents", DefaultAgent: m.cfg.DefaultAgent, Agents: agents})
+		settle(true, nil)
 	}()
 }
 

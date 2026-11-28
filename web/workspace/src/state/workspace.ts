@@ -359,6 +359,8 @@ export function createWorkspace(channel: AcpChannel, keys: VaultKeys = createVau
   const dispatch = (id: string, prompt: Prompt) => channel.send({ type: "prompt", id, content: contentOf(prompt) })
 
   const vaultViews = new Map<string, VaultView>()
+  const vaultAttempts = new Map<string, string>()
+  const vaultStates = new Map<string, AgentInfo["vault"]>()
   const setVault = (agent: string, next: VaultView) => {
     vaultViews.set(agent, next)
     setState((draft) => {
@@ -375,29 +377,50 @@ export function createWorkspace(channel: AcpChannel, keys: VaultKeys = createVau
 
   const openVault = async (agent: AgentInfo) => {
     const id = agent.vaultId
-    if (!id || agent.vault === undefined || agent.vault === "open") return
+    const vaultState = agent.vault
+    if (!id || vaultState === undefined || vaultState === "open") return
     const current = vaultViews.get(agent.name)
-    if (current?.busy || current?.lost) return
+    if (current?.busy || current?.lost || current?.resetting) return
     setVault(agent.name, { busy: true, lost: false })
+    let type: "vault.create" | "vault.unlock" = "vault.unlock"
+    let key: string | null = null
     try {
-      if (agent.vault === "absent") {
-        channel.send({ type: "vault.create", agent: agent.name, key: await keys.claim(id) })
-        return
-      }
-      const key = await keys.get(id)
-      if (key === null) setVault(agent.name, { busy: false, lost: true })
-      else channel.send({ type: "vault.unlock", agent: agent.name, key })
+      if (vaultState === "absent") {
+        type = "vault.create"
+        key = await keys.claim(id)
+      } else key = await keys.get(id)
     } catch (error) {
       void error
       vaultFailed(agent.name)
+      return
     }
+    if (key === null) {
+      setVault(agent.name, { busy: false, lost: true })
+      return
+    }
+    const attempt = `${type}:${key}`
+    if (vaultAttempts.get(agent.name) === attempt) {
+      setVault(agent.name, { busy: false, lost: false })
+      return
+    }
+    vaultAttempts.set(agent.name, attempt)
+    channel.send({ type, agent: agent.name, key })
   }
 
   const syncVaults = (agents: readonly AgentInfo[]) => {
     for (const agent of agents) {
+      const was = vaultStates.get(agent.name)
+      vaultStates.set(agent.name, agent.vault)
       if (agent.vault === "open") {
+        vaultAttempts.delete(agent.name)
         if (vaultViews.has(agent.name)) setVault(agent.name, { busy: false, lost: false })
-      } else void openVault(agent)
+        continue
+      }
+      if (was !== undefined && was !== agent.vault) {
+        const current = vaultViews.get(agent.name)
+        if (current?.busy || current?.lost) setVault(agent.name, { busy: false, lost: false })
+      }
+      void openVault(agent)
     }
   }
 
@@ -417,9 +440,14 @@ export function createWorkspace(channel: AcpChannel, keys: VaultKeys = createVau
           vaultAgents = message.agents
           return
         case "vault": {
-          const lost = !message.ok && message.code === "wrong-key"
-          vaultReply = { agent: message.agent, view: { busy: false, lost } }
-          if (!message.ok && !lost && message.code !== "exists") draft.signIn[message.agent] = { busy: false, error: VAULT_ERROR }
+          const current = vaultViews.get(message.agent)
+          if (message.ok) vaultReply = { agent: message.agent, view: { busy: false, lost: false } }
+          else if (message.code === "exists") vaultReply = { agent: message.agent, view: { ...(current ?? { busy: false, lost: false }), busy: false } }
+          else if (message.code === "wrong-key") vaultReply = { agent: message.agent, view: { busy: false, lost: true } }
+          else {
+            vaultReply = { agent: message.agent, view: { busy: false, lost: false } }
+            draft.signIn[message.agent] = { busy: false, error: VAULT_ERROR }
+          }
           return
         }
         case "sessions": {
