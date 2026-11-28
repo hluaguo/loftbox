@@ -6,7 +6,7 @@ The browser surface is one design system and one app. The behaviour is recorded 
 
 | App | State | Contents |
 |---|---|---|
-| `web/shared` | built | design-system primitives in `src/ui/`, theme tokens in `src/theme/theme.css`, API clients in `src/api/` (`acp-socket.ts`, `files.ts`, `status.ts`, `terminal.ts`, `desktop.ts`, `http.ts`), `stub.ts` for marking stubs |
+| `web/shared` | built | design-system primitives in `src/ui/`, theme tokens in `src/theme/theme.css`, API clients in `src/api/` (`acp-socket.ts`, `files.ts`, `status.ts`, `terminal.ts`, `sign-in.ts`, `desktop.ts`, `http.ts`), `stub.ts` for marking stubs |
 | `web/workspace` | built | the workspace app: `src/live.ts` binds the real clients, `src/views/` is the interface, `src/stub/` holds only the connectors stub, and `test/fixtures/` holds the scripted channel and fake clients the tests render with |
 | `web/portal`, `web/admin`, `web/desktop` | planned | placeholder pages at `internal/host/portal/webdist/{portal,admin}` and `internal/guest/loftd/viewer/` stand in |
 
@@ -14,7 +14,7 @@ The browser surface is one design system and one app. The behaviour is recorded 
 
 `loftdev lint` runs `loftbox-vet`, oxlint over the tree, then typechecks `agent` and `web/workspace` (`cmd/loftdev/lint.go:17-27`, `cmd/loftdev/lint.go:28-45`); `loftdev check` runs the tests of the same packages (`cmd/loftdev/check.go:49-53`). The workspace tsconfig includes `../shared/src`, so `web/shared` is typechecked with it.
 
-The data behind those screens is real: `web/workspace/src/live.ts` (`createLiveLoftd`) binds `connectAcpSocket(workspaceSocketUrl("/acp/ws"))`, `createStatusApi`, `createFilesApi`, `createTerminalApi` and `createDesktopApi`, and `web/workspace/src/main.tsx` renders over it. Connectors are the only stubbed backend (`web/workspace/src/stub/connectors.ts`). The scripted session channel, the in-memory filesystem and the fake files, desktop, terminal and status clients are test fixtures under `web/workspace/test/fixtures/`, reached only from `test/`, so the built bundle carries product code and the connectors stub.
+The data behind those screens is real: `web/workspace/src/live.ts` (`createLiveLoftd`) binds `connectAcpSocket(workspaceSocketUrl("/acp/ws"))`, `createStatusApi`, `createFilesApi`, `createTerminalApi`, `createSignInApi` and `createDesktopApi`, and `web/workspace/src/main.tsx` renders over it. Connectors are the only stubbed backend (`web/workspace/src/stub/connectors.ts`). The scripted session channel, the in-memory filesystem and the fake files, desktop, terminal and status clients are test fixtures under `web/workspace/test/fixtures/`, reached only from `test/`, so the built bundle carries product code and the connectors stub.
 
 ## `/acp/ws`
 
@@ -34,6 +34,7 @@ Every request needs `X-Loftbox-Tenant` and `X-Loftbox-Key`; Caddy adds both from
 - `/status`: `{ready, busy, lastInput, agents[], desktop{running, control, lastInput}, cua{ok, error}, disk{usedBytes, totalBytes}}`, mapped onto `WorkspaceStatus` in `web/shared/src/api/status.ts:42-58` and polled every 15 s (`web/workspace/src/app.tsx:94-100`). The ready/working dot and the desktop-control flag come from here.
 - `/files/{path}`: a directory GET returns `[{name, dir, size, mtime}]`, a file GET returns the file as an attachment, PUT returns 201 and DELETE 204. The files pane browses one directory at a time with `listDir` (`web/workspace/src/views/side-pane.tsx:159-191`); `list` still walks the whole tree breadth-first under a 400-entry and depth-5 cap, skipping a directory that fails to list (`web/shared/src/api/files.ts:81-97`), and subscribers re-read every 5 s and on window focus (`web/shared/src/api/files.ts:109-141`). Every path segment is percent-encoded and `.`/`..` are refused, so the client can address only paths inside the workspace (`web/shared/src/api/files.ts:21-33`).
 - `/terminal/ws`: binary frames are pty bytes in both directions; a text frame is a JSON control message, `{"type":"resize","cols":n,"rows":n}` or `{"type":"input","data":"..."}`, and any other frame is written to the pty as input (`internal/guest/pty/ws.go:78-121`). `web/shared/src/api/terminal.ts` sends input as binary and resize as text, queues both until the socket opens, decodes output as a UTF-8 stream and resolves `ready` on open (`terminal.ts:27-92`); the pane resizes from a `ResizeObserver` (`web/workspace/src/views/side-pane.tsx:342-368`).
+- `/auth/<agent>/terminal?method=<id>`: the same framing, for a sign-in terminal. `createSignInApi` opens it through `createTerminalApi`, and `SignInCard` (`web/workspace/src/views/sign-in.tsx`) shows the output with escape sequences removed and `https` URLs as links, because the CLI's login prints a URL and asks for a code to be pasted back.
 - `/desktop/` is the viewer for the pane's iframe, and `?control=1` asks for control of it (`web/shared/src/api/desktop.ts:9-15`); the RFB socket at `/desktop/ws?control=1` takes the takeover lock (`internal/guest/loftd/vnc.go:199`). `web/desktop` does not exist yet, so the iframe still shows the placeholder viewer.
 
 ## Traps

@@ -399,6 +399,8 @@ The default agent: TypeScript on Node 24, built from `agent/` with pnpm and pinn
 
 The UI reads the rest of the guest directly: `/status` for readiness, agents, desktop control and disk; `/files/*` for the flat, recursively listed workspace, with uploads landing in the folder being viewed and missing parent directories created by `loftd`; `/desktop/` with `?control=1` for the noVNC viewer; and `/terminal/ws` for a shell, which also covers agents without ACP. File changes are picked up by polling, since `loftd` has no watch endpoint.
 
+When the active agent is on `user` sign-in and `needsSignIn`, the task view shows a **Sign in to \<Agent\>** card with the agent's own methods, minus gateway and API-key methods and minus a browser-callback method when a device-code one is offered. A terminal method opens a small sign-in terminal in the card at `/auth/<agent>/terminal`; a device-code method shows the provider's link and code. A task started before sign-in starts again once sign-in succeeds.
+
 ## 8. Monitoring
 
 Each host service exposes Prometheus `/metrics` on loopback: gateway requests, tokens, cost and latency per model; budget used per tenant; egress decisions; slot and VM states; wake time; VM failures. Logs and audit files are kept for `retentionDays` (default 30). The admin Activity page works without any monitoring stack.
