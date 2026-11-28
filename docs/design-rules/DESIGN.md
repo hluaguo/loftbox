@@ -213,6 +213,8 @@ Do NOT use `rounded-2xl` on UI frames or invent intermediate arbitrary radii.
 | `session/request_permission` | **Approval needed** (*"\<Agent\> would like to…"*) |
 | `human_has_control` | **You're in control. \<Agent\> can look but won't click or type.** |
 | Gateway `429 loftbox_budget` | **Spending limit reached — resumes at \<time\>** |
+| Provider usage limit on a `user` agent | **Weekly limit reached · resets Monday 09:00** — the window and the reset exactly as the agent sent them; with neither, **Usage limit reached.** |
+| Turn whose `turn` frame never arrived | **Lost the workspace connection mid-turn.** → **Reconnected. It's safe to ask the agent what happened.** |
 | ACP `available_commands` / slash command | **Skill** (*Weekly update*, "· From your admin") |
 | Remote MCP server / OAuth | **Connector** — **Connect** / **Signing in…** / **Connected** |
 | Agent on `user` sign-in, ACP `authenticate` | **Sign in to \<Agent\>** — *uses your own account, not your workspace's* |
@@ -224,6 +226,7 @@ Do NOT use `rounded-2xl` on UI frames or invent intermediate arbitrary radii.
 1. **Concise & direct:** Drop filler (*"please"*, *"simply"*, *"just"*, *"click here to"*).
 2. **Honest state verbs:** Use progressive language while running (*"Reading…"*, *"Saving…"*); reserve completion verbs (*"Saved"*, *"Allowed"*, *"Deleted"*) for confirmed outcomes.
 3. **Evidence-based errors:** State what failed, its scope, and the real next action. **Never append `"Please try again."` by default.**
+4. **Unknown is not failed:** Say which fact is missing and nothing more. A limit is a wait, with the window and the reset time the agent sent — never one we guessed.
 
 ---
 
