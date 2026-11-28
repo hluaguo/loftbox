@@ -35,6 +35,8 @@ A first sign-in creates the tenant directory and its gateway key. The portal the
 - `manager.mu` is held across `bindLocked`, which issues gateway calls, writes the config share and starts the unit, and `freeSlotLocked` asks systemd about each slot. `/auth` takes the same mutex on every request, so a bind delays every other tenant's requests for its duration.
 - `/auth` answers 404 unless the request carries `X-Loftbox-Auth-Request: 1`, which only Caddy's `forward_auth` sets.
 - Mutating requests on the portal origin need a matching `Origin` or `Referer`. That same-origin check is the only CSRF defence on `/api/admin/*`; there are no tokens.
-- `randomToken` ignores the error from `rand.Read`. Session and enter-code entropy depends on it.
+- `newToken` reads 32 bytes through `io.ReadFull` and returns the error, and every caller answers 500 without a session. A token source that has failed would otherwise hand out the same all-zero token to every session.
+- `/api/admin/gateway/{path...}` matches `PathValue`, which is unescaped, so `%2e%2e` arrives as a real dot segment. `adminGateway` refuses those itself instead of letting the gateway's mux normalise them into an upstream `307`.
+- Admin suspend disables the gateway key before it stops the VM, so a unit that will not stop cannot leave a suspended tenant's key live.
 - `Units`, `Imager` and `StatusProber` are interfaces so the portal tests run against fakes (`portal_test.go`, `admission_test.go`); slot wiring itself is tested in `internal/host/slotvm`.
 - `awaitReady` records a `running` event even when the VM was stopped or rebound while it waited.

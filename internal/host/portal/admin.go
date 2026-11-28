@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"os"
@@ -85,13 +86,13 @@ func (s *Server) suspend(r *http.Request, id tenant.ID, suspended bool) error {
 	if err := s.store.setSuspended(ctx, id, suspended); err != nil {
 		return err
 	}
+	if err := s.gateway.setDisabled(ctx, id, suspended); err != nil {
+		return fmt.Errorf("gateway key of %s: %w", id, err)
+	}
 	if suspended {
 		if err := s.mgr.stop(ctx, id, "suspended"); err != nil {
-			return err
+			return fmt.Errorf("stop %s: %w", id, err)
 		}
-	}
-	if err := s.gateway.setDisabled(ctx, id, suspended); err != nil {
-		return err
 	}
 	kind := "resumed"
 	if suspended {
@@ -355,8 +356,18 @@ var gatewayAdminPaths = map[string][]string{
 	"keys":         {http.MethodGet},
 }
 
+func dotSegment(path string) bool {
+	return slices.ContainsFunc(strings.Split(path, "/"), func(segment string) bool {
+		return segment == "." || segment == ".."
+	})
+}
+
 func (s *Server) adminGateway(w http.ResponseWriter, r *http.Request, _ Session) {
 	path := r.PathValue("path")
+	if dotSegment(path) {
+		httpx.Error(w, http.StatusNotFound, "not an admin gateway path")
+		return
+	}
 	head, rest, _ := strings.Cut(path, "/")
 	methods := gatewayAdminPaths[head]
 	switch {

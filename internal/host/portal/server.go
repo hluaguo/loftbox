@@ -5,6 +5,7 @@ import (
 	"crypto/rand"
 	"encoding/base64"
 	"fmt"
+	"io"
 	"io/fs"
 	"log/slog"
 	"net/http"
@@ -175,10 +176,28 @@ func (s *Server) Run(ctx context.Context, sweepEvery time.Duration) {
 	}
 }
 
-func randomToken() string {
+func newToken(src io.Reader) (string, error) {
 	b := make([]byte, 32)
-	_, _ = rand.Read(b)
-	return base64.RawURLEncoding.EncodeToString(b)
+	if _, err := io.ReadFull(src, b); err != nil {
+		return "", fmt.Errorf("session token: %w", err)
+	}
+	return base64.RawURLEncoding.EncodeToString(b), nil
+}
+
+func newPending(provider string) (string, pendingLogin, error) {
+	state, err := newToken(rand.Reader)
+	if err != nil {
+		return "", pendingLogin{}, err
+	}
+	nonce, err := newToken(rand.Reader)
+	if err != nil {
+		return "", pendingLogin{}, err
+	}
+	verifier, err := newToken(rand.Reader)
+	if err != nil {
+		return "", pendingLogin{}, err
+	}
+	return state, pendingLogin{provider: provider, nonce: nonce, verifier: verifier}, nil
 }
 
 func hashToken(tok string) string { return secret.New([]byte(tok)).Hash() }
@@ -323,8 +342,12 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request) {
 		signInError(w, r, "provider")
 		return
 	}
-	state := randomToken()
-	login := pendingLogin{provider: name, nonce: randomToken(), verifier: randomToken()}
+	state, login, err := newPending(name)
+	if err != nil {
+		s.log.Error("sign-in token", "err", err)
+		http.Error(w, "sign-in unavailable", http.StatusInternalServerError)
+		return
+	}
 	target, err := p.authURL(r.Context(), state, login)
 	if err != nil {
 		s.log.Error("oidc discovery", "provider", name, "err", err)
@@ -406,7 +429,12 @@ func (s *Server) callback(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	now := s.clock.Now()
-	tok := randomToken()
+	tok, err := newToken(rand.Reader)
+	if err != nil {
+		s.log.Error("session token", "err", err)
+		http.Error(w, "could not start a session", http.StatusInternalServerError)
+		return
+	}
 	expires := now.Add(s.cfg.SessionTTL.Duration)
 	if err := s.store.putSession(r.Context(), hashToken(tok), Session{Kind: kindPortal, Tenant: t.ID, Role: t.Role, Expires: expires}); err != nil {
 		signInError(w, r, "setup")
@@ -442,7 +470,12 @@ func (s *Server) provision(ctx context.Context, p *oidcProvider, id identity, ro
 }
 
 func (s *Server) redirectToWorkspace(w http.ResponseWriter, r *http.Request, sess Session) {
-	code := randomToken()
+	code, err := newToken(rand.Reader)
+	if err != nil {
+		s.log.Error("enter code", "err", err)
+		http.Error(w, "could not open your workspace", http.StatusInternalServerError)
+		return
+	}
 	now := s.clock.Now()
 	if err := s.store.putEnterCode(r.Context(), hashToken(code), sess.Tenant, sess.Expires, now.Add(enterCodeTTL)); err != nil {
 		http.Error(w, "could not open your workspace", http.StatusInternalServerError)
@@ -462,7 +495,12 @@ func (s *Server) enter(w http.ResponseWriter, r *http.Request) {
 		http.Redirect(w, r, s.cfg.PublicURL+"/", http.StatusFound)
 		return
 	}
-	tok := randomToken()
+	tok, err := newToken(rand.Reader)
+	if err != nil {
+		s.log.Error("workspace session token", "err", err)
+		http.Error(w, "could not start a session", http.StatusInternalServerError)
+		return
+	}
 	if err := s.store.putSession(r.Context(), hashToken(tok), Session{Kind: kindWorkspace, Tenant: id, Role: RoleUser, Expires: expires}); err != nil {
 		http.Error(w, "could not start a session", http.StatusInternalServerError)
 		return

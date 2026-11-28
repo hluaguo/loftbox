@@ -132,9 +132,10 @@ func (p *idp) token(w http.ResponseWriter, r *http.Request) {
 }
 
 type fakeUnits struct {
-	mu     sync.Mutex
-	active map[string]bool
-	starts []string
+	mu       sync.Mutex
+	active   map[string]bool
+	starts   []string
+	failStop bool
 }
 
 func (u *fakeUnits) Start(_ context.Context, unit string) error {
@@ -148,6 +149,9 @@ func (u *fakeUnits) Start(_ context.Context, unit string) error {
 func (u *fakeUnits) Stop(_ context.Context, unit string) error {
 	u.mu.Lock()
 	defer u.mu.Unlock()
+	if u.failStop {
+		return fmt.Errorf("%s will not stop", unit)
+	}
 	u.active[unit] = false
 	return nil
 }
@@ -726,6 +730,41 @@ func TestLogoutIsPostOnly(t *testing.T) {
 	}
 	if resp := b.auth("GET"); resp.StatusCode != 401 {
 		t.Fatalf("session survived POST /logout: %d", resp.StatusCode)
+	}
+}
+
+func TestAdminGatewayRefusesDotSegments(t *testing.T) {
+	e := newEnv(t, 1)
+	b := e.browser()
+	b.enterWorkspace("alice")
+	for _, path := range []string{
+		"/api/admin/gateway/prices/%2e%2e",
+		"/api/admin/gateway/hosted-tools/%2e%2e%2fkeys",
+		"/api/admin/gateway/keys/%2e/models",
+	} {
+		resp, body := b.doBody(http.MethodPut, "http://loft.test"+path, "", "Origin", "http://loft.test")
+		if resp.StatusCode != http.StatusNotFound {
+			t.Fatalf("%s: %d %s", path, resp.StatusCode, body)
+		}
+	}
+}
+
+func TestSuspendDisablesTheKeyBeforeItStopsTheVM(t *testing.T) {
+	e := newEnv(t, 1)
+	admin, user := e.browser(), e.browser()
+	admin.enterWorkspace("alice")
+	user.enterWorkspace("bob")
+	e.running(user, "bob")
+	bob := e.tenantID("bob")
+	e.units.mu.Lock()
+	e.units.failStop = true
+	e.units.mu.Unlock()
+	if resp, body := admin.post("/api/admin/tenants/" + string(bob) + "/suspend"); resp.StatusCode != http.StatusInternalServerError {
+		t.Fatalf("suspend with a stuck VM: %d %s", resp.StatusCode, body)
+	}
+	_, body := admin.get("http://loft.test/api/admin/gateway/keys/" + string(bob))
+	if !strings.Contains(body, `"disabled":true`) {
+		t.Fatalf("a stuck VM kept the suspended tenant's gateway key live: %s", body)
 	}
 }
 
