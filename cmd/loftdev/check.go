@@ -32,32 +32,39 @@ func runCheck(ctx context.Context, e *env, args []string) error {
 	if err := e.needRoot(); err != nil {
 		return err
 	}
+	start := time.Now()
+	defer e.total("check", start)
 	if err := runLint(ctx, e, nil); err != nil {
 		return err
 	}
-	e.step("lint rule self-tests")
-	if err := e.run(ctx, filepath.Join(e.root, "lint"), "go", "test", "./..."); err != nil {
+	if err := e.timed("lint rule self-tests", func() error {
+		if err := e.run(ctx, filepath.Join(e.root, "lint"), "go", "test", "-p", "1", "./..."); err != nil {
+			return err
+		}
+		return pnpm(ctx, e, oxlintDir, "test")
+	}); err != nil {
 		return err
 	}
-	if err := pnpm(ctx, e, oxlintDir, "test"); err != nil {
-		return err
-	}
-	e.step("go test")
-	if err := e.run(ctx, e.root, "go", "test", "./..."); err != nil {
+	if err := e.timed("go test", func() error {
+		return e.run(ctx, e.root, "go", "test", "-p", "1", "./...")
+	}); err != nil {
 		return err
 	}
 	for _, pkg := range jsPackages(e) {
-		e.step("test " + pkg)
-		if err := pnpm(ctx, e, pkg, "test"); err != nil {
+		if err := e.timed("test "+pkg, func() error {
+			return pnpm(ctx, e, pkg, "test")
+		}); err != nil {
 			return err
 		}
 	}
-	e.step("pi-ai pin")
-	if err := checkPricesPin(e); err != nil {
+	if err := e.timed("pi-ai pin", func() error {
+		return checkPricesPin(e)
+	}); err != nil {
 		return err
 	}
-	e.step("gateway end to end (pi-ai through the gateway, all served formats)")
-	if err := gatewayE2E(ctx, e); err != nil {
+	if err := e.timed("gateway end to end (pi-ai through the gateway, all served formats)", func() error {
+		return gatewayE2E(ctx, e)
+	}); err != nil {
 		return err
 	}
 	return nixChecks(ctx, e)
@@ -277,85 +284,110 @@ func gatewayE2E(ctx context.Context, e *env) error {
 }
 
 func nixChecks(ctx context.Context, e *env) error {
-	e.step("nix: current system")
-	sys, err := e.nixOutput(ctx, "eval", "--impure", "--raw", "--expr", "builtins.currentSystem")
-	if err != nil {
-		return err
-	}
-	system := strings.TrimSpace(string(sys))
-	e.step("nix: build checks for " + system)
-	out, err := e.nixOutput(ctx, "eval", "--json", ".#checks."+system, "--apply", "builtins.attrNames")
-	if err != nil {
-		return err
-	}
-	var names []string
-	if err := json.Unmarshal(out, &names); err != nil {
-		return fmt.Errorf("check names: %w", err)
-	}
-	for _, n := range names {
-		fmt.Fprintf(e.stdout, "check %s\n", n)
-		if err := e.nixRun(ctx, "build", "--no-link", ".#checks."+system+"."+n); err != nil {
-			return err
-		}
-	}
-	e.step("nix: evaluate every host configuration")
-	confRaw, err := e.nixOutput(ctx, "eval", "--json", ".#nixosConfigurations", "--apply", "builtins.attrNames")
-	if err != nil {
-		return err
-	}
-	var confs []string
-	if err := json.Unmarshal(confRaw, &confs); err != nil {
-		return fmt.Errorf("configuration names: %w", err)
-	}
-	for _, c := range confs {
-		if _, err := e.nixOutput(ctx, "eval", "--raw", ".#nixosConfigurations."+c+".config.system.build.toplevel.drvPath"); err != nil {
-			return err
-		}
-		fmt.Fprintf(e.stdout, "%s evaluates\n", c)
-	}
-	e.step("nix: every slot runs the same guest runner")
-	var paths []string
-	for _, n := range []string{"0", "1"} {
-		p, err := e.nixOutput(ctx, "eval", "--raw", ".#nixosConfigurations.dev.config.microvm.vms.slot-"+n+".evaluatedConfig.config.microvm.declaredRunner.drvPath")
+	var system string
+	if err := e.timed("nix: current system", func() error {
+		sys, err := e.nixOutput(ctx, "eval", "--impure", "--raw", "--expr", "builtins.currentSystem")
 		if err != nil {
 			return err
 		}
-		paths = append(paths, string(p))
-	}
-	if paths[0] != paths[1] {
-		return fmt.Errorf("slot runners differ: %s vs %s", paths[0], paths[1])
-	}
-	e.step("nix: slots.nix matches internal/shared/addr")
-	nixSlots, err := e.nixOutput(ctx, "eval", "--json", "--impure", "--expr",
-		`let lib = (builtins.getFlake (toString ./.)).inputs.nixpkgs.lib; s = import ./nix/modules/slots.nix { inherit lib; }; in map s.describe (lib.genList (n: n) 254)`)
-	if err != nil {
+		system = strings.TrimSpace(string(sys))
+		return nil
+	}); err != nil {
 		return err
 	}
-	var fromNix []slotInfo
-	if err := json.Unmarshal(nixSlots, &fromNix); err != nil {
-		return fmt.Errorf("slots.nix: %w", err)
-	}
-	want := slotTable(addr.MaxSlots)
-	if len(fromNix) != len(want) {
-		return fmt.Errorf("slots.nix describes %d slots, addr %d", len(fromNix), len(want))
-	}
-	for i := range want {
-		if fromNix[i] != want[i] {
-			return fmt.Errorf("slot %d: slots.nix %+v, addr %+v", i, fromNix[i], want[i])
+	if err := e.timed("nix: build checks for "+system, func() error {
+		out, err := e.nixOutput(ctx, "eval", "--json", ".#checks."+system, "--apply", "builtins.attrNames")
+		if err != nil {
+			return err
 		}
+		var names []string
+		if err := json.Unmarshal(out, &names); err != nil {
+			return fmt.Errorf("check names: %w", err)
+		}
+		for _, n := range names {
+			fmt.Fprintf(e.stdout, "check %s\n", n)
+			if err := e.nixRun(ctx, "build", "--no-link", ".#checks."+system+"."+n); err != nil {
+				return err
+			}
+		}
+		return nil
+	}); err != nil {
+		return err
 	}
-	e.step("nix: P9 assertion rejects 2048 MiB guests")
-	var stderr bytes.Buffer
-	eval := e.cmd(ctx, e.root, e.nix[0], append(append([]string{}, e.nix[1:]...), "eval", "--impure", "--raw", "--expr",
-		`((builtins.getFlake (toString ./.)).nixosConfigurations.dev.extendModules { modules = [ ({ lib, ... }: { services.loftbox.guest.memMiB = lib.mkForce 2048; }) ]; }).config.system.build.toplevel.drvPath`)...)
-	eval.Stdout = &bytes.Buffer{}
-	eval.Stderr = &stderr
-	if err := eval.Run(); err == nil {
-		return errors.New("a 2048 MiB guest evaluated; the P9 assertion is missing")
+	if err := e.timed("nix: evaluate every host configuration", func() error {
+		confRaw, err := e.nixOutput(ctx, "eval", "--json", ".#nixosConfigurations", "--apply", "builtins.attrNames")
+		if err != nil {
+			return err
+		}
+		var confs []string
+		if err := json.Unmarshal(confRaw, &confs); err != nil {
+			return fmt.Errorf("configuration names: %w", err)
+		}
+		for _, c := range confs {
+			if _, err := e.nixOutput(ctx, "eval", "--raw", ".#nixosConfigurations."+c+".config.system.build.toplevel.drvPath"); err != nil {
+				return err
+			}
+			fmt.Fprintf(e.stdout, "%s evaluates\n", c)
+		}
+		return nil
+	}); err != nil {
+		return err
 	}
-	if !strings.Contains(stderr.String(), "(P9)") {
-		return fmt.Errorf("a 2048 MiB guest failed for another reason:\n%s", stderr.String())
+	if err := e.timed("nix: every slot runs the same guest runner", func() error {
+		var paths []string
+		for _, n := range []string{"0", "1"} {
+			p, err := e.nixOutput(ctx, "eval", "--raw", ".#nixosConfigurations.dev.config.microvm.vms.slot-"+n+".evaluatedConfig.config.microvm.declaredRunner.drvPath")
+			if err != nil {
+				return err
+			}
+			paths = append(paths, string(p))
+		}
+		if paths[0] != paths[1] {
+			return fmt.Errorf("slot runners differ: %s vs %s", paths[0], paths[1])
+		}
+		return nil
+	}); err != nil {
+		return err
 	}
-	fmt.Fprintln(e.stdout, "rejected as expected")
+	if err := e.timed("nix: slots.nix matches internal/shared/addr", func() error {
+		nixSlots, err := e.nixOutput(ctx, "eval", "--json", "--impure", "--expr",
+			`let lib = (builtins.getFlake (toString ./.)).inputs.nixpkgs.lib; s = import ./nix/modules/slots.nix { inherit lib; }; in map s.describe (lib.genList (n: n) 254)`)
+		if err != nil {
+			return err
+		}
+		var fromNix []slotInfo
+		if err := json.Unmarshal(nixSlots, &fromNix); err != nil {
+			return fmt.Errorf("slots.nix: %w", err)
+		}
+		want := slotTable(addr.MaxSlots)
+		if len(fromNix) != len(want) {
+			return fmt.Errorf("slots.nix describes %d slots, addr %d", len(fromNix), len(want))
+		}
+		for i := range want {
+			if fromNix[i] != want[i] {
+				return fmt.Errorf("slot %d: slots.nix %+v, addr %+v", i, fromNix[i], want[i])
+			}
+		}
+		return nil
+	}); err != nil {
+		return err
+	}
+	if err := e.timed("nix: P9 assertion rejects 2048 MiB guests", func() error {
+		var stderr bytes.Buffer
+		eval := e.cmd(ctx, e.root, e.nix[0], append(append([]string{}, e.nix[1:]...), "eval", "--impure", "--raw", "--expr",
+			`((builtins.getFlake (toString ./.)).nixosConfigurations.dev.extendModules { modules = [ ({ lib, ... }: { services.loftbox.guest.memMiB = lib.mkForce 2048; }) ]; }).config.system.build.toplevel.drvPath`)...)
+		eval.Stdout = &bytes.Buffer{}
+		eval.Stderr = &stderr
+		if err := eval.Run(); err == nil {
+			return errors.New("a 2048 MiB guest evaluated; the P9 assertion is missing")
+		}
+		if !strings.Contains(stderr.String(), "(P9)") {
+			return fmt.Errorf("a 2048 MiB guest failed for another reason:\n%s", stderr.String())
+		}
+		fmt.Fprintln(e.stdout, "rejected as expected")
+		return nil
+	}); err != nil {
+		return err
+	}
 	return nil
 }

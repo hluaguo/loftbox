@@ -3,35 +3,76 @@ package main
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
+	"time"
 )
 
 func runLint(ctx context.Context, e *env, args []string) error {
-	if len(args) != 0 {
-		return errors.New("usage: loftdev lint")
+	only, err := lintOnly(args)
+	if err != nil {
+		return err
 	}
 	if err := e.needRoot(); err != nil {
 		return err
 	}
-	e.step("loftbox-vet")
-	if err := e.run(ctx, filepath.Join(e.root, "lint"), "go", "run", "./cmd/loftbox-vet", "-C", e.root); err != nil {
-		return err
-	}
-	e.step("oxlint")
-	if err := pnpmInstalled(ctx, e, oxlintDir); err != nil {
-		return err
-	}
-	if err := e.run(ctx, e.root, "node", filepath.Join(oxlintDir, "run.mjs"), e.root); err != nil {
-		return err
-	}
-	for _, pkg := range jsPackages(e) {
-		e.step("typecheck " + pkg)
-		if err := pnpm(ctx, e, pkg, "typecheck"); err != nil {
+	start := time.Now()
+	defer e.total("lint", start)
+	if only != "web" {
+		if err := e.timed("loftbox-vet", func() error {
+			return e.runVet(ctx, filepath.Join(e.root, "lint"), "run", "./cmd/loftbox-vet", "-C", e.root)
+		}); err != nil {
 			return err
 		}
 	}
+	if only != "go" {
+		if err := e.timed("oxlint", func() error {
+			if err := pnpmInstalled(ctx, e, oxlintDir); err != nil {
+				return err
+			}
+			return e.run(ctx, e.root, "node", filepath.Join(oxlintDir, "run.mjs"), e.root)
+		}); err != nil {
+			return err
+		}
+		for _, pkg := range jsPackages(e) {
+			if err := e.timed("typecheck "+pkg, func() error {
+				return pnpm(ctx, e, pkg, "typecheck")
+			}); err != nil {
+				return err
+			}
+		}
+	}
 	return nil
+}
+
+func lintOnly(args []string) (string, error) {
+	only := "all"
+	for i := 0; i < len(args); i++ {
+		arg := args[i]
+		switch {
+		case arg == "--only" || arg == "-only":
+			if i+1 == len(args) {
+				return "", errors.New("--only needs go or web")
+			}
+			i++
+			only = args[i]
+		case arg == "--help" || arg == "-h":
+			return "", errors.New("usage: loftdev lint [--only go|web]")
+		case strings.HasPrefix(arg, "--only="):
+			only = strings.TrimPrefix(arg, "--only=")
+		case strings.HasPrefix(arg, "-only="):
+			only = strings.TrimPrefix(arg, "-only=")
+		default:
+			return "", fmt.Errorf("unknown argument %q (usage: loftdev lint [--only go|web])", arg)
+		}
+	}
+	switch only {
+	case "all", "go", "web":
+		return only, nil
+	}
+	return "", fmt.Errorf("--only %q: choose go or web", only)
 }
 
 func jsPackages(e *env) []string {

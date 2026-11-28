@@ -17,7 +17,7 @@ type command struct {
 }
 
 var commands = map[string]command{
-	"lint":     {"lint", runLint},
+	"lint":     {"lint [--only go|web]", runLint},
 	"check":    {"check [host [-real]]", runCheck},
 	"gen":      {"gen prices -from <pi-ai package dir> [-check]", runGen},
 	"slots":    {"slots [-n 254]", runSlots},

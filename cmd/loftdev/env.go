@@ -10,7 +10,10 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"time"
 )
+
+const vetMemLimit = "2GiB"
 
 type env struct {
 	root    string
@@ -56,6 +59,42 @@ func (e *env) lab(parts ...string) string {
 
 func (e *env) step(name string) {
 	fmt.Fprintf(e.stdout, "== %s\n", name)
+}
+
+func (e *env) timed(name string, f func() error) error {
+	e.step(name)
+	start := time.Now()
+	err := f()
+	fmt.Fprintf(e.stdout, "   %s: %s\n", name, time.Since(start).Round(time.Millisecond))
+	return err
+}
+
+func (e *env) total(name string, start time.Time) {
+	fmt.Fprintf(e.stdout, "== %s total: %s\n", name, time.Since(start).Round(time.Millisecond))
+}
+
+func (e *env) runVet(ctx context.Context, dir string, args ...string) error {
+	c := e.cmd(ctx, dir, "go", args...)
+	c.Env = memLimited(os.Environ())
+	if err := c.Run(); err != nil {
+		return fmt.Errorf("go %s: %w", strings.Join(args, " "), err)
+	}
+	return nil
+}
+
+func memLimited(environ []string) []string {
+	out := make([]string, 0, len(environ)+1)
+	for _, entry := range environ {
+		if strings.HasPrefix(entry, "GOMEMLIMIT=") {
+			continue
+		}
+		out = append(out, entry)
+	}
+	limit := os.Getenv("LOFTDEV_VET_MEMLIMIT")
+	if limit == "" {
+		limit = vetMemLimit
+	}
+	return append(out, "GOMEMLIMIT="+limit)
 }
 
 func (e *env) cmd(ctx context.Context, dir string, name string, args ...string) *exec.Cmd {
