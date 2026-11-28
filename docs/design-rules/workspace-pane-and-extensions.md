@@ -82,7 +82,7 @@ Cindy offers two paths: a **market** of plugins with trust labels (Cindy officia
 - **ACP fit:** connectors become entries in `session/new` `mcpServers`, next to `loftd computer-mcp`. So **a change applies to tasks you start next**, which the menu says outright. For a mid-task connection, use MCP's URL-mode elicitation (Cindy's `titleMcpUrl`, "Complete the request from {{server}}") as the in-chat card.
 - **P10 is a separate path:** provider-hosted `remote_mcp` stays refused. Connectors run through our own proxy, not the provider's.
 
-**Prototype:** `loftd.connectors` (`ConnectorsApi`: `list`, `subscribe`, `connect`, `requestAccess`) is stubbed with four apps. The **Skills and connectors** menu (plug icon in the composer) lists each app with one action:
+**Prototype:** `loftd.connectors` (`ConnectorsApi`: `list`, `subscribe`, `connect`, `requestAccess`) is stubbed with four apps. The catalog is a sidebar destination ([Navigation and settings](#navigation-and-settings-2026-11-28)); the composer menu that first held it keeps skills only. A destination lists each app with one action:
 
 | State | Hint | Action |
 | --- | --- | --- |
@@ -133,3 +133,65 @@ Loftbox uses the protocol it already has. **ACP `available_commands_update` is t
 | `workspace/src/app.tsx` | `toggleSide`, preview and control state, commands per agent |
 | `workspace/src/state/workspace.ts` | `available_commands_update` → `commands` |
 | `workspace/src/stub/connectors.ts` | Connectors stub; the scripted channel and fake clients that render the rest in tests moved to `workspace/test/fixtures/` |
+
+## Navigation and settings (2026-11-28)
+
+Two placements in the current shell are wrong, and both come from the same mistake: an account-level thing and a workspace-level thing were put inside a task.
+
+### Connectors become a sidebar destination
+
+Today the plug icon in the composer opens **Skills and connectors**. A workspace setting then looks like a per-message action, and its state lives where a user only looks while writing a prompt.
+
+- The rail gets a nav group under the task sections and above the footer, one 32 px row per destination, starting with **Connectors** (`plug` icon, 13 px label, `2/4` in `text-xs tabular-nums text-ink-subtle` on the right). One row per destination, never a submenu; a new destination is a row here, not another menu in the composer.
+- Skills stay in the composer menu, because picking one inserts `/name ` into the draft: it is a writing action, not a place.
+- A row opens the center pane as a view like a task, not a right-pane tab and not a dialog: the rail stays visible, and leaving the view returns to the previously active task. Nothing here is URL-routed, because tasks are not URL-routed either. The body is the admin-enabled catalog with the five states and copy already in [Connectors](#connectors): connected, available, connecting, needs-admin, requested.
+- The composer menu keeps **Skills** only and drops its connectors half. The in-chat **Connect … to continue** card stays, because that is the mid-task path.
+- Why not the right pane: the pane is per task (Desktop · Files · Terminal, closed on start, remembers its tab), while a connector applies to tasks started next, which is what this document already says.
+
+### Agent accounts move to user settings
+
+The **Sign in to \<Agent\>** card renders above the conversation whenever the active agent needs sign-in. The same agent's account state is then reachable only by opening a task that uses it, and a task that needs sign-in shows an account form in the middle of a conversation.
+
+- The sidebar footer (today the Workspace popover) gains a settings icon button that opens **Settings**, another center-pane view. Its first section is **Agent accounts**: one row per agent on `user` sign-in, with its label, its state (Not signed in · Signing in… · Signed in), and its own methods as actions.
+- The card body moves there unchanged: methods, the sign-in terminal at `/auth/<agent>/terminal`, the device-code link and code, the pending prompts, and **Sign in again**. The vault is unaffected.
+- A task whose agent needs sign-in no longer renders the card. It shows one line above the composer, `Sign in to <Agent> to continue`, with a `Sign in` action that opens Settings → Agent accounts with that agent in view, and the rail carries the same reason in Needs you. A task started before sign-in resumes by itself when the agent reports signed in.
+- Vault create and unlock stay automatic and invisible from the `agents` frame wherever the user is, because that is storage, not a decision.
+- Gateway agents are not listed: they use the workspace's key, and the section says so in one muted line instead of showing them as signed in.
+
+### Shell shape
+
+```text
++-----------------------+------------------------------------+
+| ✎ New task      [v]   | Tabs: Task · file · Settings …     |
+| ⌕ Search tasks        |                                    |
+| Needs you   (●)       | (route body)                       |
+| Working     (◌)       |                                    |
+| Recent      (●)       |                                    |
+| Settled (N)           |                                    |
+| --------------------- |                                    |
+| Connectors       2/4  |                                    |
+| --------------------- |                                    |
+| Workspace · ⚙         |                                    |
++-----------------------+------------------------------------+
+```
+
+- Nav rows match `New task` and `Search tasks`: 32 px, `rounded-lg` on hover, active row `bg-hover text-ink`, 16 px `text-ink-subtle` icon, 13 px label.
+- The footer keeps its fixed `h-10` footprint and its popover content (status, browser, storage, Reconnect) and adds the settings icon button.
+- Below 1024 px the drawer holds the same rail, nav rows and footer entries included.
+- Keyboard: the nav rows come before the footer in tab order; opening one moves focus to its heading, and leaving it returns focus to the row that opened it, after selecting the previously active task.
+- The tab strip gains a non-file tab for the open route (`Settings`, `Connectors`), which is not remembered per task and does not add to a task's file tabs.
+
+### Changes in this round
+
+| Area | Change |
+| --- | --- |
+| `workspace/src/views/sidebar.tsx` | nav group with the Connectors row, footer settings button |
+| `workspace/src/views/settings.tsx` (new) | Settings route and its Agent accounts section, reusing `SignInCard` |
+| `workspace/src/views/connectors.tsx` (new) | Connectors route rendering the catalog states |
+| `workspace/src/views/sign-in.tsx` | card extracted from the task view; a one-line sign-in notice replaces it there |
+| `workspace/src/app.tsx` | route state for Settings and Connectors, tab strip entry, focus return |
+| `workspace/src/views/tools-menu.tsx` | connectors removed from the composer menu |
+| `shared/src/ui/icon.tsx` | the `settings` gear path |
+| `workspace/test/` | route, focus-return and notice tests |
+| `PRODUCT.md` §7.5 | the shell description and where each of the two lives |
+| `DESIGN.md` §5 | the rail diagram and nav-row standards above |
