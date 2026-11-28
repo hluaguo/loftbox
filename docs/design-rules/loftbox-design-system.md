@@ -45,7 +45,7 @@ Navigation index, surface inventory, shared UI component map, and settled design
 | `ChoiceSelect` | [select.tsx](../../web/shared/src/ui/select.tsx) | `Select` | Pill trigger opening a `12px` listbox panel (`shadow-pop`) with `8px` rows |
 | `SplitView` | [split.tsx](../../web/shared/src/ui/split.tsx) | `Resizable` | Main + collapsible side pane split with keyboard-accessible handle |
 | `StubNotice` | [stub-notice.tsx](../../web/shared/src/ui/stub-notice.tsx) | `Popover` | Lists active `stubbed()` seams from `stubsOf(loftd)` |
-| `LiveStatus` | [status.tsx](../../web/shared/src/ui/status.tsx) | — | One polite `role="status"` region per surface for a state that changes without a pointer: one sentence per state, empty at first paint, and a value that returns to the opening word is not re-announced |
+| `LiveStatus` | [status.tsx](../../web/shared/src/ui/status.tsx) | — | One polite `<output>` per surface (its implicit `role="status"`) for a state that changes without a pointer: one sentence per state, empty at first paint, and a value that returns to the opening word is not re-announced |
 | `PaneTabs` | [tabs.tsx](../../web/shared/src/ui/tabs.tsx) | `Tabs` (`TabsTabIcon`) | Underline tabs on `border-b border-line`; supports `keepMounted` panels (`hidden ... data-selected:flex`) |
 
 ---
