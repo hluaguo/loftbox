@@ -55,11 +55,12 @@ Navigation index, surface inventory, shared UI component map, and settled design
 | Component | File | Built on | Notes |
 | --- | --- | --- | --- |
 | `Turn`, `UserMessage`, `ReplyActions` | conversation.tsx | `IconButton` | Agent mark column + blocks; Copy → Copied |
+| `Conversation`, `findMatches` | conversation.tsx | `Input`, `IconButton` | Transcript, cite pill and jump chip, plus the `mod+F` find bar: count of rendered matches, `Enter`/`Shift+Enter` stepping, `Esc` returns focus |
 | `WorkBlock`, `ToolRow`, `ThoughtRow` | activity.tsx | `Button`, `Collapsible` | Live ticker, latest-5 preview, guide rail, expandable rows, `Watch` pill |
 | `Deliverables` | conversation.tsx | `Button` | Grouped files card with type tags and Show N more; says when a reply's writes could not all be attributed |
 | `PermissionCard` | conversation.tsx | `Button` | Approval trust surface; settles to one row |
-| `PlanPill`, `QueuePanel` | conversation.tsx | `Collapsible`, `IconButton` | Composer-stack status rows |
-| `Composer` | conversation.tsx | `FileInput` + `FileInputDropzone`, `Textarea`, `ChoiceSelect` | Drop/paste/pick attachments, mode, model, Stop, Send/Queue |
+| `PlanPill`, `QueuePanel` | conversation.tsx | `Collapsible`, `IconButton` | Composer-stack status rows; the plan pill stays readable and says `Ended` once its turn stops |
+| `Composer` | conversation.tsx | `FileInput` + `FileInputDropzone`, `Textarea`, `ChoiceSelect` | Drop/paste/pick attachments, mode (also `Shift+Tab`), model, Stop, Send/Queue; `Enter` sends only where the pointer is fine |
 | `Welcome` | conversation.tsx | `Button` | Suggestion rows fill the composer; hover preview; shuffle |
 | `Sidebar`, `TaskRow`, `WorkspaceFooter` | sidebar.tsx | `Button`, `Input`, `Menu`, `Popover` | Needs you / Working / Recent; search; silent footer popover; a five-second "Moved to Settled · Undo" in the row after a settle |
 
