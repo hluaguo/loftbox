@@ -3,6 +3,7 @@ import { test } from "node:test";
 
 import { fauxAssistantMessage, fauxText, fauxToolCall, type Message } from "@earendil-works/pi-ai";
 
+import type { ToolSpec } from "../src/tools/index.ts";
 import { collect, harness, next } from "./helpers.ts";
 
 test("auto mode runs tool calls and finishes with text", async () => {
@@ -180,4 +181,28 @@ test("a failed compaction summary never enters the history", async () => {
     [],
     "the failed summary must not be sent to the provider",
   );
+});
+
+test("a tool that throws before returning a promise becomes a tool error", async () => {
+  const { agent, faux, store } = await harness();
+  const s = await agent.createSession({ mode: "auto" });
+  faux.setResponses([fauxAssistantMessage([fauxToolCall("explode", {})], { stopReason: "toolUse" }), fauxAssistantMessage("after the explosion")]);
+  const events = collect(agent, s.id);
+  const throwing: ToolSpec = {
+    tool: { name: "explode", description: "throws before returning a promise", parameters: { type: "object", properties: {} } },
+    needsApproval: () => false,
+    run: () => {
+      throw new Error("thrown before a promise");
+    },
+  };
+  await agent.send(s.id, "explode", { extraTools: [throwing] });
+  assert.deepEqual(
+    events.filter((e) => e.type === "error"),
+    [],
+    "the turn must not fail",
+  );
+  const result = store.messages(s.id).find((m) => m.message.role === "toolResult")?.message;
+  assert.equal(result?.role === "toolResult" ? result.isError : false, true);
+  assert.match(result?.role === "toolResult" && result.content[0]?.type === "text" ? result.content[0].text : "", /thrown before a promise/);
+  assert.equal(faux.state.callCount, 2, "the model must get the tool error and answer");
 });

@@ -253,12 +253,15 @@ export class Agent {
       store.recordToolCall(id, call.id, call.name, args, "approved");
     }
     this.emit(id, { type: "tool", callId: call.id, name: call.name, kind, state: "running", args });
-    const outcome = await spec
-      .run(args, {
+    let outcome: ToolOutcome;
+    try {
+      outcome = await spec.run(args, {
         workspace: this.opts.workspace,
         signal: run.controller.signal,
-      })
-      .catch((err: unknown): ToolOutcome => ({ content: [{ type: "text", text: err instanceof Error ? err.message : String(err) }], isError: true }));
+      });
+    } catch (err) {
+      outcome = { content: [{ type: "text", text: err instanceof Error ? err.message : String(err) }], isError: true };
+    }
     const state = outcome.isError ? "error" : "done";
     store.recordToolCall(id, call.id, call.name, args, state);
     this.emit(id, { type: "tool", callId: call.id, name: call.name, kind, state, outcome });
