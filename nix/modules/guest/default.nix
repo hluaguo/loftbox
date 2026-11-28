@@ -25,6 +25,14 @@ let
     DISPLAY = display;
     XAUTHORITY = "${run}/xauthority";
   };
+  cuaPort = 8000;
+  cuaListen = [
+    "--host"
+    "127.0.0.1"
+    "--port"
+    (toString cuaPort)
+  ];
+  cuaOutputRule = "oif lo tcp dport ${toString cuaPort} meta skuid != ${toString uids.loftd} drop";
 
   agentNames = lib.sort builtins.lessThan (builtins.attrNames cfg.agents);
   agentEntries = lib.imap0 (idx: name: {
@@ -209,6 +217,24 @@ in
       {
         assertion = !(config.systemd.services.loftd.serviceConfig.RestrictSUIDSGID or false);
         message = "loftd confines file access with openat2, which systemd's RestrictSUIDSGID= seccomp filter turns into ENOSYS.";
+      }
+      {
+        assertion =
+          let
+            table = config.networking.nftables.tables.loft.content;
+            parts = lib.splitString cuaOutputRule table;
+            before = lib.last (lib.splitString "chain output {" (builtins.head parts));
+            exec = config.systemd.services.loft-computer-cua.serviceConfig.ExecStart;
+          in
+          lib.length parts == 2
+          && !(lib.hasInfix "ct state established,related accept" before)
+          && lib.all (arg: lib.hasInfix arg exec) [
+            "--host"
+            "127.0.0.1"
+            "--port"
+            (toString cuaPort)
+          ];
+        message = "Only loftd may reach the Cua server: the guest's output chain must drop every other user's connection to ${toString cuaPort} before the conntrack shortcut, and the server must listen on 127.0.0.1 there.";
       }
       {
         assertion = lib.all (unit: !(config.systemd.services.${unit}.serviceConfig.PrivateTmp or false)) [
@@ -401,8 +427,8 @@ in
         }
         chain output {
           type filter hook output priority filter; policy drop;
+          ${cuaOutputRule}
           ct state established,related accept
-          oif lo tcp dport 8000 meta skuid != ${toString uids.loftd} drop
           oif lo accept
           ip daddr 10.77.0.0/16 ip daddr & 0.0.0.255 == 0.0.0.1 tcp dport { 80, 3128 } accept
         }
@@ -621,13 +647,7 @@ in
 
         loft-computer-cua = desktopUnit {
           description = "Cua computer server";
-          exec = [
-            "${loftPkgs.cua-computer-server}/bin/cua-computer-server"
-            "--host"
-            "127.0.0.1"
-            "--port"
-            "8000"
-          ];
+          exec = [ "${loftPkgs.cua-computer-server}/bin/cua-computer-server" ] ++ cuaListen;
           extra.Environment = [ "CUA_TELEMETRY=0" ];
         };
 

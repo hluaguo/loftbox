@@ -205,7 +205,7 @@ output:  policy drop
          ip daddr 10.77.<n+1>.1 tcp dport { 80, 3128 } accept
 ```
 
-Only `loftd` can reach the Cua server and the agent sockets (`/run/loft/agents/*.sock`, owner `loftd`, mode `0600`). Agents reach Cua only through `loftd`'s gated port `8001`. Xvnc runs with `-nolisten tcp` and an Xauthority file owned by `computer`, so the agent can't open the display. The guest firewall is defense in depth. The host firewall is authoritative.
+Only `loftd` can reach the Cua server: the guest's output chain drops every connection to `127.0.0.1:8000` that does not come from its uid, before the conntrack shortcut, and a Nix assertion keeps that rule and the server's listen address together. Only `loftd` can reach the agent sockets (`/run/loft/agents/*.sock`, owner `loftd`, mode `0600`). Agents reach Cua only through `loftd`'s gated port `8001`. Xvnc runs with `-nolisten tcp` and an Xauthority file owned by `computer`, so the agent can't open the display. The guest firewall is defense in depth. The host firewall is authoritative.
 
 ### 5.3 Host firewall
 
@@ -311,6 +311,8 @@ Loftbox packages [Cua](https://github.com/trycua/cua)'s `cua-computer-server` an
 2. **Applies policy:** kinds outside `guest.computer.allow` (default `observe`, `input`) are denied. While a human holds desktop control, `input` and `exec` are denied with `human_has_control`.
 3. **Logs** `{ts, kind, action, decision}` to `/var/lib/loft/actions.jsonl`.
 4. **Forwards** allowed commands. Denials use Cua's error shape, `{"success": false, "error": "<reason>"}`.
+
+Nothing else in the guest can skip that list: Cua listens on `127.0.0.1:8000` only, and the guest firewall drops output to that port from any uid but `loftd` (`networking.nftables.tables.loft`, asserted in the guest module and re-checked from `agent-loft` by `loftdev check host`).
 
 ### 7.4 Agents
 

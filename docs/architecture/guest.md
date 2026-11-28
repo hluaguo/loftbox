@@ -75,6 +75,8 @@ File access runs through `internal/shared/confined`, which opens with `openat2` 
 
 The gate in `internal/guest/loftd/gate.go` fronts Cua at `127.0.0.1:8001`. Each command is classified (`observe`, `input`, `exec`, `fs`), checked against `guest.computer.allow`, denied while a human holds desktop control, appended to `/var/lib/loft/actions.jsonl`, and only then forwarded to `127.0.0.1:8000`. Unknown commands are denied. `computer-mcp` exposes the same gate to agents as `computer_*` tools, so any ACP agent gets the desktop without knowing about Cua.
 
+The gate is the only consumer Cua allows. `nix/modules/guest/default.nix` builds the port once (`cuaPort`), passes it to `cua-computer-server --host 127.0.0.1 --port <n>`, and puts `oif lo tcp dport <n> meta skuid != 901 drop` first in the guest's output chain — before `ct state established,related accept`, so an agent cannot ride a conntrack entry that loftd opened. A guest assertion fails the evaluation if that rule moves behind the conntrack shortcut, disappears, or the server stops listening on `127.0.0.1:<n>`; `loftdev check host` re-checks it from `agent-loft` (`verifyAgentLoopbackProbe`).
+
 ## Traps
 
 - `RestrictSUIDSGID=` turns `openat2` into `ENOSYS`; `loftd` must not set it, and a Nix assertion enforces that.
