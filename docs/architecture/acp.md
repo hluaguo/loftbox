@@ -79,7 +79,7 @@ One JSON object per text frame. Non-JSON gets `{"type":"error","message":"invali
 
 `content` accepts three shapes in this order (`parsePromptBlocks`, `ws.go:37-62`): a JSON array of ACP `ContentBlock`s, a JSON string (wrapped as one `{ "type": "text", "text": ... }` block), or, when `content` is absent, the legacy `prompt` array. Anything else is `{"type":"error","id":...,"message":"invalid prompt content"}`. An empty result is rejected by the manager with `empty prompt` (`manager.go:351-353`). The browser should send the array form; the other two exist for the harness and older clients.
 
-`permission` is forgiving on purpose (`ws.go:293-303`): `optionId` alone becomes `{ "outcome": "selected", "optionId": ... }`; an `outcome` object is used as given; neither becomes `{ "outcome": "cancelled" }`, so a bare `{ "type": "permission", "requestId": ... }` denies. `optionId` values are whatever the agent advertised — `loft-agent` sends `allow_once`, `allow_always`, `reject_once`, `reject_always` (`agent/src/acp.ts:229-234`), and other agents send their own.
+`permission` is forgiving on purpose (`ws.go:293-303`): `optionId` alone becomes `{ "outcome": "selected", "optionId": ... }`; an `outcome` object is used as given; neither becomes `{ "outcome": "cancelled" }`, so a bare `{ "type": "permission", "requestId": ... }` denies. `optionId` values are whatever the agent advertised — `loft-agent` sends `allow_once`, `allow_always`, `reject_once`, `reject_always` (`agent/src/acp.ts:234-238`), and other agents send their own.
 
 `config` carries `value` as a string only (`ws.go:26-27`, `protocol.go:132-136`), so a boolean config option cannot be set from the browser today. When `configId` is `mode` and the session has modes but no config options, `loftd` calls the older `session/set_mode` and synthesises a `current_mode_update` (`manager.go:507-534`).
 
@@ -126,7 +126,7 @@ Every `vault.*` message ends in two frames: the `vault` reply and a fresh `agent
 { "type": "turn", "id": "9f2c1a4b8d3e", "status": "started", "busy": true }
 { "type": "turn", "id": "9f2c1a4b8d3e", "status": "finished", "stopReason": "end_turn", "busy": false }
 { "type": "turn", "id": "9f2c1a4b8d3e", "status": "cancelled", "stopReason": "cancelled", "busy": false }
-{ "type": "turn", "id": "9f2c1a4b8d3e", "status": "error", "error": "acp rpc -32603: model request failed", "busy": false }
+{ "type": "turn", "id": "9f2c1a4b8d3e", "status": "error", "error": "acp rpc -32603: Internal error: 429: rate limit reached", "busy": false }
 { "type": "error", "id": "9f2c1a4b8d3e", "message": "session is busy" }
 { "type": "error", "agent": "claude", "message": "agent \"claude\" uses \"gateway\" sign-in, not user authenticate" }
 { "type": "authenticated", "agent": "claude", "methodId": "claude-login", "ok": true }
@@ -169,7 +169,7 @@ Two server-side ordering facts worth knowing. The replay batch is enqueued after
 | `cancelled` | `cancelled` | — | the agent honoured `session/cancel` |
 | `error` | — | the failure text | `session/prompt` returned a JSON-RPC error, the connection was gone, or `session/load` failed first |
 
-`loft-agent` returns `end_turn`, `cancelled`, `max_turn_requests` (`LOFT_MAX_STEPS`), and turns an internal failure into a JSON-RPC error that lands as `turn.status = "error"` (`agent/src/acp.ts:296-326`).
+`loft-agent` returns `end_turn`, `cancelled`, `max_tokens` (the model hit its output limit) and `max_turn_requests` (`LOFT_MAX_STEPS`); a cancel ends the turn as `cancelled` whether it lands during the model stream, between chunks, or while a tool runs (`agent/src/acp.ts:326-338`). A failure is a JSON-RPC `-32603` whose **message** carries the text, so `turn.error` reads `acp rpc -32603: Internal error: 429: …`: `loftd` formats an ACP error from its code and message and drops `data` (`internal/guest/acp/protocol.go:16-18`), and the detail is load-bearing, because the UI's limit copy matches `429`, `rate limit` and `quota` in that text (`web/workspace/src/state/workspace.ts:323-330`). `session/load` replays each stored tool call at its final status, so a turn cancelled while the model was still emitting a tool call comes back `failed` rather than `in_progress` with no terminal update (`agent/src/acp.ts:85,126`).
 
 **Queueing** is the browser's job and does not exist in `loftd`. The server's only defence is the busy check above, so a second `prompt` while a turn runs is an error, not a queue. The app queues in the view and dispatches on the next `turn` (`web/workspace/src/state/workspace.ts:424-463`, `web/workspace/src/state/workspace.ts:520-532`).
 
