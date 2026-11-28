@@ -48,3 +48,24 @@ func TestRequestLogSince(t *testing.T) {
 		}
 	}
 }
+
+func TestRequestLogSinceBeyondMilliseconds(t *testing.T) {
+	h := newHarness(t)
+	if resp, body := h.do(h.inference, "POST", "/v1/chat/completions", h.key(alice), map[string]any{"model": "stub-completions", "messages": []any{map[string]any{"role": "user", "content": "hi"}}}); resp.StatusCode != http.StatusOK {
+		t.Fatalf("inference: %d %s", resp.StatusCode, body)
+	}
+	for _, raw := range []string{"9223372036854775807", "9223372036854776"} {
+		resp, body := h.do(h.control, "GET", "/control/requests?since="+raw, h.admin, nil)
+		if resp.StatusCode != http.StatusBadRequest || !strings.Contains(string(body), "since must be unix seconds") {
+			t.Fatalf("since=%s: %d %s", raw, resp.StatusCode, body)
+		}
+	}
+	resp, body := h.do(h.control, "GET", "/control/requests?since=9223372036854775", h.admin, nil)
+	var kept []gateway.Request
+	if err := json.Unmarshal(body, &kept); err != nil || resp.StatusCode != http.StatusOK {
+		t.Fatalf("since at the millisecond limit: %d %s %v", resp.StatusCode, body, err)
+	}
+	if len(kept) != 0 {
+		t.Fatalf("a since after every row returned %d rows: %s", len(kept), body)
+	}
+}

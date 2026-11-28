@@ -3,6 +3,7 @@ package gateway
 import (
 	"errors"
 	"fmt"
+	"math"
 	"net/http"
 	"slices"
 	"strconv"
@@ -573,13 +574,15 @@ func (g *Gateway) listRequests(w http.ResponseWriter, r *http.Request) {
 	httpx.WriteJSON(w, http.StatusOK, reqs)
 }
 
+const maxSinceSeconds = math.MaxInt64 / 1000
+
 func sinceQuery(r *http.Request) (time.Time, error) {
 	raw := r.URL.Query().Get("since")
 	if raw == "" {
 		return time.Time{}, nil
 	}
 	seconds, err := strconv.ParseInt(raw, 10, 64)
-	if err != nil || seconds < 0 {
+	if err != nil || seconds < 0 || seconds > maxSinceSeconds {
 		return time.Time{}, fmt.Errorf("since must be unix seconds")
 	}
 	return time.Unix(seconds, 0).UTC(), nil
