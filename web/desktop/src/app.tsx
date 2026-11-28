@@ -1,0 +1,51 @@
+import { createStatusApi, type StatusApi } from "@loftbox/shared/api"
+import { useSubscription } from "@loftbox/shared/effects"
+import { Button } from "@loftbox/shared/ui/button"
+import { Show } from "solid-js"
+import { createViewerSession, type Phase, type RfbFactory } from "./session.ts"
+
+export type AppProps = {
+  readonly rfb: RfbFactory
+  readonly query?: string
+  readonly status?: StatusApi
+  readonly retryBaseMs?: number
+  readonly retryMaxMs?: number
+}
+
+export const desktopSocketUrl = (control: boolean): string => (control ? "/desktop/ws?control=1" : "/desktop/ws")
+
+const lines: Record<Phase, string> = {
+  connecting: "Connecting…",
+  connected: "Connected",
+  lost: "Lost the connection",
+}
+
+export function App(props: AppProps) {
+  const control = () => new URLSearchParams(props.query ?? window.location.search).get("control") === "1"
+  const wiring = () => ({
+    rfb: props.rfb,
+    status: props.status ?? createStatusApi(),
+    retryBaseMs: props.retryBaseMs,
+    retryMaxMs: props.retryMaxMs,
+  })
+  const session = createViewerSession({ control: control(), socketUrl: desktopSocketUrl, ...wiring() })
+  useSubscription(() => () => session.dispose())
+  const line = () => (session.takenOver() ? "Someone else is controlling this desktop" : lines[session.phase()])
+  return (
+    <main class="relative flex h-dvh w-full flex-col overflow-hidden bg-sunken">
+      <div ref={(el) => session.attach(el)} class="min-h-0 w-full flex-1" />
+      <div class="pointer-events-none absolute inset-x-0 bottom-0 flex items-center justify-center gap-2 px-3 py-2">
+        <output
+          class="pointer-events-auto max-w-full truncate rounded-full border border-line bg-raised px-3 py-1 text-xs text-ink-muted"
+        >
+          {line()}
+        </output>
+        <Show when={session.phase() === "lost" && !session.takenOver()}>
+          <Button size="xs" variant="secondary" class="pointer-events-auto" onClick={() => session.reconnect()}>
+            Reconnect
+          </Button>
+        </Show>
+      </div>
+    </main>
+  )
+}
