@@ -1,13 +1,13 @@
 # UI review, 2026-11
 
-The design system as it is used, rather than as it is described: accessibility, keyboard and pointer behaviour, motion, drift from the tokens and radii in [DESIGN.md](DESIGN.md), and where the three apps disagree. Three defects in `web/shared` were fixed so every app inherits them; the rest are findings with the file each would touch.
+The design system as it is used, rather than as it is described: accessibility, keyboard and pointer behaviour, motion, drift from the tokens and radii in [DESIGN.md](DESIGN.md), and where the three apps disagree. The first pass fixed three defects in `web/shared`; the second pass took the three high findings — the control-edge token, the hand-rolled overlays, and the two app shells — each reproduced by a failing test before the fix and kept as a permanent one. What remains is listed with the file each would touch.
 
 ## How this was checked
 
 Paths of the form `views/<file>` below are `web/workspace/src/views/<file>`.
 
 - Read `web/shared/src/ui/**`, [theme.css](../../web/shared/src/theme/theme.css), [effects.ts](../../web/shared/src/effects.ts), and every consumer in `web/workspace/src`, `web/portal/src` and `web/admin/src`.
-- Contrast was computed from the OKLCH values in `theme.css` (OKLCH → sRGB → WCAG relative luminance), Light and Dark, for each documented pairing plus the pairs the code actually renders. No browser was started, so nothing here is measured from a screenshot.
+- Contrast was computed from the OKLCH values in `theme.css` (OKLCH → RGB → WCAG relative luminance), Light and Dark, for each documented pairing plus the pairs the code actually renders, and the control-edge pairs are now pinned by [theme.test.ts](../../web/workspace/test/theme.test.ts). No browser was started, so nothing here is measured from a screenshot.
 - Not checked: a real browser at either colour scheme, the guest (`loftdev up`, `/status`, ACP, desktop, terminal), any screen reader, and the lint gates (`loftbox-vet`, `loft-oxlint`) — the host killed the first attempt for memory, so the rules that would catch raw colours and palette classes were applied by reading.
 
 Severity: **high** blocks a documented requirement today, **medium** is a real defect with a workaround, **low** is drift or polish.
@@ -16,9 +16,9 @@ Severity: **high** blocks a documented requirement today, **medium** is a real d
 
 | # | Area | Severity | Where | Finding | State |
 |---|---|---|---|---|---|
-| 1 | Contrast | high | `web/shared/src/theme/theme.css:18`, `:58` | `line-strong`, the token for "interactive control outlines", is 1.73:1 (Light) and 1.79:1 (Dark) against `raised`. Every `secondary` button, the composer box and the approval card therefore miss the ≥ 3:1 control-edge target in DESIGN.md §2. | Left: needs a token decision (darken `line-strong`, or restate the 3:1 rule as applying to text-bearing edges only) |
-| 2 | Keyboard | high | `web/workspace/src/app.tsx:454`, `:479` | The right-pane sheet and the tasks drawer are hand-rolled overlays: `inert` while closed, `Escape` at `app.tsx:138`, but nothing traps focus while open, so Tab walks into the conversation behind the sheet. `@ui-sdk/solid/drawer` and `/dialog` ship the trap, the initial focus and the dismissal. | Left: `app.tsx` |
-| 3 | Three apps | high | `web/portal/src/app.tsx:1-10`, `web/admin/src/app.tsx:1-10` | Portal and admin are shells that render one centred `h1` and use none of `web/shared/src/ui`; the primitives below are exercised by `web/workspace` alone until those two are built. What they do share is the theme and the `styles.css` prelude. | Left: those apps |
+| 1 | Contrast | high | `web/shared/src/theme/theme.css:18`, `:58` | `line-strong`, the token for "interactive control outlines", was 1.73:1 (Light) and 1.79:1 (Dark) against `raised`, so every `secondary` button, the composer box and the approval card missed the ≥ 3:1 control-edge target in DESIGN.md §2. | **Fixed**: `line-strong` and `line-focus` raised in both modes, pinned by `web/workspace/test/theme.test.ts` and token-decision-table.md |
+| 2 | Keyboard | high | `web/workspace/src/app.tsx:454`, `:479` | The right-pane sheet and the tasks drawer were hand-rolled overlays: `inert` while closed, `Escape` at `app.tsx:138`, but nothing trapped focus while open and nothing returned it on close, so Tab walked into the conversation behind the sheet. | **Fixed**: both are `@ui-sdk/solid` `Dialog` parts, pinned by `web/workspace/test/overlays.test.tsx` |
+| 3 | Three apps | high | `web/portal/src/app.tsx:1-10`, `web/admin/src/app.tsx:1-10` | Portal and admin were shells that rendered one centred `h1` and used none of `web/shared/src/ui`, so the primitives below were exercised by `web/workspace` alone. | **Fixed**: both shells are now `h1` plus a shared `EmptyState` whose title is the `h2`, pinned by each app's `shell.test.tsx` |
 | 4 | Contrast | medium | `web/workspace/src/views/sidebar.tsx:68`, `views/tools-menu.tsx:71`, `views/conversation.tsx:246` | `ink-subtle` as secondary copy inside a row that highlights to `hover`: 4.27:1 in Light, under the 4.5:1 body target, and the token table gives that role to `ink-muted`. The same bug in `web/shared` was fixed (fix 1). | Fixed in shared; app rows left |
 | 5 | ARIA | medium | `web/workspace/src/views/cards.tsx:344` | Question choices are a single-choice list marked with `aria-pressed` on plain buttons, so nothing announces the group or which option is chosen. `@ui-sdk/solid/radio` already ships the group. | Left: `cards.tsx` |
 | 6 | Announcement | medium | `views/connectors.tsx:11-38`, `views/settings.tsx:63`, `views/conversation.tsx:424`, `views/conversation.tsx:849`, `views/file-preview.tsx:227` | Async state changes are silent: connector state words, the sign-in state line, `Copied`/`Couldn't copy`, the upload count. Only the connection banner (`app.tsx:330`, an `<output>`) and `ErrorNotice` (`role="alert"`) announce. | Left: those views |
@@ -35,8 +35,8 @@ Severity: **high** blocks a documented requirement today, **medium** is a real d
 | 17 | Consistency | medium | `views/cards.tsx:187` vs `views/side-pane.tsx:41`; `views/conversation.tsx:898` vs `views/side-pane.tsx:41`; `views/cards.tsx:141` vs `views/connectors.tsx:19`; `views/file-preview.tsx:238` vs `views/conversation.tsx:255` and `views/side-pane.tsx:117` | The same action in different variants: `Take control` is primary in the card and secondary in the pane; `Hand back` is secondary in the banner (DESIGN.md §4 lists *Hand back* under primary) and primary in the pane; `Connect` is primary in the card and secondary on the Connectors page; `Download` is a secondary pill, a ghost icon and a bare link. | Left: those views |
 | 18 | Consistency | medium | `views/side-pane.tsx:284`, `views/sidebar.tsx:341`, `views/connectors.tsx:79` | Three empty states: `EmptyState`, a bare `p`, and an empty `<ul>` with no state at all when the catalog is empty. | Left: those views |
 | 19 | Consistency | medium | `views/conversation.tsx:533`, `views/side-pane.tsx:277` vs `views/file-preview.tsx:249`, `:275`, `:300`, `views/side-pane.tsx:376` | Two failure shapes: `ErrorNotice` for an error, `EmptyState` with an alert icon for a file that will not open, and a bare `p` for a dropped terminal. | Left: those views |
-| 20 | Keyboard | low | `app.tsx:138-145` | The document `Escape` handler checks `defaultPrevented` only for the center view (`:143`); a component that consumed the key can still have the drawer or sheet closed by the same press. | Left: `app.tsx` |
-| 21 | Headings | low | `web/shared/src/ui/empty-state.tsx:10` | The empty-state title is a `div`, so no empty pane has a heading to navigate to. | Left: shared, cosmetic once the states unify |
+| 20 | Keyboard | low | `app.tsx:138-145` | The document `Escape` handler checked `defaultPrevented` only for the center view, so a component that consumed the key could still have the drawer or sheet closed by the same press. | **Fixed** with finding 2: the handler now returns on `defaultPrevented` and leaves overlay dismissal to the dialog |
+| 21 | Headings | low | `web/shared/src/ui/empty-state.tsx:10` | The empty-state title was a `div`, so no empty pane had a heading to navigate to. | **Fixed** with finding 3: the title is an `h2`, which is what gives both shells a section heading |
 | 22 | Focus | low | `views/settings.tsx:41`, `views/connectors.tsx:72` | The focus target heading sets `outline-none`, so a keyboard user who opens Settings or Connectors gets no visible indication of where focus landed. | Left: those views |
 | 23 | Motion | low | `web/shared/src/ui/segmented.tsx:36` | The sliding indicator uses `transition-all`, so it animates every property it inherits rather than the position and size it is documented to slide. It does disable itself under `prefers-reduced-motion`. | Left: shared, cosmetic |
 | 24 | Tokens | low | `web/shared/src/ui/stub-notice.tsx:11` | `border-warning/35` is an opacity modifier the token table does not define, on the one control whose purpose is to be noticed. | Left: shared |
@@ -45,9 +45,30 @@ Severity: **high** blocks a documented requirement today, **medium** is a real d
 | 27 | Copy | low | `views/conversation.tsx:895`, `views/cards.tsx:184`, `views/side-pane.tsx:36` | "You're using the desktop" appears in the banner and the card title, while the pane says "You're in control." DESIGN.md §7 gives the second wording as the term; the first is the §4 banner copy, so the two are both documented and should be reconciled. | Left: docs decision |
 | 28 | Copy | low | `views/conversation.tsx:138` | The agent mark carries a screen-reader-only copy of the agent name on every turn, so a long task announces it once per turn. | Left: `conversation.tsx` |
 
-Counts: 3 high, 16 medium, 9 low.
+Counts: 3 high, 16 medium, 9 low. Five are fixed in this second pass (findings 1, 2, 3, 20, 21); the rest are queued below.
 
-## Fixed in `web/shared`
+## Fixed this round, with the reproduction
+
+Each finding was reproduced on the tree before the code changed, and each reproduction is now a permanent test.
+
+1. **The token (finding 1).** `cd web/workspace && pnpm vitest run test/theme.test.ts` reads `theme.css`, converts every `oklch()` token, and asserts `line-strong` and `line-focus` reach 3:1 on `canvas`, `surface`, `sunken`, `raised`, `chip`, `hover` and `pressed` in both modes.
+   - Before: `2 failed | 2 passed` — `line-strong on canvas, light: expected 1.6365 to be greater than or equal to 3`, `line-strong on canvas, dark: expected 1.8857 …`.
+   - After: `4 passed`.
+   - Values, Light then Dark: `line-strong` `oklch(0.822 0.009 255)` → `oklch(0.585 0.009 255)` and `oklch(0.375 0.01 260)` → `oklch(0.582 0.009 260)`. Worst pair 3.07:1 Light and 3.08:1 Dark, both on `pressed`; best 4.19:1 and 4.64:1. `line-focus` moved with it, `oklch(0.64 0.012 255)` → `oklch(0.52 0.012 255)` and `oklch(0.52 0.012 260)` → `oklch(0.655 0.012 260)`, so the composer's focus border stays a visible step stronger than its resting border (4.03:1 and 4.12:1 at worst) instead of becoming lighter than it. `line` is untouched: the same test pins it under 2:1, so the structural hairline stays a hairline.
+   - `token-decision-table.md` and DESIGN.md §2 now carry the values and the rule the test enforces.
+2. **Focus containment (finding 2).** `cd web/workspace && pnpm vitest run test/overlays.test.tsx`.
+   - Before: `6 failed` — `the side sheet takes focus when it opens … expected false to be true`, `Escape from inside the side sheet returns focus to the button that opened it … expected <button> to be <button>`, `the side sheet backdrop is a presentation layer, not a tab stop … expected null to be 'presentation'`, and the same three for the tasks drawer.
+   - After: `7 passed`.
+   - The sheet and the drawer are now `Dialog` + `DialogBackdrop` + `DialogContent` with a screen-reader-only `DialogTitle`. The tests pin that focus enters the panel, that `Escape` from inside returns it to the button that opened it, that the backdrop is a presentation layer with no tab stop, and that `Escape` closes the sheet without closing the Settings view behind it. The desktop iframe and the terminal stay mounted because the sheet's content is `keepMounted`; `app.test.tsx` now asserts the closed panel through `hidden` rather than the old `inert`.
+   - One knock-on change: the header's pane button is a toggle that stays in place (`Show desktop and files` / `Hide desktop and files`). It used to unmount while the pane was open, which left the dialog with no trigger to hand focus back to. DESIGN.md §5 records it.
+3. **The two app shells (finding 3).** `cd web/portal && pnpm test` and `cd web/admin && pnpm test`.
+   - Before, in both apps: `1 failed | 1 passed` — `the portal shell has one page heading and one section heading … expected [ 'H1' ] to deeply equal [ 'H1', 'H2' ]`.
+   - After: `2 passed` in each.
+   - Each shell is one `h1` and a shared `EmptyState` (icon, `h2` title "Not built yet", one muted line), which is also why the `EmptyState` title became an `h2` (finding 21). DESIGN.md §4 records the empty state and §5 the shells' place.
+
+Not proved this way, and said plainly: findings 4–19 and 22–28 below are still findings from reading and token arithmetic only — no reproduction was written, because they need app views this round did not touch. The contrast numbers for findings 4, 14 and 15 come from the same token maths as fix 1, but no test pins them.
+
+## Fixed in `web/shared`, first pass
 
 All three are called out in DESIGN.md §4 under *Selects*.
 
@@ -80,3 +101,28 @@ Do not redo these.
 - `loftbox-design-system.md` describes `EmptyState` as having "icon, title, and action slot"; the component has no action slot, and no caller wants one yet.
 - `token-decision-table.md` omits `--motion-ease-move`, which `theme.css` defines and the split uses.
 - `DESIGN.md` §2 and `theme.css` disagree about control-edge contrast; finding 1 needs the decision, not a rewrite of the rule.
+
+## Remaining, for the queue
+
+Medium, in the order they cost the most:
+
+| # | Where it would change | Finding |
+|---|---|---|
+| 4 | `views/sidebar.tsx`, `views/tools-menu.tsx`, `views/conversation.tsx` | `ink-subtle` as secondary copy inside rows that highlight to `hover` (4.27:1 Light). The shared rows are fixed; these three are not. |
+| 5 | `views/cards.tsx` | Question choices use `aria-pressed` instead of a `@ui-sdk/solid/radio` group. |
+| 6 | `views/connectors.tsx`, `views/settings.tsx`, `views/conversation.tsx`, `views/file-preview.tsx` | No live region for connector state, sign-in state, `Copied`/`Couldn't copy`, upload count. |
+| 7 | `views/main-tabs.tsx`, `views/conversation.tsx`, `views/settings.tsx`, `views/connectors.tsx` | Two `h1` on screen at once. |
+| 8 | `views/conversation.tsx`, `views/rich-text.tsx` | `h3` with no `h2`; every Markdown heading flattened to `h3`. |
+| 9 | `views/main-tabs.tsx` | File-tab close button is `tabindex="-1"`, 20 px, invisible until hover. |
+| 10 | `views/conversation.tsx`, `views/cards.tsx` | Focus is lost when an approval folds or a question minimises. |
+| 11 | shared sizes, `views/conversation.tsx`, `views/main-tabs.tsx`, `views/connectors.tsx` | 20–28 px touch targets; the 44 px rule only covers the collapsed approval row. |
+| 12 | `views/conversation.tsx` | Two touch-invisible affordances without `[@media(hover:none)]`. |
+| 13 | fifteen call sites across `views/` | Controls rebuilt from `ui-button-frame ui-btn-*` instead of `Button`/`IconButton`. |
+| 14 | `views/main-tabs.tsx`, `views/side-pane.tsx`, `views/rich-text.tsx`, `views/connectors.tsx` | Radii outside the four tiers. |
+| 15 | `views/conversation.tsx` | `text-accent` on `accent-soft` where the table pairs `accent-ink`. |
+| 16 | `views/connectors.tsx`, `views/cards.tsx`, `views/sidebar.tsx`, `views/settings.tsx` | One state rendered four ways. |
+| 17 | `views/cards.tsx`, `views/side-pane.tsx`, `views/conversation.tsx`, `views/connectors.tsx`, `views/file-preview.tsx` | Same action in different variants (`Take control`, `Hand back`, `Connect`, `Download`). |
+| 18 | `views/side-pane.tsx`, `views/sidebar.tsx`, `views/connectors.tsx` | Three empty-state shapes, and none for an empty connector catalog. |
+| 19 | `views/conversation.tsx`, `views/side-pane.tsx`, `views/file-preview.tsx` | Two failure shapes: `ErrorNotice`, `EmptyState` with an alert icon, a bare `p`. |
+
+Low, still open: 22 (`outline-none` on the focus target headings), 23 (`transition-all` on the segmented indicator), 24 (`border-warning/35`), 25 (off-grid spacing), 26 (two underline-tab implementations), 27 ("You're using the desktop" vs "You're in control."), 28 (agent mark repeats the agent name every turn).
