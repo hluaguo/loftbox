@@ -136,6 +136,20 @@ let
       clientSecretFile = if p.preset == "dex" then p.clientSecretFile else "${creds "loftbox-portal"}/oidc-${name}";
     };
 
+  providerProblems = lib.concatLists (
+    lib.mapAttrsToList (
+      name: p:
+      lib.optional (p.clientId == "") "oidc.providers.${name}.clientId is required"
+      ++ lib.optional (p.preset == "microsoft" && p.tenantId == null) "oidc.providers.${name}.tenantId is required with preset microsoft"
+      ++ lib.optional (
+        p.preset == "microsoft" && (p.allowEmails != [ ] || p.allowDomains != [ ] || p.denyEmails != [ ])
+      ) "oidc.providers.${name}: preset microsoft admits by groups or roles only; email rules are not allowed"
+      ++ lib.optional (
+        (p.preset == "generic" || p.preset == "dex") && p.issuer == null
+      ) "oidc.providers.${name}.issuer is required with preset ${p.preset}"
+    ) cfg.oidc.providers
+  );
+
   portalConfig = json.generate "portal.json" {
     inherit (cfg) publicUrl workspaceUrl idleTimeout;
     listen = "127.0.0.1:8090";
@@ -512,6 +526,14 @@ in
       {
         assertion = providers != { };
         message = "services.loftbox needs at least one OIDC provider.";
+      }
+      {
+        assertion = providerProblems == [ ];
+        message = "services.loftbox.oidc.providers holds values the portal refuses at startup (internal/host/portal/config.go, ProviderConfig.validate): ${lib.concatStringsSep "; " providerProblems}. The unit would restart until systemd gives up, no origin would answer, and loftdev deploy would wait ten minutes and fail.";
+      }
+      {
+        assertion = cfg.guest.stateMiB >= 1024;
+        message = "services.loftbox.guest.stateMiB (${toString cfg.guest.stateMiB}) is below 1024 MiB, which the portal refuses at startup (internal/host/portal/config.go, Config.Validate).";
       }
       {
         assertion = (cfg.tls.certFile == null) == (cfg.tls.keyFile == null);

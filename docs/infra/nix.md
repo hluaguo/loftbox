@@ -6,7 +6,7 @@ One flake builds the host binary, the guest binary, the agent, the linters, the 
 
 | Output | Contents |
 |---|---|
-| `packages.<system>` | `loftbox`, `loftdev`, `loftd`, `loftbox-vet`, `web-workspace`, `loft-agent`, `loft-oxlint`, `cua-computer-server`; `default` is `loftbox` |
+| `packages.<system>` | `loftbox`, `loftdev`, `loftd`, `loftbox-vet`, `web-workspace`, `web-portal`, `web-admin`, `loft-agent`, `loft-oxlint`, `cua-computer-server`; `default` is `loftbox` |
 | `devShells.<system>.default` | Go 1.27, Node 24, pnpm 12 |
 | `nixosModules` | `host`, `guest`, `targets.ssh`; `default` is `host` |
 | `nixosConfigurations` | `dev` (the qemu-vm host), `example-google`, `example-entra` |
@@ -37,7 +37,7 @@ pnpm is pinned to 12.9.0 in each `packageManager`, matching nixpkgs `pnpm_12`; a
 
 `nix/modules/host` declares `services.loftbox` and every host unit, `nix/modules/guest` builds the guest image, `nix/modules/targets` holds the SSH profile and the disko layout for deployment, plus the dev VM.
 
-Static invariants are assertions rather than prose. The host module asserts that RAM is never exactly 2048 MiB, that TAP names fit 15 characters, that the two origins differ, that at least one OIDC provider exists, that TLS files are set together, that no OIDC secret path is inside `/nix/store`, and that every `loftbox-*` unit keeps the shared `hardening` sandbox (`NoNewPrivileges`, `ProtectSystem=strict`, `ProtectHome`, `PrivateTmp`). `loftbox-secrets` writes the service tokens as root and now runs under that sandbox too, with `ReadWritePaths` on the secrets directory only. The guest module asserts the four `RestrictSUIDSGID`/`PrivateTmp`/socket-ordering properties and validates agent names, `defaultAgent` and commands; [../architecture/guest.md](../architecture/guest.md) explains why each exists.
+Static invariants are assertions rather than prose. The host module asserts that RAM is never exactly 2048 MiB, that the TAP names fit 15 characters, that the two origins differ, that at least one OIDC provider exists, that TLS files are set together, that no OIDC secret path is inside `/nix/store`, that the per-slot overhead fits in `hostReserveMiB` and the guests fit in `hostMemMiB` ([../architecture/host.md](../architecture/host.md) has that arithmetic), and that every `loftbox-*` unit keeps the shared `hardening` sandbox (`NoNewPrivileges`, `ProtectSystem=strict`, `ProtectHome`, `PrivateTmp`). Two more repeat what the portal's `Config.Validate` and `ProviderConfig.validate` refuse at startup, so they fail `nix eval` instead of leaving a unit that restarts until systemd gives up: a `microsoft` preset without `tenantId` or with email rules, a `generic` or `dex` preset without `issuer`, an empty `clientId`, and a `guest.stateMiB` below 1024. `loftbox-secrets` writes the service tokens as root and now runs under that sandbox too, with `ReadWritePaths` on the secrets directory only. The guest module asserts the four `RestrictSUIDSGID`/`PrivateTmp`/socket-ordering properties and validates agent names, `defaultAgent` and commands; [../architecture/guest.md](../architecture/guest.md) explains why each exists.
 
 ## Iterating
 
