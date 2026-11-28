@@ -1,13 +1,13 @@
 import type { AvailableCommand, ContentBlock, PermissionOption, PlanEntry, SessionConfigOption, SessionUpdate, ToolCallContent } from "@agentclientprotocol/sdk"
 import type { AcpChannel, AgentInfo, ClientMessage, ServerMessage, SessionSummary } from "@loftbox/shared/api"
 import type { ConnectorsApi } from "@loftbox/shared/api"
-import type { StubDesktop } from "./desktop.ts"
-import type { StubWorkspaceFs } from "./workspace-fs.ts"
+import type { FakeDesktop } from "./fake-desktop.ts"
+import type { MemoryFs } from "./memory-fs.ts"
 
 const AGENTS: readonly AgentInfo[] = [
-  { name: "loft", label: "Loft", default: true },
-  { name: "claude", label: "Claude Code", default: false },
-  { name: "codex", label: "Codex", default: false },
+  { name: "loft", label: "Loft", default: true, signIn: "gateway", ready: true, connected: true },
+  { name: "claude", label: "Claude Code", default: false, signIn: "gateway", ready: true, connected: false },
+  { name: "codex", label: "Codex", default: false, signIn: "gateway", ready: true, connected: false },
 ]
 
 const PERMISSION_OPTIONS: readonly PermissionOption[] = [
@@ -44,7 +44,7 @@ function configFor(model = "balanced", mode = "ask"): SessionConfigOption[] {
   ]
 }
 
-type StubSession = {
+type ScriptedSession = {
   summary: SessionSummary
   log: ServerMessage[]
   config: SessionConfigOption[]
@@ -77,7 +77,7 @@ function historyFor(id: string): ServerMessage[] {
         content: [{ type: "diff", path: "q3-sales-summary.md", oldText: null, newText: "# Q3 sales summary\n\nRevenue grew 6.4% quarter over quarter, led by the South region.\n" }],
       }),
       u(text("agent_message_chunk", "Here's the Q3 picture:\n\n- **Total revenue:** $627,300, up 6.4% on Q2\n- **South** grew fastest at 10.6%\n- **North** is still the largest region at 59% of revenue\n\nI saved this as `q3-sales-summary.md` in your files.")),
-      { type: "turn", id, stopReason: "end_turn" },
+      { type: "turn", id, status: "finished", stopReason: "end_turn" },
     ]
   }
   return [
@@ -86,7 +86,7 @@ function historyFor(id: string): ServerMessage[] {
     u({ sessionUpdate: "tool_call", toolCallId: "h5", title: "Visiting northwind.example/pricing", kind: "fetch", status: "completed" }),
     u({ sessionUpdate: "tool_call", toolCallId: "h6", title: "Visiting contoso.example/plans", kind: "fetch", status: "completed" }),
     u(text("agent_message_chunk", "Northwind starts at $12 per seat per month and Contoso at $15. Fabrikam doesn't publish prices; their site asks you to contact sales.")),
-    { type: "turn", id, stopReason: "end_turn" },
+    { type: "turn", id, status: "finished", stopReason: "end_turn" },
   ]
 }
 
@@ -162,9 +162,9 @@ function titleFrom(prompt: string): string {
 
 class Cancelled extends Error {}
 
-export type StubSessionsOptions = {
+export type ScriptedChannelOptions = {
   readonly delayScale?: number
-  readonly desktop?: StubDesktop
+  readonly desktop?: FakeDesktop
   readonly connectors?: ConnectorsApi
 }
 
@@ -179,10 +179,10 @@ function commands(id: string): ServerMessage {
   return { type: "update", id, update: { sessionUpdate: "available_commands_update", availableCommands: [...SKILLS] } }
 }
 
-export function createStubSessions(fs: StubWorkspaceFs, options?: StubSessionsOptions): AcpChannel {
+export function createScriptedChannel(fs: MemoryFs, options?: ScriptedChannelOptions): AcpChannel {
   const delayScale = options?.delayScale ?? 1
   const listeners = new Set<(message: ServerMessage) => void>()
-  const sessions = new Map<string, StubSession>()
+  const sessions = new Map<string, ScriptedSession>()
   let seq = 0
 
   const seed = (summary: SessionSummary) => {
@@ -197,9 +197,20 @@ export function createStubSessions(fs: StubWorkspaceFs, options?: StubSessionsOp
     })
   }
 
-  const record = (session: StubSession, message: ServerMessage) => {
+  const record = (session: ScriptedSession, message: ServerMessage) => {
     session.log.push(message)
     emit(message)
+  }
+
+  const sessionMessage = (session: ScriptedSession): ServerMessage => {
+    const summary = session.summary
+    return {
+      type: "session",
+      id: summary.id,
+      session: { id: summary.id, agent: summary.agent, agentSessionId: summary.id, title: summary.title, created: summary.created, updated: summary.updated },
+      configOptions: session.config,
+      busy: session.turn !== null,
+    }
   }
 
   const publishSessions = () => {
@@ -209,12 +220,11 @@ export function createStubSessions(fs: StubWorkspaceFs, options?: StubSessionsOp
     })
   }
 
-  const touch = (session: StubSession, patch: Partial<SessionSummary>) => {
+  const touch = (session: ScriptedSession, patch: Partial<SessionSummary>) => {
     session.summary = { ...session.summary, ...patch, updated: new Date().toISOString() }
-    publishSessions()
   }
 
-  const runTurn = async (session: StubSession, blocks: readonly ContentBlock[]) => {
+  const runTurn = async (session: ScriptedSession, blocks: readonly ContentBlock[]) => {
     const prompt = blocks.map((block) => (block.type === "text" ? block.text : "")).join("")
     const id = session.summary.id
     const signal = new AbortController()
@@ -371,16 +381,16 @@ export function createStubSessions(fs: StubWorkspaceFs, options?: StubSessionsOp
       }
       return false
     }
-    const isFirst = !session.log.some((m) => m.type === "update" && m.update.sessionUpdate === "agent_message_chunk")
     const visual = /\b(chart|graph|page|dashboard)\b/i.test(prompt)
     const outputName = `${titleFrom(prompt).toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 32) || "notes"}.${visual ? "html" : "md"}`
 
     for (const block of blocks) send({ sessionUpdate: "user_message_chunk", content: block })
-    touch(session, isFirst ? { title: titleFrom(prompt), busy: true } : { busy: true })
+    touch(session, { busy: true })
+    record(session, { type: "turn", id, status: "started", busy: true })
     try {
       await wait(500)
       if (await specialTurn()) {
-        record(session, { type: "turn", id, stopReason: "end_turn" })
+        record(session, { type: "turn", id, status: "finished", stopReason: "end_turn", busy: false })
         return
       }
       await stream("agent_thought_chunk", "Let me see what's already in the workspace before I start, then check the web for anything missing. ")
@@ -441,11 +451,11 @@ export function createStubSessions(fs: StubWorkspaceFs, options?: StubSessionsOp
         )
       }
       send({ sessionUpdate: "usage_update", used: 18_400, size: 200_000, cost: { amount: 0.04, currency: "USD" } })
-      record(session, { type: "turn", id, stopReason: "end_turn" })
+      record(session, { type: "turn", id, status: "finished", stopReason: "end_turn", busy: false })
     } catch (error) {
       if (!(error instanceof Cancelled)) throw error
       session.permission = null
-      record(session, { type: "turn", id, stopReason: "cancelled" })
+      record(session, { type: "turn", id, status: "cancelled", stopReason: "cancelled", busy: false })
     } finally {
       session.turn = null
       touch(session, { busy: false })
@@ -455,7 +465,7 @@ export function createStubSessions(fs: StubWorkspaceFs, options?: StubSessionsOp
   const handle = (message: ClientMessage) => {
     switch (message.type) {
       case "sessions.list": {
-        emit({ type: "agents", agents: AGENTS })
+        emit({ type: "agents", defaultAgent: "loft", agents: AGENTS })
         publishSessions()
         const latest = [...sessions.values()].find((s) => s.summary.agent === "loft")
         if (latest) emit(commands(latest.summary.id))
@@ -464,16 +474,18 @@ export function createStubSessions(fs: StubWorkspaceFs, options?: StubSessionsOp
       case "session.new": {
         const now = new Date().toISOString()
         const id = `s-${Date.now().toString(36)}-${++seq}`
-        sessions.set(id, {
-          summary: { id, agent: message.agent, title: "New task", created: now, updated: now, busy: false },
+        const title = message.title?.trim() ? message.title : "New task"
+        const session: ScriptedSession = {
+          summary: { id, agent: message.agent, title, created: now, updated: now, busy: false },
           log: [],
           config: configFor(),
           turn: null,
           permission: null,
           question: null,
           alwaysAllow: false,
-        })
-        publishSessions()
+        }
+        sessions.set(id, session)
+        emit(sessionMessage(session))
         emit(commands(id))
         return
       }
@@ -483,7 +495,7 @@ export function createStubSessions(fs: StubWorkspaceFs, options?: StubSessionsOp
           emit({ type: "error", id: message.id, message: "This task no longer exists." })
           return
         }
-        emit({ type: "update", id: message.id, update: { sessionUpdate: "config_option_update", configOptions: session.config } })
+        emit(sessionMessage(session))
         emit(commands(message.id))
         for (const entry of session.log) emit(entry)
         return

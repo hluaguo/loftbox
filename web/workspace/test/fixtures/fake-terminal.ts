@@ -1,9 +1,9 @@
 import type { TerminalApi } from "@loftbox/shared/api"
-import type { StubWorkspaceFs } from "./workspace-fs.ts"
+import type { MemoryFs } from "./memory-fs.ts"
 
 const PROMPT = "loft@workspace:~$ "
 
-export function createStubTerminal(fs: StubWorkspaceFs): TerminalApi {
+export function createFakeTerminal(fs: MemoryFs): TerminalApi {
   const run = (command: string): string => {
     const [name, ...args] = command.trim().split(/\s+/)
     switch (name) {
@@ -31,6 +31,10 @@ export function createStubTerminal(fs: StubWorkspaceFs): TerminalApi {
       let open = true
       queueMicrotask(() => onData(`Workspace shell. Files you and your agents create live here.\n${PROMPT}`))
       return {
+        ready: Promise.resolve(),
+        resize() {
+          return undefined
+        },
         write(data) {
           if (!open) return
           for (const char of data) {

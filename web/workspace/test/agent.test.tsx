@@ -3,13 +3,13 @@ import { createAgent } from "@ui-sdk/solid/agent"
 import { expect, test } from "vitest"
 import { App } from "../src/app.tsx"
 import { LoftdContext } from "../src/loftd-context.ts"
-import { createLoftd } from "../src/loftd.ts"
+import { createTestLoftd } from "./fixtures/test-loftd.ts"
 
 const agent = createAgent()
 
 test("an agent can inspect and operate the workspace controls", async () => {
   render(() => (
-    <LoftdContext value={createLoftd({ delayScale: 0 })}>
+    <LoftdContext value={createTestLoftd({ delayScale: 0 })}>
       <App />
     </LoftdContext>
   ))

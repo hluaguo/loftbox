@@ -4,7 +4,7 @@ import { fireEvent, render, screen, waitFor } from "@solidjs/testing-library"
 import { createSignal } from "solid-js"
 import { expect, test } from "vitest"
 import { LoftdContext } from "../src/loftd-context.ts"
-import { createLoftd } from "../src/loftd.ts"
+import { createTestLoftd } from "./fixtures/test-loftd.ts"
 import { emptyView, type Prompt, type SessionView, type TimelineItem } from "../src/state/workspace.ts"
 import { LIVE_PREVIEW, WorkBlock, type WorkItem } from "../src/views/activity.tsx"
 import { blockedBy, QuestionCard, questionOf, ScopePopover, type QuestionCardData } from "../src/views/cards.tsx"
@@ -197,7 +197,7 @@ function uploadGate(): UploadGate {
 }
 
 function loftdWithPut(put: (path: string) => Promise<void>): Loftd {
-  const base = createLoftd({ delayScale: 0 })
+  const base = createTestLoftd({ delayScale: 0 })
   return { ...base, files: { ...base.files, put: (path: string) => put(path) } }
 }
 
@@ -265,7 +265,7 @@ test("a quoted excerpt is shown above the composer and sent as a blockquote", as
   const sent: Prompt[] = []
   render(
     composerHarness(
-      createLoftd({ delayScale: 0 }),
+      createTestLoftd({ delayScale: 0 }),
       { text: "Check the numbers", attachments: [], quotes: [{ text: "Revenue grew 6.4%", source: "q3-sales-summary.md" }] },
       (prompt) => sent.push(prompt),
     ),
@@ -280,7 +280,7 @@ test("a quoted excerpt is shown above the composer and sent as a blockquote", as
 test("a quote chip can be removed before sending", async () => {
   render(
     composerHarness(
-      createLoftd({ delayScale: 0 }),
+      createTestLoftd({ delayScale: 0 }),
       { text: "", attachments: [], quotes: [{ text: "Revenue grew 6.4%" }] },
       noop,
     ),
@@ -293,7 +293,7 @@ test("a quoted excerpt alone is enough to send", async () => {
   const sent: Prompt[] = []
   render(
     composerHarness(
-      createLoftd({ delayScale: 0 }),
+      createTestLoftd({ delayScale: 0 }),
       { text: "", attachments: [], quotes: [{ text: "Only the quote" }] },
       (prompt) => sent.push(prompt),
     ),
@@ -401,7 +401,7 @@ function conversationView(): SessionView {
 
 function ConversationHarness(props: { onContinue?: () => void }) {
   return (
-    <LoftdContext value={createLoftd({ delayScale: 0 })}>
+    <LoftdContext value={createTestLoftd({ delayScale: 0 })}>
       <Conversation
         view={conversationView()}
         agent="Loft"

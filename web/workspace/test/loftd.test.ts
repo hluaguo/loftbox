@@ -1,9 +1,9 @@
 import { isStubbed, stubRegistry, stubsOf } from "@loftbox/shared/stub"
 import { expect, test } from "vitest"
-import { createLoftd } from "../src/loftd.ts"
+import { createTestLoftd } from "./fixtures/test-loftd.ts"
 
 test("every stubbed loftd seam is registered, so the prototype notice lists it", () => {
-  const loftd = createLoftd()
+  const loftd = createTestLoftd()
   const stubbedMembers = Object.entries(loftd)
     .filter(([, member]) => isStubbed(member))
     .map(([name]) => `loftd.${name}`)

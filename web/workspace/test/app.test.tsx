@@ -3,10 +3,10 @@ import { cleanup, fireEvent, render, screen, waitFor, within } from "@solidjs/te
 import { expect, test } from "vitest"
 import { App } from "../src/app.tsx"
 import { LoftdContext } from "../src/loftd-context.ts"
-import { createLoftd } from "../src/loftd.ts"
+import { createTestLoftd } from "./fixtures/test-loftd.ts"
 import { setViewportWidth } from "./viewport.ts"
 
-function renderApp(loftd: Loftd = createLoftd({ delayScale: 0 })) {
+function renderApp(loftd: Loftd = createTestLoftd({ delayScale: 0 })) {
   return render(() => (
     <LoftdContext value={loftd}>
       <App />
@@ -189,7 +189,7 @@ test("typing while an approval is pending declines it and sends the message next
 })
 
 test("messages sent while the agent works are queued and sent when it finishes", async () => {
-  renderApp(createLoftd({ delayScale: 0.05 }))
+  renderApp(createTestLoftd({ delayScale: 0.05 }))
   await openableTask(/Q3 sales summary/)
   await startFromSuggestion("Summarize what's in my files")
   await screen.findByRole("button", { name: "Stop" })
@@ -205,7 +205,7 @@ test("messages sent while the agent works are queued and sent when it finishes",
 })
 
 test("removing a queued message keeps it from sending", async () => {
-  renderApp(createLoftd({ delayScale: 0.05 }))
+  renderApp(createTestLoftd({ delayScale: 0.05 }))
   await openableTask(/Q3 sales summary/)
   await startFromSuggestion("Summarize what's in my files")
   await screen.findByRole("button", { name: "Stop" })
@@ -238,7 +238,7 @@ test("files attached in the composer upload to the workspace and travel with the
 })
 
 test("reloading closes an approval that was already answered", async () => {
-  const loftd = createLoftd({ delayScale: 0 })
+  const loftd = createTestLoftd({ delayScale: 0 })
   renderApp(loftd)
   await openableTask(/Q3 sales summary/)
   await startFromSuggestion("Turn a spreadsheet into a chart and summary")
@@ -402,7 +402,7 @@ test("settling a task folds it into Settled and new work brings it back", async 
 })
 
 test("a composed draft survives a remount", async () => {
-  const loftd = createLoftd({ delayScale: 0 })
+  const loftd = createTestLoftd({ delayScale: 0 })
   renderApp(loftd)
   await screen.findByRole("heading", { name: "What should we work on?" })
   await type("Compare the two pricing pages before Friday")

@@ -3,7 +3,7 @@ import { fireEvent, render, screen, waitFor, within } from "@solidjs/testing-lib
 import type { JSX } from "@solidjs/web"
 import { expect, test } from "vitest"
 import { LoftdContext } from "../src/loftd-context.ts"
-import { createLoftd } from "../src/loftd.ts"
+import { createTestLoftd } from "./fixtures/test-loftd.ts"
 import { type CiteSelection, FilePreview } from "../src/views/file-preview.tsx"
 import { MainTabs, TASK_TAB } from "../src/views/main-tabs.tsx"
 import { type SideTab, SidePane } from "../src/views/side-pane.tsx"
@@ -14,7 +14,7 @@ function preview(
     onAskToRevise?: (path: string) => void
     onCite?: (cite: CiteSelection) => void
   },
-  loftd: Loftd = createLoftd({ delayScale: 0 }),
+  loftd: Loftd = createTestLoftd({ delayScale: 0 }),
 ) {
   return render(() => (
     <LoftdContext value={loftd}>
@@ -30,7 +30,7 @@ function renderTabs(props: {
   onAskToRevise?: (path: string) => void
 }) {
   return render(() => (
-    <LoftdContext value={createLoftd({ delayScale: 0 })}>
+    <LoftdContext value={createTestLoftd({ delayScale: 0 })}>
       <MainTabs
         title="Q3 sales summary"
         files={props.files ?? []}
@@ -49,7 +49,7 @@ function renderTabs(props: {
 
 function renderSide(props: { tab: SideTab; taskFiles?: readonly string[]; loftd?: Loftd }) {
   return render(() => (
-    <LoftdContext value={props.loftd ?? createLoftd({ delayScale: 0 })}>
+    <LoftdContext value={props.loftd ?? createTestLoftd({ delayScale: 0 })}>
       <SidePane
         tab={props.tab}
         onTab={() => undefined}
@@ -200,7 +200,7 @@ test("confirming a delete removes the file from the list", async () => {
 })
 
 test("a delete that fails explains itself and keeps the file", async () => {
-  renderSide({ tab: "files", loftd: denyRemoval(createLoftd({ delayScale: 0 }), "q3-sales-summary.md") })
+  renderSide({ tab: "files", loftd: denyRemoval(createTestLoftd({ delayScale: 0 }), "q3-sales-summary.md") })
   fireEvent.click(await screen.findByRole("button", { name: "Delete q3-sales-summary.md" }))
   fireEvent.click(await screen.findByRole("button", { name: "Confirm delete q3-sales-summary.md" }))
   const alert = await screen.findByRole("alert")

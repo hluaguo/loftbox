@@ -10,11 +10,14 @@ import { PaneTabs } from "@loftbox/shared/ui/tabs"
 import { FileInput, FileInputTrigger } from "@ui-sdk/solid/file-input"
 import { Button as BaseButton } from "@ui-sdk/solid/button"
 import { Input } from "@ui-sdk/solid/input"
-import { createSignal, For, Show } from "solid-js"
+import { createSignal, For, Show, untrack } from "solid-js"
 import { useLoftd } from "../loftd-context.ts"
 import { fileName, formatBytes, relativeTime } from "./format.ts"
 
 export type SideTab = "desktop" | "files" | "terminal"
+
+const MONO_CHAR_WIDTH = 7.3
+const MONO_LINE_HEIGHT = 20
 
 function DesktopPane(props: { agent: string; agentBusy: boolean; control: boolean; onControl: (control: boolean) => void }) {
   const { desktop } = useLoftd()
@@ -60,6 +63,7 @@ type FileListProps = {
   readonly confirmingPath: string | null
   readonly class?: string
   readonly onOpen: (path: string) => void
+  readonly onNavigate: (path: string) => void
   readonly onAskDelete: (path: string) => void
   readonly onKeep: () => void
   readonly onDelete: (entry: WorkspaceEntry) => void
@@ -85,49 +89,56 @@ function FileList(props: FileListProps) {
                 <BaseButton
                   aria-label={`Open ${entry.path}`}
                   class="truncate text-start text-sm text-ink hover:underline"
-                  onClick={() => props.onOpen(entry.path)}
+                  onClick={() => (entry.kind === "dir" ? props.onNavigate(entry.path) : props.onOpen(entry.path))}
                 >
-                  {entry.path}
+                  {fileName(entry.path)}
                 </BaseButton>
                 <Show when={recent(entry)}>
                   <Badge tone="accent">New</Badge>
                 </Show>
               </span>
               <span class="text-xs text-ink-subtle">
-                {formatBytes(entry.size)} · {relativeTime(entry.modified)}
+                <Show when={entry.kind === "dir"} fallback={<>{formatBytes(entry.size)} · {relativeTime(entry.modified)}</>}>
+                  Folder
+                </Show>
               </span>
             </span>
             <Show
-              when={props.confirmingPath === entry.path}
-              fallback={
-                <span class="flex shrink-0 items-center gap-1">
-                  <a
-                    href={files.downloadUrl(entry.path)}
-                    download={fileName(entry.path)}
-                    aria-label={`Download ${entry.path}`}
-                    class="grid size-7 place-items-center rounded-full text-ink-muted opacity-0 transition hover:bg-hover hover:text-ink group-hover:opacity-100 focus-visible:opacity-100 [@media(hover:none)]:opacity-100"
-                  >
-                    <Icon name="download" />
-                  </a>
-                  <IconButton
-                    icon="close"
-                    label={`Delete ${entry.path}`}
-                    size="sm"
-                    class="opacity-0 group-hover:opacity-100 focus-visible:opacity-100 [@media(hover:none)]:opacity-100"
-                    onClick={() => props.onAskDelete(entry.path)}
-                  />
-                </span>
-              }
+              when={entry.kind === "file"}
+              fallback={<Icon name="chevronRight" class="size-4 shrink-0 text-ink-subtle" />}
             >
-              <span class="flex shrink-0 flex-wrap items-center justify-end gap-1">
-                <span class="text-xs text-ink-muted">Delete {fileName(entry.path)}?</span>
-                <Button size="xs" variant="danger" aria-label={`Confirm delete ${entry.path}`} onClick={() => props.onDelete(entry)}>
-                  Delete
-                </Button>
-                <Button size="xs" variant="ghost" aria-label={`Keep ${entry.path}`} onClick={() => props.onKeep()}>
-                  Keep
-                </Button>
-              </span>
+              <Show
+                when={props.confirmingPath === entry.path}
+                fallback={
+                  <span class="flex shrink-0 items-center gap-1">
+                    <a
+                      href={files.downloadUrl(entry.path)}
+                      download={fileName(entry.path)}
+                      aria-label={`Download ${entry.path}`}
+                      class="grid size-7 place-items-center rounded-full text-ink-muted opacity-0 transition hover:bg-hover hover:text-ink group-hover:opacity-100 focus-visible:opacity-100 [@media(hover:none)]:opacity-100"
+                    >
+                      <Icon name="download" />
+                    </a>
+                    <IconButton
+                      icon="close"
+                      label={`Delete ${entry.path}`}
+                      size="sm"
+                      class="opacity-0 group-hover:opacity-100 focus-visible:opacity-100 [@media(hover:none)]:opacity-100"
+                      onClick={() => props.onAskDelete(entry.path)}
+                    />
+                  </span>
+                }
+              >
+                <span class="flex shrink-0 flex-wrap items-center justify-end gap-1">
+                  <span class="text-xs text-ink-muted">Delete {fileName(entry.path)}?</span>
+                  <Button size="xs" variant="danger" aria-label={`Confirm delete ${entry.path}`} onClick={() => props.onDelete(entry)}>
+                    Delete
+                  </Button>
+                  <Button size="xs" variant="ghost" aria-label={`Keep ${entry.path}`} onClick={() => props.onKeep()}>
+                    Keep
+                  </Button>
+                </span>
+              </Show>
             </Show>
           </li>
         )}
@@ -136,16 +147,52 @@ function FileList(props: FileListProps) {
   )
 }
 
+function joinPath(directory: string, name: string): string {
+  return directory.length === 0 ? name : `${directory}/${name}`
+}
+
+function parentOf(path: string): string {
+  const index = path.lastIndexOf("/")
+  return index < 0 ? "" : path.slice(0, index)
+}
+
 function FilesPane(props: { highlight: string | null; onOpen: (path: string) => void; taskFiles?: readonly string[] }) {
   const { files } = useLoftd()
+  const initial = untrack(() => parentOf(props.highlight ?? ""))
+  const [current, setCurrent] = createSignal(initial)
   const [entries, setEntries] = createSignal<readonly WorkspaceEntry[]>([])
   const [confirmingPath, setConfirmingPath] = createSignal<string | null>(null)
   const [failure, setFailure] = createSignal<RemovalFailure | null>(null)
+  let directory = initial
+  let request = 0
+  const crumbs = () => {
+    const path = current()
+    if (path.length === 0) return []
+    const segments = path.split("/")
+    return segments.map((label, index) => ({ label, path: segments.slice(0, index + 1).join("/") }))
+  }
+  const load = async (path: string, token: number) => {
+    try {
+      const listed = await files.listDir(path)
+      if (token === request) setEntries(listed)
+    } catch (error) {
+      void error
+    }
+  }
   const refresh = () => {
-    void files.list().then(setEntries)
+    request += 1
+    void load(directory, request)
   }
   refresh()
   useSubscription(() => files.subscribe(refresh))
+  const navigate = (path: string) => {
+    if (path === directory) return
+    directory = path
+    setCurrent(path)
+    setConfirmingPath(null)
+    setFailure(null)
+    refresh()
+  }
   const outputs = () => {
     const wanted = new Set(props.taskFiles ?? [])
     return entries().filter((entry) => wanted.has(entry.path))
@@ -173,16 +220,49 @@ function FilesPane(props: { highlight: string | null; onOpen: (path: string) => 
   }
   return (
     <div class="flex min-h-0 flex-1 flex-col">
-      <div class="flex h-10 shrink-0 items-center justify-between gap-2 border-b border-line px-3">
-        <span class="text-xs text-ink-muted">
-          {entries().length} {entries().length === 1 ? "file" : "files"}
+      <div class="flex h-10 shrink-0 items-center gap-2 border-b border-line px-3">
+        <nav aria-label="Files" class="flex min-w-0 flex-1 items-center text-xs">
+          <button
+            type="button"
+            aria-current={current().length === 0 ? "page" : undefined}
+            class={cls(
+              "shrink-0 rounded px-1 py-0.5 hover:bg-hover",
+              current().length === 0 ? "font-medium text-ink" : "text-ink-muted hover:text-ink",
+            )}
+            onClick={() => navigate("")}
+          >
+            Your files
+          </button>
+          <For each={crumbs()}>
+            {(crumb, index) => (
+              <>
+                <Icon name="chevronRight" class="size-3 shrink-0 text-ink-subtle" />
+                <button
+                  type="button"
+                  aria-current={index() === crumbs().length - 1 ? "page" : undefined}
+                  title={crumb.path}
+                  class={cls(
+                    "min-w-0 max-w-32 truncate rounded px-1 py-0.5 hover:bg-hover",
+                    index() === crumbs().length - 1 ? "font-medium text-ink" : "text-ink-muted hover:text-ink",
+                  )}
+                  onClick={() => navigate(crumb.path)}
+                >
+                  {crumb.label}
+                </button>
+              </>
+            )}
+          </For>
+        </nav>
+        <span class="hidden shrink-0 text-xs text-ink-subtle tabular-nums sm:inline">
+          {entries().length} {entries().length === 1 ? "item" : "items"}
         </span>
         <FileInput
           aria-label="Upload files"
           multiple
+          class="shrink-0"
           value={[]}
           onValueChange={(picked) => {
-            for (const file of picked) void files.put(file.name, file)
+            for (const file of picked) void files.put(joinPath(directory, file.name), file)
           }}
         >
           <FileInputTrigger class="ui-button-frame ui-btn-secondary inline-flex h-7 items-center gap-1.5 rounded-full px-3 text-[13px] font-medium select-none">
@@ -198,7 +278,16 @@ function FilesPane(props: { highlight: string | null; onOpen: (path: string) => 
           </div>
         )}
       </Show>
-      <Show when={entries().length > 0} fallback={<EmptyState icon="folder" title="No files yet">Files you upload or your agent creates show up here.</EmptyState>}>
+      <Show
+        when={entries().length > 0}
+        fallback={
+          <EmptyState icon="folder" title={current().length > 0 ? "This folder is empty" : "No files yet"}>
+            {current().length > 0
+              ? "Upload files here, or ask your agent to save something in this folder."
+              : "Files you upload or your agent creates show up here."}
+          </EmptyState>
+        }
+      >
         <Show
           when={grouped()}
           fallback={
@@ -209,6 +298,7 @@ function FilesPane(props: { highlight: string | null; onOpen: (path: string) => 
               confirmingPath={confirmingPath()}
               class="min-h-0 flex-1 overflow-y-auto"
               onOpen={props.onOpen}
+              onNavigate={navigate}
               onAskDelete={askDelete}
               onKeep={keep}
               onDelete={remove}
@@ -224,6 +314,7 @@ function FilesPane(props: { highlight: string | null; onOpen: (path: string) => 
                 highlight={props.highlight}
                 confirmingPath={confirmingPath()}
                 onOpen={props.onOpen}
+                onNavigate={navigate}
                 onAskDelete={askDelete}
                 onKeep={keep}
                 onDelete={remove}
@@ -238,6 +329,7 @@ function FilesPane(props: { highlight: string | null; onOpen: (path: string) => 
                   highlight={props.highlight}
                   confirmingPath={confirmingPath()}
                   onOpen={props.onOpen}
+                  onNavigate={navigate}
                   onAskDelete={askDelete}
                   onKeep={keep}
                   onDelete={remove}
@@ -255,12 +347,34 @@ function TerminalPane() {
   const { terminal } = useLoftd()
   const [output, setOutput] = createSignal("")
   const [line, setLine] = createSignal("")
+  const [connected, setConnected] = createSignal(true)
   const [scroller, setScroller] = createSignal<HTMLPreElement>()
-  const session = terminal.open((text) => setOutput((prev) => prev + text))
-  useSubscription(() => () => session.close())
+  const session = terminal.open(
+    (text) => setOutput((prev) => prev + text),
+    () => setConnected(false),
+  )
+  let observer: ResizeObserver | undefined
+  const fit = (element: HTMLElement) => {
+    const cols = Math.max(20, Math.floor(element.clientWidth / MONO_CHAR_WIDTH))
+    const rows = Math.max(5, Math.floor(element.clientHeight / MONO_LINE_HEIGHT))
+    session.resize(cols, rows)
+  }
+  const watch = (element: HTMLDivElement) => {
+    fit(element)
+    observer?.disconnect()
+    observer = new ResizeObserver(() => fit(element))
+    observer.observe(element)
+  }
+  useSubscription(() => () => {
+    observer?.disconnect()
+    session.close()
+  })
   useStickToBottom(scroller, output)
   return (
-    <div class="flex min-h-0 flex-1 flex-col bg-sunken font-mono text-xs/5 text-ink">
+    <div ref={watch} class="flex min-h-0 flex-1 flex-col bg-sunken font-mono text-xs/5 text-ink">
+      <Show when={!connected()}>
+        <p class="border-b border-line bg-surface px-3 py-1.5 text-xs text-ink-muted">Disconnected from the terminal.</p>
+      </Show>
       <pre ref={setScroller} class="min-h-0 flex-1 overflow-y-auto px-3 pt-3 whitespace-pre-wrap">
         {output()}
       </pre>

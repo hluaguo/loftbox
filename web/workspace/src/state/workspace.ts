@@ -153,6 +153,19 @@ export function contentOf(prompt: Prompt): ContentBlock[] {
   ]
 }
 
+export function titleOf(prompt: Prompt): string {
+  const clean = prompt.text.replace(/\s+/g, " ").trim()
+  const fallback = prompt.attachments[0]
+  const title = clean.length > 0 ? clean : (fallback ?? "New task")
+  return title.length > 60 ? `${title.slice(0, 57).trimEnd()}…` : title
+}
+
+function setBusy(sessions: SessionSummary[], id: string, busy: boolean) {
+  const index = sessions.findIndex((session) => session.id === id)
+  const current = sessions[index]
+  if (index >= 0 && current) sessions[index] = { ...current, busy }
+}
+
 function appendChunk(view: SessionView, kind: "user" | "agent" | "thought", block: ContentBlock) {
   const last = view.items.at(-1)
   const attachment = kind === "user" ? attachmentOf(block) : null
@@ -320,16 +333,17 @@ export function createWorkspace(channel: AcpChannel) {
   const dispatch = (id: string, prompt: Prompt) => channel.send({ type: "prompt", id, content: contentOf(prompt) })
 
   const receive = (message: ServerMessage) => {
-    let attach = null as { id: string; prompt: Prompt | null } | null
-    let next = null as { id: string; prompt: Prompt } | null
+    let resume = null as { id: string; prompt: Prompt } | null
     let settledSnapshot: Record<string, boolean> | null = null
     setState((draft) => {
       switch (message.type) {
         case "agents":
-          draft.agents = [...message.agents]
+          draft.agents = message.agents.map((agent) => ({
+            ...agent,
+            default: agent.default || agent.name === message.defaultAgent,
+          }))
           return
         case "sessions": {
-          const known = new Set(draft.sessions.map((s) => s.id))
           const wasBusy = new Set(draft.sessions.filter((s) => s.busy).map((s) => s.id))
           for (const s of message.sessions) {
             const decision = admitUnread({
@@ -346,16 +360,40 @@ export function createWorkspace(channel: AcpChannel) {
             }
           }
           draft.sessions = [...message.sessions]
-          if (draft.pendingNew) {
-            const pending = draft.pendingNew
-            const created = message.sessions.find((s) => !known.has(s.id) && s.agent === pending.agent)
-            if (created) {
-              draft.pendingNew = null
-              draft.activeId = created.id
-              draft.views[created.id] = { ...emptyView(), running: pending.prompt !== null }
-              attach = { id: created.id, prompt: pending.prompt }
-            }
+          return
+        }
+        case "session": {
+          const meta = message.session
+          const summary: SessionSummary = {
+            id: meta.id,
+            agent: meta.agent,
+            title: meta.title.trim().length > 0 ? meta.title : "New task",
+            created: meta.created,
+            updated: meta.updated,
+            busy: message.busy === true,
           }
+          const index = draft.sessions.findIndex((s) => s.id === meta.id)
+          if (index >= 0) draft.sessions[index] = { ...draft.sessions[index], ...summary }
+          else draft.sessions = [summary, ...draft.sessions]
+          if (summary.busy && draft.settled[meta.id]) {
+            delete draft.settled[meta.id]
+            settledSnapshot = plainSettled(draft.settled)
+          }
+          const pending = draft.pendingNew
+          const created = pending !== null && pending.agent === meta.agent
+          const follow = created ? pending.prompt : null
+          if (created) draft.pendingNew = null
+          if (created || draft.activeId === meta.id) draft.activeId = meta.id
+          const previous = draft.views[meta.id]
+          const v = view(meta.id, draft)
+          if (!created && previous) {
+            v.items = []
+            v.plan = null
+            v.usage = null
+          }
+          if (message.configOptions) v.config = message.configOptions.map((option) => ({ ...option }))
+          v.running = summary.busy || follow !== null
+          if (follow !== null) resume = { id: meta.id, prompt: follow }
           return
         }
         case "update": {
@@ -385,15 +423,46 @@ export function createWorkspace(channel: AcpChannel) {
           return
         case "turn": {
           const v = draft.views[message.id]
-          if (!v) return
-          v.running = false
-          closePermissions(v)
-          if (message.stopReason === "cancelled") v.items.push({ kind: "stopped", key: nextKey("stopped"), at: Date.now() })
-          const queued = message.stopReason === "cancelled" ? undefined : v.queue.shift()
-          if (queued) {
-            v.running = true
-            next = { id: message.id, prompt: queued }
+          if (message.status === "started") {
+            if (v) v.running = true
+            setBusy(draft.sessions, message.id, true)
+            if (draft.settled[message.id]) {
+              delete draft.settled[message.id]
+              settledSnapshot = plainSettled(draft.settled)
+            }
+            return
           }
+          if (v) {
+            v.running = false
+            closePermissions(v)
+            if (message.status === "cancelled") v.items.push({ kind: "stopped", key: nextKey("stopped"), at: Date.now() })
+            if (message.status === "error") {
+              v.items.push({ kind: "error", key: nextKey("error"), at: Date.now(), message: message.error ?? "The agent couldn't finish this turn." })
+            }
+          }
+          setBusy(draft.sessions, message.id, false)
+          if (message.status === "error" && draft.settled[message.id]) {
+            delete draft.settled[message.id]
+            settledSnapshot = plainSettled(draft.settled)
+          }
+          const unread = admitUnread({
+            activeId: draft.activeId,
+            sessionId: message.id,
+            settled: Boolean(draft.settled[message.id]),
+            wasBusy: true,
+            nowBusy: false,
+          })
+          if (unread.admit) draft.unread[message.id] = true
+          const queued = message.status === "finished" && v ? v.queue.shift() : undefined
+          if (queued && v) {
+            v.running = true
+            setBusy(draft.sessions, message.id, true)
+            resume = { id: message.id, prompt: queued }
+          }
+          return
+        }
+        case "authenticated": {
+          if (message.ok) draft.agents = draft.agents.map((agent) => (agent.name === message.agent ? { ...agent, connected: true } : agent))
           return
         }
         case "error":
@@ -410,11 +479,7 @@ export function createWorkspace(channel: AcpChannel) {
       }
     })
     if (settledSnapshot !== null) writeSettled(settledSnapshot)
-    if (attach) {
-      channel.send({ type: "session.attach", id: attach.id })
-      if (attach.prompt) dispatch(attach.id, attach.prompt)
-    }
-    if (next) dispatch(next.id, next.prompt)
+    if (resume) dispatch(resume.id, resume.prompt)
   }
 
   useSubscription(() => channel.subscribe(receive))
@@ -488,7 +553,8 @@ export function createWorkspace(channel: AcpChannel) {
         draft.pendingNew = { agent, prompt: value }
         draft.activeId = null
       })
-      channel.send({ type: "session.new", agent })
+      if (value) channel.send({ type: "session.new", agent, title: titleOf(value) })
+      else channel.send({ type: "session.new", agent })
     },
     prompt,
     redirect(id: string, value: Prompt) {

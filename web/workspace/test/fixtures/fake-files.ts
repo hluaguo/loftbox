@@ -1,7 +1,7 @@
 import type { FilesApi } from "@loftbox/shared/api"
-import type { StubWorkspaceFs } from "./workspace-fs.ts"
+import type { MemoryFs } from "./memory-fs.ts"
 
-export function createStubFiles(fs: StubWorkspaceFs): FilesApi {
+export function createFakeFiles(fs: MemoryFs): FilesApi {
   const urls = new Map<string, { readonly modified: string; readonly url: string }>()
   const revoke = (path: string) => {
     const existing = urls.get(path)
@@ -11,6 +11,7 @@ export function createStubFiles(fs: StubWorkspaceFs): FilesApi {
   }
   return {
     list: async () => fs.list(),
+    listDir: async (path) => fs.listDir(path),
     subscribe: (listener) => fs.subscribe(listener),
     downloadUrl(path) {
       const file = fs.get(path)

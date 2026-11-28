@@ -1,11 +1,11 @@
 import type { DesktopApi } from "@loftbox/shared/api"
 
-export type StubDesktop = DesktopApi & {
+export type FakeDesktop = DesktopApi & {
   readonly control: () => boolean
   readonly onControl: (listener: (control: boolean) => void) => () => void
 }
 
-export function createStubDesktop(): StubDesktop {
+export function createFakeDesktop(): FakeDesktop {
   let control = false
   const listeners = new Set<(control: boolean) => void>()
   return {
@@ -14,7 +14,7 @@ export function createStubDesktop(): StubDesktop {
         control = next
         for (const listener of listeners) listener(next)
       }
-      return `${import.meta.env.BASE_URL}stub-desktop.html${next ? "?control=1" : ""}`
+      return next ? "about:blank?control=1" : "about:blank"
     },
     control: () => control,
     onControl(listener) {

@@ -1,16 +1,16 @@
 import type { Loftd } from "@loftbox/shared/api"
 import { stubbed } from "@loftbox/shared/stub"
-import { createStubConnectors } from "./stub/connectors.ts"
-import { createStubDesktop } from "./stub/desktop.ts"
-import { createStubFiles } from "./stub/files.ts"
-import { createStubSessions, type StubSessionsOptions } from "./stub/sessions.ts"
-import { createStubStatus } from "./stub/status.ts"
-import { createStubTerminal } from "./stub/terminal.ts"
-import { createStubWorkspaceFs } from "./stub/workspace-fs.ts"
+import { createStubConnectors } from "../../src/stub/connectors.ts"
+import { createFakeDesktop } from "./fake-desktop.ts"
+import { createFakeFiles } from "./fake-files.ts"
+import { createScriptedChannel, type ScriptedChannelOptions } from "./scripted-channel.ts"
+import { createFakeStatus } from "./fake-status.ts"
+import { createFakeTerminal } from "./fake-terminal.ts"
+import { createMemoryFs } from "./memory-fs.ts"
 
-export function createLoftd(options?: StubSessionsOptions): Loftd {
-  const fs = createStubWorkspaceFs()
-  const desktop = createStubDesktop()
+export function createTestLoftd(options?: ScriptedChannelOptions): Loftd {
+  const fs = createMemoryFs()
+  const desktop = createFakeDesktop()
   const connectors = createStubConnectors({ delayScale: options?.delayScale })
   return {
     sessions: stubbed(
@@ -19,11 +19,11 @@ export function createLoftd(options?: StubSessionsOptions): Loftd {
         label: "Agent sessions: a scripted agent that answers every prompt the same way",
         replaceWith: "connectAcpSocket(workspaceSocketUrl(\"/acp/ws\"))",
       },
-      createStubSessions(fs, { ...options, desktop, connectors }),
+      createScriptedChannel(fs, { ...options, desktop, connectors }),
     ),
     files: stubbed(
       { id: "loftd.files", label: "Workspace files: an in-memory folder", replaceWith: "a FilesApi over GET/PUT/DELETE /files/*" },
-      createStubFiles(fs),
+      createFakeFiles(fs),
     ),
     desktop: stubbed(
       { id: "loftd.desktop", label: "Desktop: a static picture of a browser", replaceWith: "a DesktopApi returning /desktop/ (noVNC)" },
@@ -31,11 +31,11 @@ export function createLoftd(options?: StubSessionsOptions): Loftd {
     ),
     terminal: stubbed(
       { id: "loftd.terminal", label: "Terminal: a few canned commands", replaceWith: "a TerminalApi over /terminal/ws" },
-      createStubTerminal(fs),
+      createFakeTerminal(fs),
     ),
     status: stubbed(
       { id: "loftd.status", label: "Workspace status: fixed values", replaceWith: "a StatusApi over GET /status" },
-      createStubStatus(),
+      createFakeStatus(),
     ),
     connectors: stubbed(
       {
