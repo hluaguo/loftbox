@@ -460,6 +460,7 @@ in
             RestrictSUIDSGID = false;
             User = "loftd";
             Group = "loftd";
+            UMask = "0007";
             ExecStart = lib.escapeShellArgs [
               (lib.getExe' loftPkgs.loftd "loftd")
               "serve"

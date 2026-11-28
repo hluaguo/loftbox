@@ -29,9 +29,10 @@
           loftbox-vet = pkgs.callPackage ./nix/packages/loftbox-vet.nix { };
           hostVendorHash = "sha256-QN7RLA+X8sQPEBIFIoyWxQ3aDmkgL8NFaSr17j/pzyw=";
           goPackage = args: pkgs.callPackage ./nix/packages/go.nix ({ inherit loftbox-vet; } // args);
+          web-workspace = pkgs.callPackage ./nix/packages/web-workspace.nix { };
         in
         {
-          inherit loftbox-vet;
+          inherit loftbox-vet web-workspace;
           loftbox = goPackage {
             pname = "loftbox";
             dirs = [
@@ -68,6 +69,9 @@
               "./internal/guest/..."
               "./internal/shared/..."
             ];
+            webDist = {
+              "internal/guest/loftd/workspace" = web-workspace;
+            };
           };
           cua-computer-server = pkgs.callPackage ./nix/packages/cua-computer-server.nix { };
           loft-agent = pkgs.callPackage ./nix/packages/loft-agent.nix { };
@@ -128,6 +132,7 @@
             loftbox
             loftd
             loftdev
+            web-workspace
             loft-agent
             loft-oxlint
             ;
