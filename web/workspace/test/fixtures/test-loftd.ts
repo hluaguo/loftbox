@@ -33,6 +33,10 @@ export function createTestLoftd(options?: ScriptedChannelOptions): Loftd {
       { id: "loftd.terminal", label: "Terminal: a few canned commands", replaceWith: "a TerminalApi over /terminal/ws" },
       createFakeTerminal(fs),
     ),
+    signIn: stubbed(
+      { id: "loftd.signIn", label: "Sign-in terminal: the canned terminal", replaceWith: "a SignInApi over /auth/<agent>/terminal" },
+      { terminal: () => createFakeTerminal(fs) },
+    ),
     status: stubbed(
       { id: "loftd.status", label: "Workspace status: fixed values", replaceWith: "a StatusApi over GET /status" },
       createFakeStatus(),

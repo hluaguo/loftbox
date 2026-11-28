@@ -8,7 +8,7 @@ import type {
   ToolCall,
   ToolCallUpdate,
 } from "@agentclientprotocol/sdk"
-import type { AcpChannel, AgentInfo, ConnectionPhase, ServerMessage, SessionSummary } from "@loftbox/shared/api"
+import type { AcpChannel, AgentInfo, ConnectionPhase, ElicitationAction, ServerMessage, SessionSummary } from "@loftbox/shared/api"
 import { useSubscription } from "@loftbox/shared/effects"
 import { createStore } from "solid-js"
 import { admitUnread, type TaskStatus } from "./attention.ts"
@@ -56,8 +56,20 @@ export type SessionView = {
   commands: AvailableCommand[]
 }
 
+export type SignInPrompt = {
+  readonly agent: string
+  readonly requestId: string
+  readonly message: string
+  readonly url: string
+  accepted: boolean
+}
+
+export type SignInState = { busy: boolean; error: string | null }
+
 export type WorkspaceState = {
   agents: AgentInfo[]
+  signInPrompts: SignInPrompt[]
+  signIn: Record<string, SignInState>
   sessions: SessionSummary[]
   views: Record<string, SessionView>
   unread: Record<string, boolean>
@@ -315,6 +327,8 @@ export function lastPrompt(view: SessionView): Prompt | null {
 export function createWorkspace(channel: AcpChannel) {
   const [state, setState] = createStore<WorkspaceState>({
     agents: [],
+    signInPrompts: [],
+    signIn: {},
     sessions: [],
     views: {},
     unread: {},
@@ -334,6 +348,7 @@ export function createWorkspace(channel: AcpChannel) {
 
   const receive = (message: ServerMessage) => {
     let resume = null as { id: string; prompt: Prompt } | null
+    let restart = null as { agent: string; prompt: Prompt | null } | null
     let settledSnapshot: Record<string, boolean> | null = null
     setState((draft) => {
       switch (message.type) {
@@ -462,10 +477,31 @@ export function createWorkspace(channel: AcpChannel) {
           return
         }
         case "authenticated": {
-          if (message.ok) draft.agents = draft.agents.map((agent) => (agent.name === message.agent ? { ...agent, connected: true } : agent))
+          draft.signIn[message.agent] = {
+            busy: false,
+            error: message.ok ? null : "Sign-in didn't finish. Start it again when you're ready.",
+          }
+          draft.signInPrompts = draft.signInPrompts.filter((p) => p.agent !== message.agent)
+          if (message.ok) {
+            draft.agents = draft.agents.map((agent) => (agent.name === message.agent ? { ...agent, connected: true, needsSignIn: false } : agent))
+            const pending = draft.pendingNew
+            if (pending !== null && pending.agent === message.agent) restart = { agent: pending.agent, prompt: pending.prompt }
+          }
           return
         }
+        case "elicitation":
+          if (!draft.signInPrompts.some((p) => p.requestId === message.requestId)) {
+            draft.signInPrompts.push({ agent: message.agent, requestId: message.requestId, message: message.message, url: message.url, accepted: false })
+          }
+          return
+        case "elicitation.done":
+          draft.signInPrompts = draft.signInPrompts.filter((p) => p.requestId !== message.requestId)
+          return
         case "error":
+          if (message.agent && !message.id) {
+            draft.signIn[message.agent] = { busy: false, error: message.message }
+            return
+          }
           if (message.id && draft.views[message.id]) {
             const v = view(message.id, draft)
             v.running = false
@@ -480,6 +516,10 @@ export function createWorkspace(channel: AcpChannel) {
     })
     if (settledSnapshot !== null) writeSettled(settledSnapshot)
     if (resume) dispatch(resume.id, resume.prompt)
+    if (restart) {
+      if (restart.prompt) channel.send({ type: "session.new", agent: restart.agent, title: titleOf(restart.prompt) })
+      else channel.send({ type: "session.new", agent: restart.agent })
+    }
   }
 
   useSubscription(() => channel.subscribe(receive))
@@ -609,6 +649,25 @@ export function createWorkspace(channel: AcpChannel) {
     },
     continueTask(id: string) {
       prompt(id, { text: "Continue from where you stopped without repeating completed steps.", attachments: [] })
+    },
+    signIn(agent: string, methodId: string) {
+      setState((draft) => {
+        draft.signIn[agent] = { busy: true, error: null }
+      })
+      channel.send({ type: "authenticate", agent, methodId })
+    },
+    signInTerminalStarted(agent: string) {
+      setState((draft) => {
+        draft.signIn[agent] = { busy: true, error: null }
+      })
+    },
+    answerSignIn(requestId: string, action: ElicitationAction) {
+      setState((draft) => {
+        if (action === "accept") {
+          for (const p of draft.signInPrompts) if (p.requestId === requestId) p.accepted = true
+        } else draft.signInPrompts = draft.signInPrompts.filter((p) => p.requestId !== requestId)
+      })
+      channel.send({ type: "elicitation", requestId, action })
     },
     configure(id: string, configId: string, value: string) {
       setState((draft) => {

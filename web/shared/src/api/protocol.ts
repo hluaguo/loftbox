@@ -16,7 +16,10 @@ export type AgentInfo = {
   readonly ready?: boolean
   readonly connected?: boolean
   readonly authMethods?: readonly AuthMethod[]
+  readonly needsSignIn?: boolean
 }
+
+export type ElicitationAction = "accept" | "decline" | "cancel"
 
 export type SessionMeta = {
   readonly id: string
@@ -47,6 +50,7 @@ export type ClientMessage =
   | { readonly type: "permission"; readonly id: string; readonly requestId: string; readonly optionId: string }
   | { readonly type: "config"; readonly id: string; readonly configId: string; readonly value: string }
   | { readonly type: "authenticate"; readonly agent: string; readonly methodId: string }
+  | { readonly type: "elicitation"; readonly requestId: string; readonly action: ElicitationAction }
 
 export type ServerMessage =
   | { readonly type: "agents"; readonly defaultAgent?: string; readonly agents: readonly AgentInfo[] }
@@ -77,7 +81,9 @@ export type ServerMessage =
       readonly busy?: boolean
     }
   | { readonly type: "authenticated"; readonly agent: string; readonly methodId: string; readonly ok: boolean }
-  | { readonly type: "error"; readonly id?: string; readonly message: string }
+  | { readonly type: "elicitation"; readonly agent: string; readonly requestId: string; readonly message: string; readonly url: string }
+  | { readonly type: "elicitation.done"; readonly agent: string; readonly requestId: string }
+  | { readonly type: "error"; readonly id?: string; readonly agent?: string; readonly message: string }
 
 export type ConnectionPhase = "connecting" | "live" | "reconnecting" | "offline"
 
@@ -163,11 +169,16 @@ export interface ConnectorsApi {
   requestAccess(id: string): Promise<void>
 }
 
+export interface SignInApi {
+  terminal(agent: string, methodId: string): TerminalApi
+}
+
 export interface Loftd {
   readonly sessions: AcpChannel
   readonly files: FilesApi
   readonly desktop: DesktopApi
   readonly terminal: TerminalApi
+  readonly signIn: SignInApi
   readonly status: StatusApi
   readonly connectors: ConnectorsApi
 }

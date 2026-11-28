@@ -1,0 +1,212 @@
+import type { AuthMethod } from "@agentclientprotocol/sdk"
+import type { AgentInfo, ElicitationAction, TerminalSession } from "@loftbox/shared/api"
+import { useStickToBottom, useSubscription } from "@loftbox/shared/effects"
+import { Button } from "@loftbox/shared/ui/button"
+import { ErrorNotice } from "@loftbox/shared/ui/error-notice"
+import { Icon, Spinner } from "@loftbox/shared/ui/icon"
+import { Input } from "@ui-sdk/solid/input"
+import { createSignal, For, Show } from "solid-js"
+import { useLoftd } from "../loftd-context.ts"
+import type { SignInPrompt, SignInState } from "../state/workspace.ts"
+
+const ESC = 27
+const BEL = 7
+
+export function plainTerminalText(raw: string): string {
+  let out = ""
+  for (let i = 0; i < raw.length; i += 1) {
+    const code = raw.charCodeAt(i)
+    if (code === ESC) {
+      const next = raw[i + 1]
+      if (next === "[") {
+        i += 2
+        while (i < raw.length && !(raw.charCodeAt(i) >= 0x40 && raw.charCodeAt(i) <= 0x7e)) i += 1
+      } else if (next === "]") {
+        i += 2
+        while (i < raw.length && raw.charCodeAt(i) !== BEL && !(raw.charCodeAt(i) === ESC && raw[i + 1] === "\\")) i += 1
+        if (raw.charCodeAt(i) === ESC) i += 1
+      } else i += 1
+      continue
+    }
+    if (code === 13 || (code < 32 && code !== 10 && code !== 9)) continue
+    out += raw[i]
+  }
+  return out
+}
+
+export function signInMethods(agent: AgentInfo): AuthMethod[] {
+  const methods = (agent.authMethods ?? []).filter((method) => {
+    const meta = method["_meta"] ?? {}
+    return !("gateway" in meta) && !("api-key" in meta)
+  })
+  const ids = new Set(methods.map((method) => method.id))
+  return methods.filter((method) => !(ids.has(`${method.id}-device-code`) && !("type" in method && method.type === "terminal")))
+}
+
+function isTerminal(method: AuthMethod): boolean {
+  return "type" in method && method.type === "terminal"
+}
+
+function Linked(props: { text: string }) {
+  const parts = () => props.text.split(/(https:\/\/[^\s"'<>]+)/)
+  return (
+    <For each={parts()}>
+      {(part) => (
+        <Show when={part.startsWith("https://")} fallback={part}>
+          <a href={part} target="_blank" rel="noopener noreferrer" class="break-all text-accent-ink underline">
+            {part}
+          </a>
+        </Show>
+      )}
+    </For>
+  )
+}
+
+type TerminalView = { readonly session: TerminalSession; readonly output: () => string; readonly open: () => boolean }
+
+function SignInTerminal(props: { view: TerminalView }) {
+  const [line, setLine] = createSignal("")
+  const [scroller, setScroller] = createSignal<HTMLPreElement>()
+  useSubscription(() => () => props.view.session.close())
+  useStickToBottom(scroller, () => props.view.output())
+  return (
+    <div class="flex flex-col overflow-hidden rounded-lg border border-line bg-sunken font-mono text-xs/5 text-ink">
+      <pre ref={setScroller} aria-label="Sign-in output" class="max-h-60 min-h-24 overflow-y-auto px-3 pt-3 whitespace-pre-wrap">
+        <Linked text={props.view.output()} />
+      </pre>
+      <Show when={props.view.open()}>
+        <form
+          class="flex items-center gap-2 border-t border-line px-3 py-2"
+          onSubmit={(event) => {
+            event.preventDefault()
+            props.view.session.write(`${line()}\r`)
+            setLine("")
+          }}
+        >
+          <span aria-hidden="true" class="text-ink-subtle">›</span>
+          <Input
+            aria-label="Sign-in input"
+            autocomplete="off"
+            spellcheck={false}
+            value={line()}
+            onValueChange={(value) => setLine(value)}
+            class="min-w-0 flex-1 bg-transparent outline-none"
+          />
+        </form>
+      </Show>
+    </div>
+  )
+}
+
+function LinkPrompt(props: { prompt: SignInPrompt; onAnswer: (action: ElicitationAction) => void }) {
+  const host = () => {
+    try {
+      return new URL(props.prompt.url).host
+    } catch (error) {
+      void error
+      return props.prompt.url
+    }
+  }
+  return (
+    <div class="flex flex-col gap-2 rounded-lg border border-line bg-sunken p-3">
+      <p class="text-xs/5 text-ink">{props.prompt.message}</p>
+      <Show
+        when={!props.prompt.accepted}
+        fallback={
+          <span class="inline-flex items-center gap-1.5 text-xs text-ink-muted">
+            <Spinner class="size-3.5" />
+            Finish signing in on {host()}. This page continues by itself.
+          </span>
+        }
+      >
+        <div class="flex flex-wrap items-center gap-2">
+          <a
+            href={props.prompt.url}
+            target="_blank"
+            rel="noopener noreferrer"
+            onClick={() => props.onAnswer("accept")}
+            class="ui-button-frame ui-btn-primary inline-flex h-7 items-center gap-1.5 rounded-full px-3 text-[13px] font-medium whitespace-nowrap select-none"
+          >
+            <Icon name="external" />
+            Open {host()}
+          </a>
+          <Button size="sm" variant="ghost" onClick={() => props.onAnswer("decline")}>
+            Cancel
+          </Button>
+        </div>
+      </Show>
+    </div>
+  )
+}
+
+export function SignInCard(props: {
+  agent: AgentInfo
+  state: SignInState | undefined
+  prompts: readonly SignInPrompt[]
+  onMethod: (methodId: string) => void
+  onTerminal: () => void
+  onAnswer: (requestId: string, action: ElicitationAction) => void
+}) {
+  const { signIn } = useLoftd()
+  const [terminal, setTerminal] = createSignal<TerminalView | null>(null)
+  const methods = () => signInMethods(props.agent)
+  const busy = () => props.state?.busy === true || terminal() !== null
+  const start = (method: AuthMethod) => {
+    if (!isTerminal(method)) {
+      props.onMethod(method.id)
+      return
+    }
+    const [output, setOutput] = createSignal("")
+    const [open, setOpen] = createSignal(true)
+    const session = signIn.terminal(props.agent.name, method.id).open(
+      (text) => setOutput((prev) => prev + plainTerminalText(text)),
+      () => {
+        setOpen(false)
+        setTerminal(null)
+      },
+    )
+    session.resize(100, 24)
+    setTerminal({ session, output, open })
+    props.onTerminal()
+  }
+  return (
+    <section aria-label={`Sign in to ${props.agent.label}`} class="flex flex-col gap-3 rounded-xl border border-line-strong bg-raised p-4">
+      <div class="flex items-start gap-3">
+        <span class="grid size-8 shrink-0 place-items-center rounded-lg bg-accent-soft text-accent-ink">
+          <Icon name="lock" />
+        </span>
+        <div class="flex min-w-0 flex-1 flex-col gap-0.5">
+          <h2 class="text-[13px] font-medium text-ink">Sign in to {props.agent.label}</h2>
+          <p class="text-xs/5 text-ink-muted">
+            {props.agent.label} uses your own account, not your workspace's. You sign in on the provider's own page, and the sign-in stays inside your workspace.
+          </p>
+        </div>
+      </div>
+      <Show when={props.state?.error}>{(error) => <ErrorNotice message={error()} />}</Show>
+      <For each={props.prompts}>{(prompt) => <LinkPrompt prompt={prompt} onAnswer={(action) => props.onAnswer(prompt.requestId, action)} />}</For>
+      <Show when={terminal()}>{(view) => <SignInTerminal view={view()} />}</Show>
+      <Show when={!busy()}>
+        <Show
+          when={methods().length > 0}
+          fallback={<p class="text-xs/5 text-ink-muted">{props.agent.label} didn't offer a way to sign in from here. Ask your admin to switch it to your workspace's account.</p>}
+        >
+          <div class="flex flex-wrap items-center gap-2">
+            <For each={methods()}>
+              {(method, index) => (
+                <Button size="sm" variant={index() === 0 ? "primary" : "secondary"} onClick={() => start(method)}>
+                  {method.name}
+                </Button>
+              )}
+            </For>
+          </div>
+        </Show>
+      </Show>
+      <Show when={props.state?.busy === true && props.prompts.length === 0 && terminal() === null}>
+        <span class="inline-flex items-center gap-1.5 text-xs text-ink-muted">
+          <Spinner class="size-3.5" />
+          Signing in…
+        </span>
+      </Show>
+    </section>
+  )
+}

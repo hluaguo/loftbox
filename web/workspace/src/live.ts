@@ -1,5 +1,5 @@
 import type { Loftd } from "@loftbox/shared/api"
-import { connectAcpSocket, createDesktopApi, createFilesApi, createStatusApi, createTerminalApi, workspaceSocketUrl } from "@loftbox/shared/api"
+import { connectAcpSocket, createDesktopApi, createFilesApi, createSignInApi, createStatusApi, createTerminalApi, workspaceSocketUrl } from "@loftbox/shared/api"
 import { stubbed } from "@loftbox/shared/stub"
 import { createStubConnectors } from "./stub/connectors.ts"
 
@@ -9,6 +9,7 @@ export function createLiveLoftd(): Loftd {
     files: createFilesApi(),
     desktop: createDesktopApi(),
     terminal: createTerminalApi(),
+    signIn: createSignInApi(),
     status: createStatusApi(),
     connectors: stubbed(
       {

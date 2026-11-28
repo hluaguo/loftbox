@@ -18,6 +18,7 @@ import type { CiteSelection } from "./views/file-preview.tsx"
 import { type SideTab, SidePane } from "./views/side-pane.tsx"
 import { MainTabs, TASK_TAB } from "./views/main-tabs.tsx"
 import { Sidebar } from "./views/sidebar.tsx"
+import { SignInCard } from "./views/sign-in.tsx"
 
 const NEW_TASK = "new"
 const DRAFTS_KEY = "loftbox:drafts:v1"
@@ -120,6 +121,10 @@ export function App() {
     return state.agents.find((a) => a.name === name)
   }
   const agentLabel = () => activeAgent()?.label ?? "Loft"
+  const signInAgent = () => {
+    const agent = activeAgent()
+    return agent?.signIn === "user" && agent.needsSignIn === true ? agent : undefined
+  }
   const activeView = () => (state.activeId ? state.views[state.activeId] : undefined)
   const running = () => Boolean(activeView()?.running || active()?.busy)
   const anyBusy = () => state.sessions.some((s) => s.busy)
@@ -215,15 +220,31 @@ export function App() {
 
   const taskContent = (
     <>
+      <Show when={signInAgent()}>
+        {(agent) => (
+          <div class="mx-auto w-full max-w-2xl shrink-0 px-6 pt-6">
+            <SignInCard
+              agent={agent()}
+              state={state.signIn[agent().name]}
+              prompts={state.signInPrompts.filter((prompt) => prompt.agent === agent().name)}
+              onMethod={(methodId) => workspace.signIn(agent().name, methodId)}
+              onTerminal={() => workspace.signInTerminalStarted(agent().name)}
+              onAnswer={(requestId, action) => workspace.answerSignIn(requestId, action)}
+            />
+          </div>
+        )}
+      </Show>
       <Show
         when={state.activeId ? activeView() : undefined}
         fallback={
           <Show
             when={state.pendingNew === null}
             fallback={
-              <div class="flex flex-1 items-center justify-center">
-                <Spinner class="text-ink-subtle" label="Starting task" />
-              </div>
+              <Show when={!signInAgent()}>
+                <div class="flex flex-1 items-center justify-center">
+                  <Spinner class="text-ink-subtle" label="Starting task" />
+                </div>
+              </Show>
             }
           >
             <Welcome

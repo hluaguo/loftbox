@@ -6,6 +6,7 @@ export type {
   Connector,
   ConnectorsApi,
   ConnectorState,
+  ElicitationAction,
   CuaStatus,
   DesktopApi,
   DesktopStatus,
@@ -14,6 +15,7 @@ export type {
   ServerMessage,
   SessionMeta,
   SessionSummary,
+  SignInApi,
   StatusApi,
   TerminalApi,
   TerminalSession,
@@ -27,3 +29,4 @@ export { createDesktopApi, type DesktopApiOptions } from "./desktop.ts"
 export { createFilesApi, filesUrl, type FilesApiOptions } from "./files.ts"
 export { createStatusApi, mapStatus } from "./status.ts"
 export { createTerminalApi, type TerminalApiOptions, type TerminalTransport } from "./terminal.ts"
+export { createSignInApi, signInTerminalPath } from "./sign-in.ts"
