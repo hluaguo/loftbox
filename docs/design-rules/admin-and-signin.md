@@ -1,0 +1,77 @@
+# Admin, sign-in and the agent card
+
+What the two portal surfaces are and what the ACP sign-in card looks like. `PRODUCT.md` §3, §6 and §7.5 hold the behaviour; this page holds the look and the rules of response, plus the study behind the admin panel.
+
+Status: `web/portal` and `web/admin` are planned; both routes serve a placeholder page from `internal/host/portal/webdist/{portal,admin}` until their apps are built. The agent card exists in `web/workspace` and moves to Settings → Agent accounts with the navigation change in [workspace-pane-and-extensions.md](workspace-pane-and-extensions.md#navigation-and-settings-2026-11-28).
+
+## The Bifrost study
+
+Read at `maximhq/bifrost`, `ui/` (28 Nov 2026). It is an LLM gateway dashboard with far more surface than Loftbox needs, so the study is about anatomy, not scope.
+
+**What it does well, and what we take:**
+
+| Pattern | Where it is | What we take |
+|---|---|---|
+| One folder per area with the same shape | `ui/app/workspace/<area>/{page.tsx,views,dialogs,sheets,fragments}` | Every admin area is `views/` plus `dialogs/`, so a page is read the same way whichever page it is |
+| Page anatomy | `providers/views/*`, `virtual-keys/views/*` | Header with the title and at most one primary action, then an optional summary strip, then filters, then the table. Nothing between the header and the table |
+| Summary strip of facts, not prose | `components/metricStrip.tsx`, `components/factStrip.tsx` | One hairline-separated surface for a row of figures; `–` while pending and `N/A` when unavailable, never a rendered `0`; a fact with nothing behind it is dimmed and not clickable |
+| Empty state as a first screen | `providers/views/providersEmptyState.tsx` | Full height, one thin icon, one short title, one sentence, two actions at most. Never a bare "No data" |
+| Sidebar with grouped nav, account at the bottom | `components/ui/sidebar.tsx`, `components/navigation/navItems.tsx` | Grouped rows, one line each, the account and settings at the foot |
+| Destructive work in a dialog with the object in the question | `components/budgetOverrideDialog.tsx` | `Delete <name>?` with the object named, `Delete` / `Keep` |
+
+**What we leave:** RBAC, SCIM, plugins, prompt and skills repos, routing rules and their trees, per-page i18n, Monaco editors, a badge on every value, a command palette and a notification centre. Loftbox has five admin pages, one role, and no route trees.
+
+## Admin panel (`web/admin`)
+
+Served by the portal at `/admin/*`, gated on the admin session cookie, shell and assets from `webdist/admin` with `/assets/` shared between both portal apps. The APIs already exist: `/api/admin/tenants`, `/api/admin/agents`, `/api/admin/events`, `/api/admin/egress-audit`, and `/api/admin/gateway/*` for models, budgets and egress.
+
+Five pages, fixed, in this order: **Tenants**, **Agents**, **Models & budgets**, **Egress**, **Activity**. The sidebar is the brand row, those five, and the footer with the signed-in admin and **Sign out**. No palette, no notifications, no per-tenant switcher: an admin sees every tenant on one list.
+
+- **Tenants:** the table is name, provider, state dot with a word, slot, last seen, spend of budget. Suspend, resume, stop and delete live in the row's sheet, with delete confirmed in place. Opening a tenant shows a fact strip (VM, slot, spend, budget, last seen) and its agent overrides.
+- **Agents:** a row per installed agent, with its sign-in mode as one segmented control and its tenant policy as the row's sheet. An agent's own policy is the default; a tenant row only appears once it differs.
+- **Models & budgets:** entitled models, prices, hosted tools with prices, default budget and per-tenant overrides. A table with an inline edit per row, not a form per model.
+- **Egress:** the mode as one segmented control at the top, then the rule table. A new rule is one row added in place, not a dialog.
+- **Activity:** one table with a kind filter (requests, egress, VM events) and a time range. Rows open a sheet with the raw record.
+
+Presentation, in the voice of [DESIGN.md §7](DESIGN.md#7-voice--microcopy):
+
+- **Values first.** A row of figures needs no `Label:` prefixes; the column header or the fact's one-word label carries the meaning. Nothing says "Status:" next to a dot.
+- **A state is a dot and a word**, in the row and in the sheet, never a coloured pill.
+- **Numbers are right-aligned and tabular**; money is `$3.10 of $10` where both fit, otherwise spend alone with the budget in the sheet.
+- **One sentence per empty state, one per error.** No subtitle under a page title.
+- **A destructive control repeats the object**: `Suspend acme?`, `Delete acme and its data?`.
+
+## Sign-in page (`web/portal`)
+
+The portal origin's only public screen, at `/` with `?signedout=1` after sign-out, and the `Provider unavailable` error after a failed discovery or exchange. It reads `/api/providers` and lists the configured providers; `/login?provider=<name>` starts the flow, and with one provider configured that row is the whole screen.
+
+- **Signed out:** one centred column, the product mark, one sentence ("Sign in to open your workspace."), then one row per provider: the provider's name, its preset as a quiet second line only when more than one provider exists, and a chevron. No hero, no illustration, no marketing copy, no "Continue with" template repeated down the page.
+- **Signing in:** the chosen row becomes `Signing in…` with the spinner, the others dim and stop accepting input, and the page does not navigate.
+- **Signed in, workspace not ready:** the same column says what is happening (`Waking your workspace…`, `Starting your workspace…`) with the same spinner and no provider list. `loftd` readiness is polled through `/api/workspace`; the page leaves for the workspace origin when it can.
+- **Signed out on purpose:** `You're signed out.` above the provider rows, once, and no toast.
+- **Refused or suspended:** one sentence naming the reason an admin can act on (`Your account isn't allowed to use this workspace.`), and the provider rows stay so the user can try another account.
+- **Local sign-in is a provider.** `dex` (dev) or any local provider appears in the same list; there is no separate password form, because identity is `(issuer, sub)` (`PRODUCT.md` P6). Adding local accounts would be a product decision, not a layout one.
+
+## Building blocks
+
+Both portal apps are SolidJS on the same two layers the workspace uses: `@ui-sdk/solid` for behaviour and keyboard and focus and ARIA, and `web/shared` for the look. The installed ui-sdk docs are the API: read `node_modules/@ui-sdk/solid/docs/llms.txt` first (it resolves under `web/workspace/node_modules/` until each app has its own install), then the one component page a task needs. Nothing new is hand-rolled when a component exists, and no `role=` attribute is written by hand.
+
+## Agent sign-in card (workspace)
+
+The rule: show the provider's own sign-in step, not a form of ours.
+
+- **Terminal methods** (Claude Code's `claude auth login`) already render the CLI's own screen in the embedded terminal. The card is a heading, one line of context, and that terminal at the conversation's width. No second title, no per-line labels, no badge.
+- **Device-code methods** (Codex's `chat-gpt-device-code`) show what Codex shows: numbered steps, the URL as monospace text with **Copy**, the code in large tabular type with **Copy**, and one primary action that opens the URL. The code and URL are the content; they are not wrapped in labelled fields.
+- **What stays ours:** the vault state (one muted line when a key is missing, with **Sign in again** behind its confirmation), and the failure line. The agent's own error text never appears here; the interface says sign-in did not finish.
+- **No chrome around chrome:** the card sits in Settings → Agent accounts after the navigation change, so it drops the bordered card frame it needed above a conversation and uses a section heading plus rows instead.
+
+## Changes in this round
+
+| Area | Change |
+|---|---|
+| `web/portal` (new) | Vite app: sign-in page, wake/progress, provider errors |
+| `web/admin` (new) | Vite app: shell and the five pages |
+| `nix/packages/web-portal.nix`, `web-admin.nix` (new), `flake.nix` | build both and embed them into `internal/host/portal/webdist/{portal,admin}` |
+| `web/workspace/src/views/sign-in.tsx` | the provider-shaped card above |
+| `PRODUCT.md` §2.1, §6, §7.5 | what each surface does once it exists |
+| `DESIGN.md` §5 | the admin and sign-in shells beside the workspace one |

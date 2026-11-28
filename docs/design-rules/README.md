@@ -13,6 +13,7 @@ The specification for the Loftbox web apps, as it currently stands: visual langu
 | Keyboard, focus, motion, agent-readiness | [DESIGN.md §6](DESIGN.md#6-interaction-focus-keyboard--motion) | [`.agents/skills/ui-sdk/SKILL.md`](../../.agents/skills/ui-sdk/SKILL.md) |
 | Labels, empty states, error text | [DESIGN.md §7](DESIGN.md#7-voice--microcopy) | [../product-rules/userflows.md](../product-rules/userflows.md) |
 | Right pane, file preview, artifacts, connectors, skills, ask-admin | [workspace-pane-and-extensions.md](workspace-pane-and-extensions.md) | [DESIGN.md §5](DESIGN.md#5-layout-principles) |
+| Admin panel, sign-in page, agent sign-in card | [admin-and-signin.md](admin-and-signin.md) | [DESIGN.md §5](DESIGN.md#5-layout-principles) |
 | Which surface or primitive exists, and past decisions | [loftbox-design-system.md](loftbox-design-system.md) | — |
 | Why a conversation pattern looks the way it does | [cindy-study.md](cindy-study.md) | [DESIGN.md §4](DESIGN.md#4-component-standards) |
 | Prototype stubs, lint gates, verification | [DESIGN.md §8](DESIGN.md#8-governance--delivery-gate) | [../infra/lint.md](../infra/lint.md), [../infra/verification.md](../infra/verification.md) |
@@ -28,6 +29,7 @@ The specification for the Loftbox web apps, as it currently stands: visual langu
 | [loftbox-design-system.md](loftbox-design-system.md) | Surface inventory, shared primitive map, decision log, per-surface build state |
 | [cindy-study.md](cindy-study.md) | What Loftbox takes from Cindy and why, and what it leaves out |
 | [workspace-pane-and-extensions.md](workspace-pane-and-extensions.md) | Second round: right pane, computer, files, artifacts, connectors, skills, admin permission |
+| [admin-and-signin.md](admin-and-signin.md) | The Bifrost study, the admin panel's five pages, the portal sign-in screen, and the agent sign-in card |
 
 ## Status
 
