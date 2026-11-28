@@ -36,7 +36,7 @@ Navigation index, surface inventory, shared UI component map, and settled design
 | `Badge`, `StatusDot` | [badge.tsx](../../web/shared/src/ui/badge.tsx) | — | Pill labels (`xs`/`sm`/`md`) and status tones; `outline` trades 1 px padding for `border-line`; `motion-reduce:animate-none` when pulsing |
 | `Button`, `IconButton` | [button.tsx](../../web/shared/src/ui/button.tsx) | `Button`, `Tooltip` | Pill controls (`xs`–`lg`) with `.ui-button-frame::before` press-inset & swap-color states; `IconButton` uses `aria-disabled` + guarded `onClick` so disabled tooltip triggers stay focusable |
 | `Disclosure` | [disclosure.tsx](../../web/shared/src/ui/disclosure.tsx) | `Collapsible` | Inner `8px` trigger with rotating chevron indicator for work steps and plans |
-| `EmptyState` | [empty-state.tsx](../../web/shared/src/ui/empty-state.tsx) | — | Centered empty state with icon, title, and action slot |
+| `EmptyState` | [empty-state.tsx](../../web/shared/src/ui/empty-state.tsx) | — | Centered empty state with an icon, an `h2` title, and one muted line |
 | `ErrorNotice` | [error-notice.tsx](../../web/shared/src/ui/error-notice.tsx) | `Collapsible` | Neutral `12px` error card with small `text-danger` icon and collapsible monospace details (never red-filled banners) |
 | `Icon`, `Spinner` | [icon.tsx](../../web/shared/src/ui/icon.tsx) | — | `1.5` stroke inline SVG icon set; compositor-only `Spinner` rotating an HTML wrapper around a static SVG |
 | `useStickToBottom`, `useNow`, `useTimeout` | [effects.ts](../../web/shared/src/effects.ts) | — | Self-cleaning reactive helpers: scroll pinning with a `pinned()` signal for the jump chip, a ticking clock for live elapsed time, and a cancel-on-unmount timer |

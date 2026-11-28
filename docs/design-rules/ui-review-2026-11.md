@@ -76,6 +76,8 @@ Run from `web/workspace`; `pnpm typecheck` stays clean. Across the three test fi
 pnpm vitest run test/ui-review.test.tsx test/primitives.test.tsx test/conversation-ux.test.tsx
 ```
 
+The four medium findings of this pass (14, 17, 18, 19) and the six low ones (22–26, 28) each have a row with the command and the before/after; nothing is listed as fixed without a reproduction.
+
 | Finding | Check | Before | After |
 |---|---|---|---|
 | 14 | `pnpm vitest run test/ui-review.test.tsx -t "every radius"` | `expected [ Array(7) ] to include 'rounded-lg'` | `1 passed` |
@@ -118,12 +120,12 @@ Do not redo these.
 - **Scroll and time.** `useStickToBottom` checks `prefers-reduced-motion` before scrolling smoothly; `useNow`, `useTimeout` and `useWindowEvent` all clean up.
 - **Text entry.** `Enter` sends only when `!event.isComposing`, `Shift+Enter` keeps the newline, and the composer never blocks typing while a turn runs.
 
-## Doc mismatches left alone
+## Doc mismatches closed
 
-- `docs/design-rules/README.md` *Status* says "Only `web/workspace` exists", but `web/portal` and `web/admin` are packages with shells and tests (finding 3).
-- `loftbox-design-system.md` describes `EmptyState` as having "icon, title, and action slot"; the component has no action slot, and no caller wants one yet.
-- `token-decision-table.md` omits `--motion-ease-move`, which `theme.css` defines and the split uses.
-- `DESIGN.md` §2 and `theme.css` disagree about control-edge contrast; finding 1 needs the decision, not a rewrite of the rule.
+- **`docs/design-rules/README.md` *Status*.** It now says `web/workspace`, `web/portal` and `web/admin` are built packages, and that the admin shell has five built pages with no rail row disabled. That matches `web/admin/src/shell.tsx`, where all five destinations are links with no disabled state, and `web/admin/test/shell.test.tsx`, which asserts five rail routes and routes Models & budgets, Egress and Activity.
+- **`loftbox-design-system.md` *EmptyState*.** The row said "action slot"; `web/shared/src/ui/empty-state.tsx` takes `{ icon, title, children? }` and renders an icon tile, an `h2`, and one muted line. The row now says that, and no caller passes an action.
+- **`token-decision-table.md` *motion tokens*.** It now lists `--motion-ease-move` as `cubic-bezier(0.4, 0, 0.2, 1)`, matching `theme.css` and the two `ease-(--motion-ease-move)` uses in `web/shared/src/ui/split.tsx`.
+- **`DESIGN.md` §2 *control-edge rule*.** It now agrees with `theme.css` and needs no text change: `line-strong` is `oklch(0.585 0.009 255)` / `oklch(0.582 0.009 260)` and `line-focus` is `oklch(0.52 0.012 255)` / `oklch(0.655 0.012 260)`. `web/workspace/test/theme.test.ts` reads both values and pins `line-strong` and `line-focus` at or above 3:1 on all seven layers in both modes, and `line-focus` stronger than `line-strong` on `raised`.
 
 ## Remaining, for the queue
 
@@ -143,5 +145,7 @@ Medium, in the order they cost the most:
 | 13 | fifteen call sites across `views/` | Controls rebuilt from `ui-button-frame ui-btn-*` instead of `Button`/`IconButton`. |
 | 15 | `views/conversation.tsx` | `text-accent` on `accent-soft` where the table pairs `accent-ink`. |
 | 16 | `views/connectors.tsx`, `views/cards.tsx`, `views/sidebar.tsx`, `views/settings.tsx` | One state rendered four ways. |
+
+The remaining call sites named in 17, 18 and 19 stay with the a11y batch on `views/conversation.tsx`, `views/cards.tsx` and `views/sidebar.tsx`.
 
 Low, still open: 27 ("You're using the desktop" vs "You're in control.").

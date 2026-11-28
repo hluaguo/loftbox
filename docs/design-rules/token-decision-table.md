@@ -52,6 +52,7 @@ Canonical numeric values live in [web/shared/src/theme/theme.css](../../web/shar
 | `--motion-fast` | `150ms` | Same | Button hover/active color swaps and disclosure chevron rotation |
 | `--motion-base` | `200ms` | Same | Panel transitions |
 | `--motion-ease-out` | `cubic-bezier(0.2, 0, 0, 1)` | Same | Easing curve for press-inset feedback |
+| `--motion-ease-move` | `cubic-bezier(0.4, 0, 0.2, 1)` | Same | Panel slide easing for `SplitView` and the right-pane `flex-basis` transition |
 
 ---
 
