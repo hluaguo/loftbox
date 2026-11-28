@@ -79,6 +79,7 @@ test("opening a file from a reply opens it as a tab beside the task, and Show in
   const filesList = await screen.findByRole("list", { name: "Workspace files" })
   expect(within(filesList).getByText("q3-sales-summary.md")).toBeTruthy()
   screen.getByRole("button", { name: "Delete q3-sales-summary.md" }).click()
+  ;(await screen.findByRole("button", { name: "Confirm delete q3-sales-summary.md" })).click()
   await waitFor(() => expect(within(filesList).queryByText("q3-sales-summary.md")).toBeNull())
 })
 

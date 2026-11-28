@@ -4,6 +4,7 @@ import { Badge } from "@loftbox/shared/ui/badge"
 import { Button, IconButton } from "@loftbox/shared/ui/button"
 import { cls } from "@loftbox/shared/ui/cls"
 import { EmptyState } from "@loftbox/shared/ui/empty-state"
+import { ErrorNotice } from "@loftbox/shared/ui/error-notice"
 import { Icon } from "@loftbox/shared/ui/icon"
 import { PaneTabs } from "@loftbox/shared/ui/tabs"
 import { FileInput, FileInputTrigger } from "@ui-sdk/solid/file-input"
@@ -11,7 +12,7 @@ import { Button as BaseButton } from "@ui-sdk/solid/button"
 import { Input } from "@ui-sdk/solid/input"
 import { createSignal, For, Show } from "solid-js"
 import { useLoftd } from "../loftd-context.ts"
-import { formatBytes, relativeTime } from "./format.ts"
+import { fileName, formatBytes, relativeTime } from "./format.ts"
 
 export type SideTab = "desktop" | "files" | "terminal"
 
@@ -41,6 +42,7 @@ function DesktopPane(props: { agent: string; agentBusy: boolean; control: boolea
       <div class="relative min-h-0 flex-1 bg-sunken">
         <iframe title="Workspace desktop" src={desktop.viewerUrl(control())} class="absolute inset-0 size-full border-0" />
       </div>
+      <p class="border-t border-line px-3 py-1.5 text-xs text-ink-subtle">Separate from your own browser — sign-ins stay inside your workspace.</p>
     </div>
   )
 }
@@ -49,14 +51,126 @@ function recent(entry: WorkspaceEntry): boolean {
   return Date.now() - Date.parse(entry.modified) < 10 * 60_000
 }
 
-function FilesPane(props: { highlight: string | null; onOpen: (path: string) => void }) {
+type RemovalFailure = { readonly path: string; readonly details: string }
+
+type FileListProps = {
+  readonly label: string
+  readonly entries: readonly WorkspaceEntry[]
+  readonly highlight: string | null
+  readonly confirmingPath: string | null
+  readonly class?: string
+  readonly onOpen: (path: string) => void
+  readonly onAskDelete: (path: string) => void
+  readonly onKeep: () => void
+  readonly onDelete: (entry: WorkspaceEntry) => void
+}
+
+function FileList(props: FileListProps) {
+  const { files } = useLoftd()
+  return (
+    <ul aria-label={props.label} class={cls("p-2", props.class)}>
+      <For each={props.entries}>
+        {(entry) => (
+          <li
+            class={cls(
+              "group flex items-center gap-2 rounded-lg px-2.5 py-2 transition-colors hover:bg-hover",
+              entry.path === props.highlight && "bg-accent-soft",
+            )}
+          >
+            <span class="grid size-8 shrink-0 place-items-center rounded-lg bg-sunken text-ink-muted">
+              <Icon name={entry.kind === "dir" ? "folder" : "file"} />
+            </span>
+            <span class="flex min-w-0 flex-1 flex-col">
+              <span class="flex items-center gap-2">
+                <BaseButton
+                  aria-label={`Open ${entry.path}`}
+                  class="truncate text-start text-sm text-ink hover:underline"
+                  onClick={() => props.onOpen(entry.path)}
+                >
+                  {entry.path}
+                </BaseButton>
+                <Show when={recent(entry)}>
+                  <Badge tone="accent">New</Badge>
+                </Show>
+              </span>
+              <span class="text-xs text-ink-subtle">
+                {formatBytes(entry.size)} · {relativeTime(entry.modified)}
+              </span>
+            </span>
+            <Show
+              when={props.confirmingPath === entry.path}
+              fallback={
+                <span class="flex shrink-0 items-center gap-1">
+                  <a
+                    href={files.downloadUrl(entry.path)}
+                    download={fileName(entry.path)}
+                    aria-label={`Download ${entry.path}`}
+                    class="grid size-7 place-items-center rounded-full text-ink-muted opacity-0 transition hover:bg-hover hover:text-ink group-hover:opacity-100 focus-visible:opacity-100 [@media(hover:none)]:opacity-100"
+                  >
+                    <Icon name="download" />
+                  </a>
+                  <IconButton
+                    icon="close"
+                    label={`Delete ${entry.path}`}
+                    size="sm"
+                    class="opacity-0 group-hover:opacity-100 focus-visible:opacity-100 [@media(hover:none)]:opacity-100"
+                    onClick={() => props.onAskDelete(entry.path)}
+                  />
+                </span>
+              }
+            >
+              <span class="flex shrink-0 flex-wrap items-center justify-end gap-1">
+                <span class="text-xs text-ink-muted">Delete {fileName(entry.path)}?</span>
+                <Button size="xs" variant="danger" aria-label={`Confirm delete ${entry.path}`} onClick={() => props.onDelete(entry)}>
+                  Delete
+                </Button>
+                <Button size="xs" variant="ghost" aria-label={`Keep ${entry.path}`} onClick={() => props.onKeep()}>
+                  Keep
+                </Button>
+              </span>
+            </Show>
+          </li>
+        )}
+      </For>
+    </ul>
+  )
+}
+
+function FilesPane(props: { highlight: string | null; onOpen: (path: string) => void; taskFiles?: readonly string[] }) {
   const { files } = useLoftd()
   const [entries, setEntries] = createSignal<readonly WorkspaceEntry[]>([])
+  const [confirmingPath, setConfirmingPath] = createSignal<string | null>(null)
+  const [failure, setFailure] = createSignal<RemovalFailure | null>(null)
   const refresh = () => {
     void files.list().then(setEntries)
   }
   refresh()
   useSubscription(() => files.subscribe(refresh))
+  const outputs = () => {
+    const wanted = new Set(props.taskFiles ?? [])
+    return entries().filter((entry) => wanted.has(entry.path))
+  }
+  const others = () => {
+    const wanted = new Set(props.taskFiles ?? [])
+    return entries().filter((entry) => !wanted.has(entry.path))
+  }
+  const grouped = () => outputs().length > 0
+  const askDelete = (path: string) => {
+    setFailure(null)
+    setConfirmingPath(path)
+  }
+  const keep = () => {
+    setConfirmingPath(null)
+    setFailure(null)
+  }
+  const remove = (entry: WorkspaceEntry) => {
+    setConfirmingPath(null)
+    setFailure(null)
+    files.remove(entry.path).then(
+      () => undefined,
+      (error: unknown) => setFailure({ path: entry.path, details: error instanceof Error ? error.message : String(error) }),
+    )
+  }
   return (
     <div class="flex min-h-0 flex-1 flex-col">
       <div class="flex h-10 shrink-0 items-center justify-between gap-2 border-b border-line px-3">
@@ -77,55 +191,61 @@ function FilesPane(props: { highlight: string | null; onOpen: (path: string) => 
           </FileInputTrigger>
         </FileInput>
       </div>
+      <Show when={failure()}>
+        {(failed) => (
+          <div class="px-2 pt-2">
+            <ErrorNotice message={`Couldn't delete ${fileName(failed().path)}`} details={failed().details} />
+          </div>
+        )}
+      </Show>
       <Show when={entries().length > 0} fallback={<EmptyState icon="folder" title="No files yet">Files you upload or your agent creates show up here.</EmptyState>}>
-        <ul aria-label="Workspace files" class="min-h-0 flex-1 overflow-y-auto p-2">
-          <For each={entries()}>
-            {(entry) => (
-              <li
-                class={cls(
-                  "group flex items-center gap-2 rounded-lg px-2.5 py-2 transition-colors hover:bg-hover",
-                  entry.path === props.highlight && "bg-accent-soft",
-                )}
-              >
-                <span class="grid size-8 shrink-0 place-items-center rounded-lg bg-sunken text-ink-muted">
-                  <Icon name={entry.kind === "dir" ? "folder" : "file"} />
-                </span>
-                <span class="flex min-w-0 flex-1 flex-col">
-                  <span class="flex items-center gap-2">
-                    <BaseButton
-                      aria-label={`Open ${entry.path}`}
-                      class="truncate text-start text-sm text-ink hover:underline"
-                      onClick={() => props.onOpen(entry.path)}
-                    >
-                      {entry.path}
-                    </BaseButton>
-                    <Show when={recent(entry)}>
-                      <Badge tone="accent">New</Badge>
-                    </Show>
-                  </span>
-                  <span class="text-xs text-ink-subtle">
-                    {formatBytes(entry.size)} · {relativeTime(entry.modified)}
-                  </span>
-                </span>
-                <a
-                  href={files.downloadUrl(entry.path)}
-                  download={entry.path.split("/").at(-1)}
-                  aria-label={`Download ${entry.path}`}
-                  class="grid size-7 place-items-center rounded-full text-ink-muted opacity-0 transition hover:bg-hover hover:text-ink group-hover:opacity-100 focus-visible:opacity-100"
-                >
-                  <Icon name="download" />
-                </a>
-                <IconButton
-                  icon="close"
-                  label={`Delete ${entry.path}`}
-                  size="sm"
-                  class="opacity-0 group-hover:opacity-100 focus-visible:opacity-100"
-                  onClick={() => void files.remove(entry.path)}
+        <Show
+          when={grouped()}
+          fallback={
+            <FileList
+              label="Workspace files"
+              entries={entries()}
+              highlight={props.highlight}
+              confirmingPath={confirmingPath()}
+              class="min-h-0 flex-1 overflow-y-auto"
+              onOpen={props.onOpen}
+              onAskDelete={askDelete}
+              onKeep={keep}
+              onDelete={remove}
+            />
+          }
+        >
+          <div class="min-h-0 flex-1 overflow-y-auto">
+            <section class="flex flex-col gap-1 pt-2">
+              <h2 class="px-4 text-xs font-medium text-ink-subtle">This task's outputs</h2>
+              <FileList
+                label="This task's outputs"
+                entries={outputs()}
+                highlight={props.highlight}
+                confirmingPath={confirmingPath()}
+                onOpen={props.onOpen}
+                onAskDelete={askDelete}
+                onKeep={keep}
+                onDelete={remove}
+              />
+            </section>
+            <Show when={others().length > 0}>
+              <section class="flex flex-col gap-1 pt-2">
+                <h2 class="px-4 text-xs font-medium text-ink-subtle">Other workspace files</h2>
+                <FileList
+                  label="Other workspace files"
+                  entries={others()}
+                  highlight={props.highlight}
+                  confirmingPath={confirmingPath()}
+                  onOpen={props.onOpen}
+                  onAskDelete={askDelete}
+                  onKeep={keep}
+                  onDelete={remove}
                 />
-              </li>
-            )}
-          </For>
-        </ul>
+              </section>
+            </Show>
+          </div>
+        </Show>
       </Show>
     </div>
   )
@@ -176,6 +296,7 @@ export function SidePane(props: {
   onOpenFile: (path: string) => void
   control: boolean
   onControl: (control: boolean) => void
+  taskFiles?: readonly string[]
 }) {
   return (
     <PaneTabs
@@ -192,7 +313,7 @@ export function SidePane(props: {
           keepMounted: true,
           panel: () => <DesktopPane agent={props.agent} agentBusy={props.agentBusy} control={props.control} onControl={props.onControl} />,
         },
-        { value: "files", label: "Files", icon: "folder", panel: () => <FilesPane highlight={props.highlightFile} onOpen={props.onOpenFile} /> },
+        { value: "files", label: "Files", icon: "folder", panel: () => <FilesPane highlight={props.highlightFile} onOpen={props.onOpenFile} taskFiles={props.taskFiles} /> },
         { value: "terminal", label: "Terminal", icon: "terminal", keepMounted: true, panel: () => <TerminalPane /> },
       ]}
     />
