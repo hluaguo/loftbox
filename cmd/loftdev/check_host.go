@@ -437,8 +437,8 @@ func (h *hostCheck) verifyAgentACPLifecycle(ctx context.Context, agentName strin
 	if err != nil {
 		return fmt.Errorf("screenshot turn: %w", err)
 	}
-	if shotRes.status != "finished" || !strings.Contains(shotRes.joined, "stub saw the tool result") {
-		return fmt.Errorf("screenshot turn status=%q joined=%q", shotRes.status, shotRes.joined)
+	if shotRes.status != "finished" || !strings.Contains(shotRes.text, "stub saw the tool result") || !strings.Contains(shotRes.joined, "computer_screenshot") || !strings.Contains(shotRes.joined, `"type":"image"`) {
+		return fmt.Errorf("screenshot turn status=%q text=%q joined=%q", shotRes.status, shotRes.text, shotRes.joined)
 	}
 
 	clickRes, err := acpPrompt(ctx, ws, sessID, `Click [stub-tool:computer_left_click] [stub-args:{"x":10,"y":10}]`)
@@ -1918,6 +1918,22 @@ type acpTurnResult struct {
 	stopReason string
 	permCount  int
 	joined     string
+	text       string
+}
+
+func appendACPUpdate(rawUpdates, chunkText *strings.Builder, update json.RawMessage) {
+	rawUpdates.Write(update)
+	rawUpdates.WriteByte('\n')
+	var u struct {
+		SessionUpdate string `json:"sessionUpdate"`
+		Content       struct {
+			Type string `json:"type"`
+			Text string `json:"text"`
+		} `json:"content"`
+	}
+	if json.Unmarshal(update, &u) == nil && (u.SessionUpdate == "agent_message_chunk" || u.SessionUpdate == "user_message_chunk") && u.Content.Type == "text" {
+		chunkText.WriteString(u.Content.Text)
+	}
 }
 
 func acpPrompt(ctx context.Context, ws *websocket.Conn, sessID, content string) (acpTurnResult, error) {
@@ -1925,7 +1941,7 @@ func acpPrompt(ctx context.Context, ws *websocket.Conn, sessID, content string) 
 		return acpTurnResult{}, err
 	}
 	var out acpTurnResult
-	var updates strings.Builder
+	var updates, chunkText strings.Builder
 	for {
 		var msg struct {
 			Type       string          `json:"type"`
@@ -1952,8 +1968,7 @@ func acpPrompt(ctx context.Context, ws *websocket.Conn, sessID, content string) 
 		case "error":
 			return out, errors.New(msg.Message)
 		case "update":
-			updates.Write(msg.Update)
-			updates.WriteByte('\n')
+			appendACPUpdate(&updates, &chunkText, msg.Update)
 		case "permission":
 			out.permCount++
 			optID := ""
@@ -1979,6 +1994,7 @@ func acpPrompt(ctx context.Context, ws *websocket.Conn, sessID, content string) 
 				out.status = msg.Status
 				out.stopReason = msg.StopReason
 				out.joined = updates.String()
+				out.text = chunkText.String()
 				if msg.Error != "" {
 					return out, errors.New(msg.Error)
 				}
@@ -1992,10 +2008,15 @@ func acpAttach(ctx context.Context, ws *websocket.Conn, sessID string) (string, 
 	if err := wsWriteJSON(ctx, ws, map[string]any{"type": "session.attach", "id": sessID}); err != nil {
 		return "", err
 	}
-	var updates strings.Builder
-	deadline := time.Now().Add(3 * time.Second)
+	var updates, chunkText strings.Builder
+	attached := false
+	deadline := time.Now().Add(10 * time.Second)
 	for time.Now().Before(deadline) {
-		rCtx, cancel := context.WithTimeout(ctx, 400*time.Millisecond)
+		wait := 5 * time.Second
+		if attached {
+			wait = 400 * time.Millisecond
+		}
+		rCtx, cancel := context.WithTimeout(ctx, wait)
 		var msg struct {
 			Type    string          `json:"type"`
 			ID      string          `json:"id"`
@@ -2005,20 +2026,21 @@ func acpAttach(ctx context.Context, ws *websocket.Conn, sessID string) (string, 
 		err := wsReadJSON(rCtx, ws, &msg)
 		cancel()
 		if err != nil {
-			if updates.Len() > 0 {
-				return updates.String(), nil
+			if attached && updates.Len() > 0 {
+				return updates.String() + "\n" + chunkText.String(), nil
 			}
 			return "", err
 		}
-		if msg.Type == "error" {
+		switch msg.Type {
+		case "error":
 			return "", errors.New(msg.Message)
-		}
-		if msg.Type == "update" {
-			updates.Write(msg.Update)
-			updates.WriteByte('\n')
+		case "session":
+			attached = true
+		case "update":
+			appendACPUpdate(&updates, &chunkText, msg.Update)
 		}
 	}
-	return updates.String(), nil
+	return updates.String() + "\n" + chunkText.String(), nil
 }
 
 func (s *devSession) dialDesktopControl(ctx context.Context) (*websocket.Conn, error) {
