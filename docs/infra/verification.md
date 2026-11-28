@@ -28,3 +28,36 @@ It lives in `cmd/loftdev/check_host.go` and nothing automates it, so it is the p
 | Guest-visible: `loftd`, guest module, setup, gate, agent | `loftdev up`, then `/status` on the guest, then `loftdev check host` |
 | Portal, gateway, egress, deployment | `loftdev up`, then `loftdev check host` |
 | `web/` | `loftdev lint --only web` for typecheck, `loftdev check` for tests; `pnpm --filter @loftbox/workspace dev` from `web/` to iterate in a browser ([tooling.md](tooling.md)) |
+
+## Probes the audits added
+
+`loftdev check host` covers most of what a boot proves. These are the extra observations from the
+November audits that need a live guest or host, each with the expected result. Run them after
+`loftdev up` and `/status`.
+
+```text
+loftdev ssh 'nft list chain inet loft output | sed -n "1,5p"'
+     oif lo tcp dport 8000 meta skuid != 901 drop  must come before
+     ct state established,related accept
+
+loftdev ssh 'setpriv --reuid 901 --regid 901 --clear-groups curl -s -o /dev/null -w "%{http_code}" http://127.0.0.1:8000/status'
+     200  the Cua server is alive and loftd's uid may reach it
+
+loftdev ssh 'setpriv --reuid $(id -u loft) --regid $(id -g loft) --clear-groups curl -sS -m2 http://127.0.0.1:8000/status'
+     curl: (7) Couldn't connect to server  the same request refused for another uid
+
+loftdev ssh 'df -h /tmp /run | tail -2; journalctl --disk-usage; ss -xl | grep -c loft'
+     tmpfs sizes are the 1024 MiB in the guest module, the journal is capped, and each
+     loft-* socket carries MaxConnections rather than accepting without a bound
+
+nix build .#nixosConfigurations.dev.config.system.build.toplevel && nix path-info -Sh ./result
+     the closure size of the guest's configuration, which no worker could measure without
+     realising it
+
+loftdev ssh 'mount | grep -c /run/loft/vault; ls -ld /var/lib/loft/vault'
+     one mounted vault per signed-in agent, containers 0600 root in a 0711 root directory
+```
+
+The group read of a bound tenant's `loftd.key` and `gateway.env` stays a known window: both files are
+group-readable by `loftbox-vm` while a slot is bound, and deleted on release. `docs/architecture/tenancy.md`
+is the design that closes it.
