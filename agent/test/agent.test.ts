@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { fauxAssistantMessage, fauxText, fauxToolCall } from "@earendil-works/pi-ai";
+import { fauxAssistantMessage, fauxText, fauxToolCall, type Message } from "@earendil-works/pi-ai";
 
 import { collect, harness, next } from "./helpers.ts";
 
@@ -151,4 +151,33 @@ test("AGENTS.md is part of the session's system prompt", async () => {
   await workspace.write("AGENTS.md", "Always answer in French.");
   const s = await agent.createSession({});
   assert.match(s.systemPrompt, /Always answer in French\./);
+});
+
+test("a failed compaction summary never enters the history", async () => {
+  const { agent, faux, store } = await harness({ compactAt: 0.0001, keepRecent: 2 });
+  const s = await agent.createSession({});
+  faux.setResponses([fauxAssistantMessage("first answer")]);
+  await agent.send(s.id, "first question");
+  faux.setResponses([fauxAssistantMessage("second answer")]);
+  await agent.send(s.id, "second question");
+  let sent: readonly Message[] = [];
+  faux.setResponses([
+    fauxAssistantMessage([], { stopReason: "error", errorMessage: "429: rate limited" }),
+    (context: { messages: readonly Message[] }) => {
+      sent = context.messages;
+      return fauxAssistantMessage("third answer");
+    },
+  ]);
+  await agent.send(s.id, "third question");
+  const stored = store.messages(s.id, true).map((m) => m.message);
+  assert.deepEqual(
+    stored.filter((m) => m.role === "assistant" && m.stopReason === "error").map((m) => (m.role === "assistant" ? m.content : [])),
+    [],
+    "the failed summary must not be stored",
+  );
+  assert.deepEqual(
+    sent.filter((m) => m.role === "assistant" && m.content.length === 0).map((m) => m.role),
+    [],
+    "the failed summary must not be sent to the provider",
+  );
 });

@@ -310,8 +310,8 @@ export class Agent {
       { systemPrompt: session.systemPrompt, tools: [...baseTools, ...extraTools].map((t) => t.tool), messages: [...older, ask] },
       { signal, sessionId: session.id, cacheRetention: "short" },
     );
-    this.record(session.id, summary);
     if (summary.stopReason !== "stop") return;
+    this.record(session.id, summary);
     const text = summary.content
       .filter((b) => b.type === "text")
       .map((b) => b.text)
