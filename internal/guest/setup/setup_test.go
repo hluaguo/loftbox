@@ -2,6 +2,7 @@ package setup_test
 
 import (
 	"encoding/json"
+	"errors"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -248,5 +249,83 @@ func TestUserSignInWithoutUserEnvDropsGatewayEntries(t *testing.T) {
 	codexEnv := read(t, filepath.Join(p.Run, "agents", "codex.env"))
 	if !strings.Contains(codexEnv, "CODEX_DISABLE_TELEMETRY=1\n") || strings.Contains(codexEnv, "OPENAI_API_KEY=") || strings.Contains(codexEnv, "gw-key-123") {
 		t.Fatalf("codex.env:\n%s", codexEnv)
+	}
+}
+
+func writeFile(t *testing.T, path, body string) {
+	t.Helper()
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func vaultFixture(t *testing.T) setup.Paths {
+	t.Helper()
+	p := fixture(t, 3, 3)
+	tenantAgents := `{"defaultAgent":"kept","terminal":{"egressToken":"term-tok-9"},"agents":[` +
+		`{"name":"kept","label":"Kept","signIn":"user","signInHosts":["api.openai.com"],"egressToken":"kept-tok"},` +
+		`{"name":"legacy","label":"Legacy","signIn":"gateway","signInHosts":[],"egressToken":"legacy-tok"}]}`
+	guestAgents := `{"defaultAgent":"kept","agents":{"kept":{"label":"Kept","userEnv":{}},"legacy":{"label":"Legacy","env":{"NO_BROWSER":"1"},"userEnv":{}}}}`
+	writeFile(t, filepath.Join(p.Config, "agents.json"), tenantAgents)
+	writeFile(t, p.GuestAgents, guestAgents)
+	return p
+}
+
+func TestRunRemovesVaultsForAgentsOffUserSignIn(t *testing.T) {
+	p := vaultFixture(t)
+	vaultDir := filepath.Join(p.State, "vault")
+	for _, name := range []string{"kept", "gone", "legacy"} {
+		writeFile(t, filepath.Join(vaultDir, name+".luks"), "container-"+name)
+	}
+	if err := setup.Run(p, owners{}.chown); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(vaultDir, "kept.luks")); err != nil {
+		t.Fatalf("user sign-in vault removed: %v", err)
+	}
+	for _, name := range []string{"gone", "legacy"} {
+		if _, err := os.Stat(filepath.Join(vaultDir, name+".luks")); !errors.Is(err, fs.ErrNotExist) {
+			t.Fatalf("%s.luks still there: %v", name, err)
+		}
+	}
+}
+
+func TestRunKeepsVaultsOnRepeat(t *testing.T) {
+	p := vaultFixture(t)
+	container := filepath.Join(p.State, "vault", "kept.luks")
+	writeFile(t, container, "container-kept")
+	for i := 0; i < 2; i++ {
+		if err := setup.Run(p, owners{}.chown); err != nil {
+			t.Fatalf("run %d: %v", i+1, err)
+		}
+		if got := read(t, container); got != "container-kept" {
+			t.Fatalf("run %d rewrote the vault: %q", i+1, got)
+		}
+	}
+	entries, err := os.ReadDir(filepath.Join(p.State, "vault"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(entries) != 1 || entries[0].Name() != "kept.luks" {
+		t.Fatalf("vault dir after two runs: %v", entries)
+	}
+}
+
+func TestRunLeavesOldPlaintextHomeAlone(t *testing.T) {
+	p := vaultFixture(t)
+	writeFile(t, filepath.Join(p.State, "vault", "gone.luks"), "container-gone")
+	credential := filepath.Join(p.State, "agents", "gone", ".credentials.json")
+	writeFile(t, credential, `{"token":"old"}`)
+	if err := setup.Run(p, owners{}.chown); err != nil {
+		t.Fatal(err)
+	}
+	if got := read(t, credential); got != `{"token":"old"}` {
+		t.Fatalf("plaintext credential changed: %q", got)
+	}
+	if _, err := os.Stat(filepath.Join(p.State, "vault", "gone.luks")); !errors.Is(err, fs.ErrNotExist) {
+		t.Fatalf("gone.luks still there: %v", err)
 	}
 }

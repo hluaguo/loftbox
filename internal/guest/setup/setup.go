@@ -287,6 +287,27 @@ func writeProxyEnvLines(w io.Writer, ident string, tok secret.Value) error {
 	return nil
 }
 
+func reconcileVaults(dir string, keep map[string]struct{}) error {
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return fmt.Errorf("list vaults: %w", err)
+	}
+	for _, entry := range entries {
+		name, ok := strings.CutSuffix(entry.Name(), ".luks")
+		if !ok || entry.IsDir() {
+			continue
+		}
+		if _, ok := keep[name]; ok {
+			continue
+		}
+		path := filepath.Join(dir, entry.Name())
+		if err := os.Remove(path); err != nil && !errors.Is(err, fs.ErrNotExist) {
+			return fmt.Errorf("remove vault %s: %w", path, err)
+		}
+	}
+	return nil
+}
+
 func agentEnv(signIn string, env, userEnv map[string]string) map[string]string {
 	if signIn == "gateway" {
 		return env
@@ -400,6 +421,7 @@ func Run(p Paths, chown Owner) error {
 
 	gw := slot.HostIP().String()
 	runtimeAgents := RuntimeAgents{DefaultAgent: tenantAgents.DefaultAgent, Agents: []RuntimeAgent{}}
+	vaultKeep := make(map[string]struct{}, len(tenantAgents.Agents))
 	files := []file{
 		{filepath.Join(p.Run, "models.json"), 0o640, "root", "loftws", func(w io.Writer) error { _, err := w.Write(models); return err }},
 		{filepath.Join(p.Run, "identity.json"), 0o644, "root", "root", func(w io.Writer) error { _, err := w.Write(append(identity, '\n')); return err }},
@@ -462,6 +484,7 @@ func Run(p Paths, chown Owner) error {
 			Socket: filepath.Join(p.Run, "agents", a.Name+".sock"),
 		}
 		if a.SignIn == "user" {
+			vaultKeep[a.Name] = struct{}{}
 			ra.AuthSocket = filepath.Join(p.Run, "auth", a.Name+".sock")
 			ra.SignInHosts = a.SignInHosts
 			ra.VaultID = vaultID(id.Tenant, a.Name)
@@ -510,6 +533,9 @@ func Run(p Paths, chown Owner) error {
 				return nil
 			},
 		})
+	}
+	if err := reconcileVaults(filepath.Join(p.State, "vault"), vaultKeep); err != nil {
+		return err
 	}
 	if !slices.ContainsFunc(runtimeAgents.Agents, func(a RuntimeAgent) bool { return a.Name == runtimeAgents.DefaultAgent }) {
 		if len(runtimeAgents.Agents) > 0 {
