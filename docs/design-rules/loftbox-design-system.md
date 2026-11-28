@@ -24,7 +24,7 @@ Navigation index, surface inventory, shared UI component map, and settled design
 | `web/shared` | Shared library | Active | `stubbed()`, `stubsOf()`, `stubRegistry()` | [theme.css](../../web/shared/src/theme/theme.css), [effects.ts](../../web/shared/src/effects.ts), [protocol.ts](../../web/shared/src/api/protocol.ts), [ui/](../../web/shared/src/ui/) |
 | `web/workspace` | Workspace (`workspaceUrl/`) | Prototype | `sessions`, `files`, `desktop`, `terminal`, `status` | [app.tsx](../../web/workspace/src/app.tsx), [workspace.ts](../../web/workspace/src/state/workspace.ts), [conversation.tsx](../../web/workspace/src/views/conversation.tsx), [activity.tsx](../../web/workspace/src/views/activity.tsx), [sidebar.tsx](../../web/workspace/src/views/sidebar.tsx) |
 | `web/portal` | Portal (`publicUrl/`) | Built | [admin-and-signin.md](admin-and-signin.md) | Sign-in rows, the signed-out and error lines, and `/wake` until the workspace starts |
-| `web/desktop` | Workspace (`workspaceUrl/desktop/`) | Planned | — | Dedicated noVNC viewer embedded by `web/workspace` and full-window pop-out |
+| `web/desktop` | Workspace (`workspaceUrl/desktop/`) | Built | — | One full-bleed noVNC surface, one status line and one Reconnect button: [app.tsx](../../web/desktop/src/app.tsx), [session.ts](../../web/desktop/src/session.ts), [rfb.ts](../../web/desktop/src/rfb.ts) |
 | `web/admin` | Portal (`publicUrl/admin/*`) | Built | — | Five pages in [admin-and-signin.md](admin-and-signin.md): Tenants, Agents, Models & budgets, Egress, Activity |
 
 ---
