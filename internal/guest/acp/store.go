@@ -16,7 +16,10 @@ import (
 	"loftbox/internal/shared/confined"
 )
 
-var validSessionID = regexp.MustCompile(`^[A-Za-z0-9_-]{1,64}$`)
+var (
+	validSessionID = regexp.MustCompile(`^[A-Za-z0-9_-]{1,64}$`)
+	errCorrupt     = errors.New("corrupt session log")
+)
 
 type SessionMeta struct {
 	ID             string    `json:"id"`
@@ -70,11 +73,11 @@ func (s *SessionStore) Create(meta SessionMeta, configOptions []json.RawMessage,
 	if !validID(meta.ID) {
 		return fmt.Errorf("invalid session id %q", meta.ID)
 	}
-	f, err := s.root.Create(meta.ID+".jsonl", 0o600)
+	tmp := meta.ID + ".jsonl.tmp"
+	f, err := s.root.Create(tmp, 0o600)
 	if err != nil {
 		return fmt.Errorf("create session %s: %w", meta.ID, err)
 	}
-	defer f.Close()
 	line := storeLine{
 		Type:           "header",
 		ID:             meta.ID,
@@ -86,7 +89,20 @@ func (s *SessionStore) Create(meta SessionMeta, configOptions []json.RawMessage,
 		Modes:          modes,
 		Models:         models,
 	}
-	return writeJSONLine(f, line)
+	werr := writeJSONLine(f, line)
+	cerr := f.Close()
+	if werr == nil && cerr != nil {
+		werr = fmt.Errorf("create session %s: %w", meta.ID, cerr)
+	}
+	if werr != nil {
+		_ = s.root.Remove(tmp)
+		return werr
+	}
+	if err := s.root.Rename(tmp, meta.ID+".jsonl"); err != nil {
+		_ = s.root.Remove(tmp)
+		return fmt.Errorf("create session %s: %w", meta.ID, err)
+	}
+	return nil
 }
 
 func (s *SessionStore) AppendUpdate(id string, at time.Time, update json.RawMessage) error {
@@ -147,11 +163,11 @@ func (s *SessionStore) Read(id string) (SessionLog, error) {
 		if len(trimmed) > 0 {
 			var line storeLine
 			if uerr := json.Unmarshal(trimmed, &line); uerr != nil {
-				return SessionLog{}, fmt.Errorf("decode session %s: %w", id, uerr)
+				return SessionLog{}, fmt.Errorf("decode session %s: %w: %w", id, errCorrupt, uerr)
 			}
 			if first {
 				if line.Type != "header" {
-					return SessionLog{}, fmt.Errorf("session %s missing header", id)
+					return SessionLog{}, fmt.Errorf("session %s missing header: %w", id, errCorrupt)
 				}
 				log.Meta = SessionMeta{
 					ID:             line.ID,
@@ -200,7 +216,7 @@ func (s *SessionStore) Read(id string) (SessionLog, error) {
 		}
 	}
 	if first {
-		return SessionLog{}, fmt.Errorf("session %s is empty", id)
+		return SessionLog{}, fmt.Errorf("session %s is empty: %w", id, errCorrupt)
 	}
 	if log.Meta.ID == "" {
 		log.Meta.ID = id
@@ -236,7 +252,7 @@ func (s *SessionStore) Summary(id string) (SessionMeta, error) {
 			switch {
 			case !seen:
 				if line.Type != "header" {
-					return SessionMeta{}, fmt.Errorf("session %s missing header", id)
+					return SessionMeta{}, fmt.Errorf("session %s missing header: %w", id, errCorrupt)
 				}
 				if line.ID != "" {
 					meta.ID = line.ID
@@ -255,7 +271,7 @@ func (s *SessionStore) Summary(id string) (SessionMeta, error) {
 		}
 	}
 	if !seen {
-		return SessionMeta{}, fmt.Errorf("session %s is empty", id)
+		return SessionMeta{}, fmt.Errorf("session %s is empty: %w", id, errCorrupt)
 	}
 	tailStart := info.Size() - summaryTail
 	if tailStart < 0 {
@@ -295,7 +311,7 @@ func (s *SessionStore) List() ([]SessionMeta, error) {
 		}
 		meta, err := s.Summary(id)
 		if err != nil {
-			if errors.Is(err, os.ErrNotExist) {
+			if errors.Is(err, os.ErrNotExist) || errors.Is(err, errCorrupt) {
 				continue
 			}
 			return nil, err
