@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"errors"
+	"net/http"
 	"strings"
 	"testing"
 )
@@ -98,5 +99,35 @@ func TestDeployHostFailsClosedOnProbeError(t *testing.T) {
 	}
 	if len(f.nixCalls) != 0 {
 		t.Fatalf("expected zero nixRun calls when probe fails, got %v", f.nixCalls)
+	}
+}
+
+func TestOriginReadyRejectsAForbiddenEnter(t *testing.T) {
+	enter := deployProbes("loft.example.com")[1]
+	if enter.url != "https://ws.loft.example.com/_loftbox/enter" {
+		t.Fatalf("probe %q is not the workspace origin's enter route", enter.url)
+	}
+	for _, status := range []int{http.StatusForbidden, http.StatusNotFound, http.StatusBadGateway} {
+		if originReady(enter.want, status) {
+			t.Fatalf("originReady(%d) = true, want false: the portal answers 302 on /_loftbox/enter, so a 403 from forward_auth or Caddy is not that route working", status)
+		}
+	}
+	if !originReady(enter.want, http.StatusFound) {
+		t.Fatal("originReady(302) = false: the portal's enter handler redirects with 302")
+	}
+}
+
+func TestOriginReadyRequiresHealthz(t *testing.T) {
+	health := deployProbes("loft.example.com")[0]
+	if health.url != "https://loft.example.com/healthz" {
+		t.Fatalf("probe %q is not the portal's health route", health.url)
+	}
+	if !originReady(health.want, http.StatusOK) {
+		t.Fatal("healthz 200 must pass")
+	}
+	for _, status := range []int{http.StatusNoContent, http.StatusFound, http.StatusForbidden, http.StatusNotFound} {
+		if originReady(health.want, status) {
+			t.Fatalf("originReady(%d) = true, want false: only the portal's 200 proves it is up", status)
+		}
 	}
 }

@@ -267,6 +267,27 @@ func deployHost(ctx context.Context, r deployRunner, root, flakeRef, host string
 	return r.nixRun(ctx, "run", nixosAnywhere, "--", "--flake", flakeRef, "--target-host", host)
 }
 
+type originProbe struct {
+	url  string
+	want []int
+}
+
+func deployProbes(domain string) []originProbe {
+	return []originProbe{
+		{url: "https://" + domain + "/healthz", want: []int{http.StatusOK}},
+		{url: "https://ws." + domain + "/_loftbox/enter", want: []int{http.StatusFound}},
+	}
+}
+
+func originReady(want []int, status int) bool {
+	for _, w := range want {
+		if w == status {
+			return true
+		}
+	}
+	return false
+}
+
 func runDeploy(ctx context.Context, e *env, args []string) error {
 	name, rest, err := nameFlag("deploy", args)
 	if err != nil {
@@ -285,9 +306,9 @@ func runDeploy(ctx context.Context, e *env, args []string) error {
 	}
 	e.step("wait for TLS on both origins")
 	client := httpx.Client(10 * time.Second)
-	for _, url := range []string{"https://" + d.Domain + "/healthz", "https://ws." + d.Domain + "/_loftbox/enter"} {
+	for _, probe := range deployProbes(d.Domain) {
 		if err := e.waitFor(ctx, 10*time.Minute, func(ctx context.Context) bool {
-			req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
+			req, err := http.NewRequestWithContext(ctx, http.MethodGet, probe.url, nil)
 			if err != nil {
 				return false
 			}
@@ -296,11 +317,11 @@ func runDeploy(ctx context.Context, e *env, args []string) error {
 				return false
 			}
 			resp.Body.Close()
-			return resp.StatusCode < 500
+			return originReady(probe.want, resp.StatusCode)
 		}); err != nil {
-			return fmt.Errorf("%s did not answer over TLS: %w", url, err)
+			return fmt.Errorf("%s did not answer %v over TLS: %w", probe.url, probe.want, err)
 		}
-		fmt.Fprintf(e.stdout, "%s answers\n", url)
+		fmt.Fprintf(e.stdout, "%s answers\n", probe.url)
 	}
 	return nil
 }
