@@ -1,0 +1,105 @@
+import { cls } from "@loftbox/shared/ui/cls"
+import type { JSX } from "@solidjs/web"
+import { For, Show } from "solid-js"
+
+export type Column<T> = {
+  readonly key: string
+  readonly header: string
+  readonly align?: "start" | "end"
+  readonly cell: (row: T) => JSX.Element
+}
+
+export function DataTable<T>(props: {
+  label: string
+  columns: readonly Column<T>[]
+  rows: readonly T[]
+  rowKey: (row: T) => string
+  openLabel: (row: T) => string
+  onOpen: (row: T) => void
+  openOnRowPress?: boolean
+}) {
+  const open = (row: T) => props.onOpen(row)
+  return (
+    <div class="overflow-hidden rounded-xl border border-line bg-surface">
+      <table aria-label={props.label} class="w-full border-collapse">
+        <thead>
+          <tr class="border-b border-line">
+            <For each={props.columns}>
+              {(column) => (
+                <th
+                  scope="col"
+                  class={cls(
+                    "h-9 px-3 text-xs font-medium text-ink-subtle",
+                    column.align === "end" ? "text-right" : "text-left",
+                  )}
+                >
+                  {column.header}
+                </th>
+              )}
+            </For>
+          </tr>
+        </thead>
+        <tbody>
+          <For each={props.rows}>
+            {(row) => (
+              <tr
+                data-row={props.rowKey(row)}
+                onClick={() => { if (props.openOnRowPress) open(row) }}
+                class={cls("border-b border-line last:border-0", props.openOnRowPress && "cursor-pointer hover:bg-hover")}
+              >
+                <For each={props.columns}>
+                  {(column, index) => (
+                    <td
+                      class={cls(
+                        "px-3 py-2.5 text-[13px] text-ink",
+                        column.align === "end" && "text-right tabular-nums",
+                      )}
+                    >
+                      <Show when={index() === 0} fallback={column.cell(row)}>
+                        <button
+                          type="button"
+                          aria-label={props.openLabel(row)}
+                          onClick={(event) => {
+                            event.stopPropagation()
+                            open(row)
+                          }}
+                          class="max-w-full truncate rounded text-start font-medium text-ink hover:underline"
+                        >
+                          {column.cell(row)}
+                        </button>
+                      </Show>
+                    </td>
+                  )}
+                </For>
+              </tr>
+            )}
+          </For>
+        </tbody>
+      </table>
+    </div>
+  )
+}
+
+export function TableSkeleton(props: { label: string; columns: number; rows?: number }) {
+  return (
+    <div class="overflow-hidden rounded-xl border border-line bg-surface">
+      <output class="sr-only">{props.label}</output>
+      <div aria-hidden="true" class="animate-pulse motion-reduce:animate-none">
+        <div class="flex h-9 items-center gap-6 border-b border-line px-3">
+          <For each={Array.from({ length: props.columns })}>
+            {() => <div class="h-2.5 w-16 rounded-full bg-chip" />}
+          </For>
+        </div>
+        <For each={Array.from({ length: props.rows ?? 3 })}>
+          {() => (
+            <div class="flex h-11 items-center gap-6 border-b border-line px-3 last:border-0">
+              <For each={Array.from({ length: props.columns })}>
+                {() => <div class="h-3 w-24 rounded-full bg-chip" />}
+              </For>
+            </div>
+          )}
+        </For>
+      </div>
+    </div>
+  )
+}
