@@ -10,6 +10,7 @@ import (
 	"mime"
 	"net/http"
 	"path"
+	"strings"
 	"time"
 
 	"loftbox/internal/guest/acp"
@@ -81,7 +82,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /files/{path...}", s.getFile)
 	mux.HandleFunc("PUT /files/{path...}", s.putFile)
 	mux.HandleFunc("DELETE /files/{path...}", s.deleteFile)
-	mux.Handle("GET /", http.FileServerFS(s.cfg.WorkspaceUI))
+	mux.Handle("GET /", s.workspaceApp())
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if !s.authorized(r) {
 			httpx.Error(w, http.StatusUnauthorized, "missing or wrong workspace credentials")
@@ -237,10 +238,29 @@ func (s *Server) getFile(w http.ResponseWriter, r *http.Request) {
 	http.ServeContent(w, r, "", info.ModTime(), f)
 }
 
+func (s *Server) ensureParents(name string) error {
+	dir := path.Dir(name)
+	if dir == "." {
+		return nil
+	}
+	current := ""
+	for _, segment := range strings.Split(dir, "/") {
+		current = path.Join(current, segment)
+		if err := s.cfg.Workspace.Mkdir(current, 0o770); err != nil && !errors.Is(err, fs.ErrExist) {
+			return err
+		}
+	}
+	return nil
+}
+
 func (s *Server) putFile(w http.ResponseWriter, r *http.Request) {
 	name, err := confined.Clean(r.PathValue("path"))
 	if err != nil || name == "." {
 		httpx.Error(w, http.StatusForbidden, "outside the workspace")
+		return
+	}
+	if err := s.ensureParents(name); err != nil {
+		s.fileError(w, err)
 		return
 	}
 	tmp := path.Join(path.Dir(name), ".loftd-upload-"+path.Base(name))

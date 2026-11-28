@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"io/fs"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -207,6 +208,10 @@ func startFakeTerminal(t *testing.T, sockPath string) {
 }
 
 func newEnv(t *testing.T) *env {
+	return newEnvWithUI(t, fstest.MapFS{"index.html": {Data: []byte("loftbox workspace")}})
+}
+
+func newEnvWithUI(t *testing.T, ui fs.FS) *env {
 	t.Helper()
 	cuaDown := &atomic.Bool{}
 	cua := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -277,7 +282,7 @@ func newEnv(t *testing.T) *env {
 		Workspace:   root,
 		ACP:         mgr,
 		Terminal:    &pty.Terminal{Socket: termSock, OnInput: control.Input, Clock: clock.Real{}},
-		WorkspaceUI: fstest.MapFS{"index.html": {Data: []byte("loftbox workspace")}},
+		WorkspaceUI: ui,
 		Desktop:     &loftd.Desktop{Socket: vnc.ln.Addr().String(), Control: control, Clock: clock.Real{}},
 		Viewer:      fstest.MapFS{"index.html": {Data: []byte("novnc")}},
 		Disk:        fixedDisk{},
@@ -292,10 +297,19 @@ func newEnv(t *testing.T) *env {
 }
 
 func (e *env) req(t *testing.T, method, path, body string, creds bool) (*http.Response, string) {
+	return e.reqWith(t, method, path, body, nil, creds)
+}
+
+func (e *env) reqWith(t *testing.T, method, path, body string, hdr http.Header, creds bool) (*http.Response, string) {
 	t.Helper()
 	req, err := http.NewRequestWithContext(t.Context(), method, e.srv.URL+path, strings.NewReader(body))
 	if err != nil {
 		t.Fatal(err)
+	}
+	for k, vs := range hdr {
+		for _, v := range vs {
+			req.Header.Add(k, v)
+		}
 	}
 	if creds {
 		req.Header.Set("X-Loftbox-Tenant", string(alice))
@@ -414,8 +428,11 @@ func TestStatusReportsProbeErrors(t *testing.T) {
 
 func TestFiles(t *testing.T) {
 	e := newEnv(t)
-	if resp, body := e.req(t, "PUT", "/files/notes/a.txt", "hello", true); resp.StatusCode != 404 {
+	if resp, body := e.req(t, "PUT", "/files/notes/a.txt", "hello", true); resp.StatusCode != 201 {
 		t.Fatalf("put into a missing dir: %d %s", resp.StatusCode, body)
+	}
+	if resp, body := e.req(t, "GET", "/files/notes/a.txt", "", true); resp.StatusCode != 200 || body != "hello" {
+		t.Fatalf("get from a created dir: %d %q", resp.StatusCode, body)
 	}
 	if resp, body := e.req(t, "PUT", "/files/a.txt", "hello", true); resp.StatusCode != 201 {
 		t.Fatalf("put: %d %s", resp.StatusCode, body)
@@ -444,6 +461,50 @@ func TestFiles(t *testing.T) {
 	}
 	if resp, _ := e.req(t, "GET", "/files/a.txt", "", true); resp.StatusCode != 404 {
 		t.Fatalf("after delete: %d", resp.StatusCode)
+	}
+}
+
+func TestPutCreatesParents(t *testing.T) {
+	e := newEnv(t)
+	if resp, body := e.req(t, "PUT", "/files/notes/2026/today.md", "nested", true); resp.StatusCode != 201 {
+		t.Fatalf("put nested: %d %s", resp.StatusCode, body)
+	}
+	resp, body := e.req(t, "GET", "/files/notes/2026/today.md", "", true)
+	if resp.StatusCode != 200 || body != "nested" {
+		t.Fatalf("get nested: %d %q", resp.StatusCode, body)
+	}
+	info, err := os.Stat(filepath.Join(e.ws, "notes", "2026"))
+	if err != nil || !info.IsDir() {
+		t.Fatalf("parent directories: %v", err)
+	}
+	resp, body = e.req(t, "GET", "/files/notes", "", true)
+	if resp.StatusCode != 200 || !strings.Contains(body, `"name":"2026","dir":true`) {
+		t.Fatalf("listing of a created dir: %d %s", resp.StatusCode, body)
+	}
+	if resp, body := e.req(t, "PUT", "/files/notes/2026/today.md", "replaced", true); resp.StatusCode != 201 {
+		t.Fatalf("overwrite: %d %s", resp.StatusCode, body)
+	}
+	if resp, body := e.req(t, "GET", "/files/notes/2026/today.md", "", true); resp.StatusCode != 200 || body != "replaced" {
+		t.Fatalf("overwritten: %d %q", resp.StatusCode, body)
+	}
+	if entries, err := os.ReadDir(filepath.Join(e.ws, "notes", "2026")); err != nil || len(entries) != 1 {
+		t.Fatalf("temporary file left behind: %v %v", entries, err)
+	}
+	for _, p := range []string{
+		"/files/%2e%2e/escape.md",
+		"/files/notes/%2e%2e/%2e%2e/escape.md",
+		"/files/link/escape.md",
+		"/files/a%5cb.md",
+	} {
+		if resp, body := e.req(t, "PUT", p, "pwned", true); resp.StatusCode >= 200 && resp.StatusCode <= 299 {
+			t.Errorf("PUT %s: %d %s", p, resp.StatusCode, body)
+		}
+	}
+	if _, err := os.Stat(filepath.Join(filepath.Dir(e.ws), "escape.md")); err == nil {
+		t.Fatal("PUT escaped the workspace")
+	}
+	if data, _ := os.ReadFile(filepath.Join(filepath.Dir(e.ws), "secret")); string(data) != "outside" {
+		t.Fatal("PUT through a symlink wrote outside the workspace")
 	}
 }
 
