@@ -4,7 +4,7 @@ import test from "node:test";
 import { client, PROTOCOL_VERSION, type SessionNotification } from "@agentclientprotocol/sdk";
 import { fauxAssistantMessage, fauxText, fauxToolCall } from "@earendil-works/pi-ai";
 
-import { acpHarness } from "./helpers.ts";
+import { acpHarness, within } from "./helpers.ts";
 
 const initializeParams = {
   protocolVersion: PROTOCOL_VERSION,
@@ -12,18 +12,22 @@ const initializeParams = {
   clientInfo: { name: "test", version: "1.0.0" },
 };
 
+function seen(updates: readonly SessionNotification[]): string {
+  if (updates.length === 0) return "no session/update";
+  return updates.map((u) => u.update.sessionUpdate).join(", ");
+}
+
 function rpcCode(err: unknown): number | undefined {
   return typeof err === "object" && err !== null && "code" in err && typeof (err as { code: unknown }).code === "number" ? (err as { code: number }).code : undefined;
 }
 
-test("a cancel that lands while a tool runs ends the turn as cancelled", { timeout: 30_000 }, async () => {
+test("a cancel that lands while a tool runs ends the turn as cancelled", async () => {
   const h = await acpHarness();
-  let toolRunning: () => void = () => undefined;
-  const running = new Promise<void>((resolve) => {
-    toolRunning = resolve;
-  });
+  const updates: SessionNotification[] = [];
+  const running = Promise.withResolvers<void>();
   const cli = client({ name: "cancel-during-tool" }).onNotification("session/update", ({ params }: { params: SessionNotification }) => {
-    if (params.update.sessionUpdate === "tool_call" && params.update.status === "in_progress") toolRunning();
+    updates.push(params);
+    if (params.update.sessionUpdate === "tool_call" && params.update.status === "in_progress") running.resolve();
   });
   try {
     h.faux.setResponses([fauxAssistantMessage([fauxToolCall("shell", { command: "sleep 30" })], { stopReason: "toolUse" })]);
@@ -32,7 +36,7 @@ test("a cancel that lands while a tool runs ends the turn as cancelled", { timeo
       const created = await ctx.request("session/new", { cwd: h.workspaceDir, mcpServers: [] });
       await ctx.request("session/set_config_option", { sessionId: created.sessionId, configId: "mode", value: "auto" });
       const prompt = ctx.request("session/prompt", { sessionId: created.sessionId, prompt: [{ type: "text", text: "sleep for a while" }] });
-      await running;
+      await within("the shell tool_call to report in_progress", running.promise, () => seen(updates));
       await ctx.notify("session/cancel", { sessionId: created.sessionId });
       assert.equal((await prompt).stopReason, "cancelled");
     });
@@ -41,7 +45,7 @@ test("a cancel that lands while a tool runs ends the turn as cancelled", { timeo
   }
 });
 
-test("a response cut off at the token limit reports max_tokens", { timeout: 30_000 }, async () => {
+test("a response cut off at the token limit reports max_tokens", async () => {
   const h = await acpHarness();
   const cli = client({ name: "length" });
   try {
@@ -57,7 +61,7 @@ test("a response cut off at the token limit reports max_tokens", { timeout: 30_0
   }
 });
 
-test("every method that names a missing session answers resourceNotFound", { timeout: 30_000 }, async () => {
+test("every method that names a missing session answers resourceNotFound", async () => {
   const h = await acpHarness();
   const cli = client({ name: "missing-session" });
   try {
@@ -85,38 +89,40 @@ test("every method that names a missing session answers resourceNotFound", { tim
   }
 });
 
-test("a cancel between chunks stops the upstream stream", { timeout: 30_000 }, async () => {
+test("a cancel between chunks stops the upstream stream", async () => {
   const h = await acpHarness({ tokensPerSecond: 100 });
   const chunks: string[] = [];
-  let cancel: () => void = () => undefined;
-  const cancelled = new Promise<void>((resolve) => {
-    cancel = resolve;
-  });
+  const deltas: string[] = [];
+  const firstChunk = Promise.withResolvers<void>();
+  let off: (() => void) | undefined;
   const cli = client({ name: "cancel-mid-stream" }).onNotification("session/update", ({ params }: { params: SessionNotification }) => {
     if (params.update.sessionUpdate !== "agent_message_chunk") return;
     chunks.push(params.update.content.type === "text" ? params.update.content.text : "");
-    cancel();
+    firstChunk.resolve();
   });
   try {
     h.faux.setResponses([fauxAssistantMessage("word ".repeat(400))]);
     await cli.connectWith(h.app, async (ctx) => {
       await ctx.request("initialize", initializeParams);
       const created = await ctx.request("session/new", { cwd: h.workspaceDir, mcpServers: [] });
+      off = h.agent.subscribe(created.sessionId, (event) => {
+        if (event.type === "text") deltas.push(event.delta);
+      });
       const prompt = ctx.request("session/prompt", { sessionId: created.sessionId, prompt: [{ type: "text", text: "write a lot" }] });
-      await cancelled;
+      await within("the first agent_message_chunk", firstChunk.promise, () => `${chunks.length} chunks so far`);
       await ctx.notify("session/cancel", { sessionId: created.sessionId });
       assert.equal((await prompt).stopReason, "cancelled");
     });
     const atCancel = chunks.length;
     assert.ok(atCancel > 0 && atCancel < 400, `expected a partial stream, got ${atCancel} chunks`);
-    await new Promise((resolve) => setTimeout(resolve, 100));
-    assert.equal(chunks.length, atCancel, "no chunk may arrive after the turn ended");
+    off?.();
+    assert.deepEqual(chunks, deltas, "the client saw every chunk the agent emitted, and none after the turn ended");
   } finally {
     h.close();
   }
 });
 
-test("token usage and cost reach the client as one cumulative usage_update", { timeout: 30_000 }, async () => {
+test("token usage and cost reach the client as one cumulative usage_update", async () => {
   const h = await acpHarness();
   const updates: SessionNotification[] = [];
   let sessionId = "";
@@ -143,14 +149,13 @@ test("token usage and cost reach the client as one cumulative usage_update", { t
   }
 });
 
-test("a prompt sent while a turn runs is refused without disturbing that turn", { timeout: 30_000 }, async () => {
+test("a prompt sent while a turn runs is refused without disturbing that turn", async () => {
   const h = await acpHarness({ tokensPerSecond: 20 });
-  let firstChunk: () => void = () => undefined;
-  const streaming = new Promise<void>((resolve) => {
-    firstChunk = resolve;
-  });
+  const updates: SessionNotification[] = [];
+  const streaming = Promise.withResolvers<void>();
   const cli = client({ name: "busy" }).onNotification("session/update", ({ params }: { params: SessionNotification }) => {
-    if (params.update.sessionUpdate === "agent_message_chunk") firstChunk();
+    updates.push(params);
+    if (params.update.sessionUpdate === "agent_message_chunk") streaming.resolve();
   });
   try {
     h.faux.setResponses([fauxAssistantMessage("word ".repeat(400))]);
@@ -158,7 +163,7 @@ test("a prompt sent while a turn runs is refused without disturbing that turn", 
       await ctx.request("initialize", initializeParams);
       const created = await ctx.request("session/new", { cwd: h.workspaceDir, mcpServers: [] });
       const first = ctx.request("session/prompt", { sessionId: created.sessionId, prompt: [{ type: "text", text: "write a lot" }] });
-      await streaming;
+      await within("the first agent_message_chunk", streaming.promise, () => seen(updates));
       await assert.rejects(
         ctx.request("session/prompt", { sessionId: created.sessionId, prompt: [{ type: "text", text: "and more" }] }),
         (err: unknown) => /already running/.test(String(err)),
@@ -172,7 +177,7 @@ test("a prompt sent while a turn runs is refused without disturbing that turn", 
   }
 });
 
-test("session/load replays a turn in history order", { timeout: 30_000 }, async () => {
+test("session/load replays a turn in history order", async () => {
   const h = await acpHarness();
   let sessionId = "";
   try {
@@ -206,16 +211,11 @@ test("session/load replays a turn in history order", { timeout: 30_000 }, async 
   }
 });
 
-test("a cancel during argument streaming leaves nothing stuck in_progress on load", { timeout: 60_000 }, async () => {
-  const h = await acpHarness({ tokensPerSecond: 400 });
+test("a cancel during argument streaming leaves nothing stuck in_progress on load", async () => {
+  const h = await acpHarness();
   let sessionId = "";
-  let firstChunk: () => void = () => undefined;
-  const streaming = new Promise<void>((resolve) => {
-    firstChunk = resolve;
-  });
-  const writer = client({ name: "cancel-in-arguments" }).onNotification("session/update", ({ params }: { params: SessionNotification }) => {
-    if (params.update.sessionUpdate === "agent_message_chunk") firstChunk();
-  });
+  let off: (() => void) | undefined;
+  const writer = client({ name: "cancel-in-arguments" });
   try {
     const args = { action: "write", path: "big.txt", content: "x".repeat(7800) };
     h.faux.setResponses([fauxAssistantMessage([fauxText("ok"), fauxToolCall("fs", args)], { stopReason: "toolUse" }), fauxAssistantMessage("done")]);
@@ -224,10 +224,13 @@ test("a cancel during argument streaming leaves nothing stuck in_progress on loa
       const created = await ctx.request("session/new", { cwd: h.workspaceDir, mcpServers: [] });
       sessionId = created.sessionId;
       await ctx.request("session/set_config_option", { sessionId, configId: "mode", value: "auto" });
+      let cancelled = false;
+      off = h.agent.subscribe(sessionId, (event) => {
+        if (event.type !== "text" || cancelled) return;
+        cancelled = true;
+        h.agent.cancel(sessionId);
+      });
       const prompt = ctx.request("session/prompt", { sessionId, prompt: [{ type: "text", text: "write a big file" }] });
-      await streaming;
-      await new Promise((resolve) => setTimeout(resolve, 300));
-      await ctx.notify("session/cancel", { sessionId });
       assert.equal((await prompt).stopReason, "cancelled");
     });
 
@@ -257,6 +260,7 @@ test("a cancel during argument streaming leaves nothing stuck in_progress on loa
       [],
     );
   } finally {
+    off?.();
     h.close();
   }
 });

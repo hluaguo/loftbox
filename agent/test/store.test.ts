@@ -15,7 +15,7 @@ function run(source: string, file: string): Promise<NodeJS.Signals | null> {
   });
 }
 
-test("a process killed after a write leaves no torn record", { timeout: 30_000 }, async () => {
+test("a process killed after a write leaves no torn record", async () => {
   const dir = await tempDir("loft-store-");
   const file = path.join(dir, "agent.db");
   new Store(file).close();

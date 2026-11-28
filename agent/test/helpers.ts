@@ -58,6 +58,18 @@ export async function acpHarness(opts: { maxSteps?: number; tokensPerSecond?: nu
   return { app, agent, store, faux, workspaceDir, dir, close };
 }
 
+export async function within<T>(what: string, pending: Promise<T>, seen: () => string, withinMs = 5_000): Promise<T> {
+  let expiry: NodeJS.Timeout | undefined;
+  const deadline = new Promise<never>((_, reject) => {
+    expiry = setTimeout(() => reject(new Error(`waited ${withinMs}ms for ${what}; last saw ${seen()}`)), withinMs);
+  });
+  try {
+    return await Promise.race([pending, deadline]);
+  } finally {
+    clearTimeout(expiry);
+  }
+}
+
 export function collect(agent: Agent, id: string): AgentEvent[] {
   const events: AgentEvent[] = [];
   agent.subscribe(id, (e) => events.push(e));

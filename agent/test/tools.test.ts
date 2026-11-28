@@ -63,7 +63,7 @@ async function runBigTool(kind: "text" | "image", size: number): Promise<Turn> {
   }
 }
 
-test("an 8 MiB MCP result is refused with a size and a way forward", { timeout: 60_000 }, async () => {
+test("an 8 MiB MCP result is refused with a size and a way forward", async () => {
   const turn = await runBigTool("text", 8 * 1024 * 1024);
   assert.equal(turn.isError, true);
   assert.match(turn.result, /8\.0 MiB/);
@@ -74,14 +74,14 @@ test("an 8 MiB MCP result is refused with a size and a way forward", { timeout: 
   assert.deepEqual(turn.roles, ["user", "assistant", "toolResult", "assistant"]);
 });
 
-test("a 900 KiB MCP result reaches the client whole", { timeout: 60_000 }, async () => {
+test("a 900 KiB MCP result reaches the client whole", async () => {
   const turn = await runBigTool("text", 900 * 1024);
   assert.equal(turn.isError, false);
   assert.equal(turn.result.length, 900 * 1024);
   assert.ok(turn.largest > 900 * 1024, `the largest session/update was ${turn.largest} bytes`);
 });
 
-test("a 5 MiB MCP image is refused, a 3 MiB one is not", { timeout: 60_000 }, async () => {
+test("a 5 MiB MCP image is refused, a 3 MiB one is not", async () => {
   const over = await runBigTool("image", 5 * 1024 * 1024);
   assert.equal(over.isError, true);
   assert.match(over.result, /5\.0 MiB of content/);

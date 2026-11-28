@@ -44,7 +44,7 @@ for (const refusal of [
   { status: 402, body: { error: { code: "loftbox_budget", message: "tenant budget exhausted" } }, expected: [/402/, /loftbox_budget/] },
   { status: 401, body: { error: { message: "invalid api key", type: "authentication_error" } }, expected: [/401/, /invalid api key/] },
 ]) {
-  test(`a gateway ${refusal.status} reaches the client with its status and text`, { timeout: 30_000 }, async () => {
+  test(`a gateway ${refusal.status} reaches the client with its status and text`, async () => {
     const server = await gateway(refusal.status, refusal.body);
     const { agent, store } = await gatewayAgent(server.baseUrl);
     try {
@@ -82,7 +82,7 @@ test("an unknown model id is refused before any request", async () => {
   }
 });
 
-test("a gateway 429 keeps its status and text in the turn error the client sees", { timeout: 30_000 }, async () => {
+test("a gateway 429 keeps its status and text in the turn error the client sees", async () => {
   const server = await gateway(429, { error: { message: "Rate limit reached for m1. Please try again in 20s.", type: "rate_limit_error" } });
   const modelList: GatewayModel[] = [{ id: "m1", api: "openai-completions", baseUrl: server.baseUrl, contextWindow: 1000, maxTokens: 100, cost }];
   const workspaceDir = await tempDir("loft-gateway-ws-");
