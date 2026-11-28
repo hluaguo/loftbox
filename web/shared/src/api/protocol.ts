@@ -17,7 +17,13 @@ export type AgentInfo = {
   readonly connected?: boolean
   readonly authMethods?: readonly AuthMethod[]
   readonly needsSignIn?: boolean
+  readonly vault?: VaultState
+  readonly vaultId?: string
 }
+
+export type VaultState = "absent" | "locked" | "open"
+
+export type VaultOp = "vault.create" | "vault.unlock" | "vault.reset"
 
 export type ElicitationAction = "accept" | "decline" | "cancel"
 
@@ -51,6 +57,7 @@ export type ClientMessage =
   | { readonly type: "config"; readonly id: string; readonly configId: string; readonly value: string }
   | { readonly type: "authenticate"; readonly agent: string; readonly methodId: string }
   | { readonly type: "elicitation"; readonly requestId: string; readonly action: ElicitationAction }
+  | { readonly type: VaultOp; readonly agent: string; readonly key: string }
 
 export type ServerMessage =
   | { readonly type: "agents"; readonly defaultAgent?: string; readonly agents: readonly AgentInfo[] }
@@ -83,6 +90,7 @@ export type ServerMessage =
   | { readonly type: "authenticated"; readonly agent: string; readonly methodId: string; readonly ok: boolean }
   | { readonly type: "elicitation"; readonly agent: string; readonly requestId: string; readonly message: string; readonly url: string }
   | { readonly type: "elicitation.done"; readonly agent: string; readonly requestId: string }
+  | { readonly type: "vault"; readonly agent: string; readonly ok: boolean; readonly code?: string; readonly message?: string }
   | { readonly type: "error"; readonly id?: string; readonly agent?: string; readonly message: string }
 
 export type ConnectionPhase = "connecting" | "live" | "reconnecting" | "offline"

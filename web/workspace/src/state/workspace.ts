@@ -8,7 +8,8 @@ import type {
   ToolCall,
   ToolCallUpdate,
 } from "@agentclientprotocol/sdk"
-import type { AcpChannel, AgentInfo, ConnectionPhase, ElicitationAction, ServerMessage, SessionSummary } from "@loftbox/shared/api"
+import type { AcpChannel, AgentInfo, ConnectionPhase, ElicitationAction, ServerMessage, SessionSummary, VaultKeys } from "@loftbox/shared/api"
+import { createVaultKeys } from "@loftbox/shared/api"
 import { useSubscription } from "@loftbox/shared/effects"
 import { createStore } from "solid-js"
 import { admitUnread, type TaskStatus } from "./attention.ts"
@@ -66,10 +67,13 @@ export type SignInPrompt = {
 
 export type SignInState = { busy: boolean; error: string | null }
 
+export type VaultView = { busy: boolean; lost: boolean; resetting?: boolean }
+
 export type WorkspaceState = {
   agents: AgentInfo[]
   signInPrompts: SignInPrompt[]
   signIn: Record<string, SignInState>
+  vaults: Record<string, VaultView>
   sessions: SessionSummary[]
   views: Record<string, SessionView>
   unread: Record<string, boolean>
@@ -324,11 +328,19 @@ export function lastPrompt(view: SessionView): Prompt | null {
   return found && found.kind === "user" ? { text: found.text, attachments: [...found.attachments] } : null
 }
 
-export function createWorkspace(channel: AcpChannel) {
+const VAULT_ERROR = "Couldn't open this agent's sign-in storage. Reload the page to try again."
+
+export function vaultNeedsYou(state: WorkspaceState, agent: string): boolean {
+  const vault = state.vaults[agent]
+  return vault?.lost === true || vault?.resetting === true
+}
+
+export function createWorkspace(channel: AcpChannel, keys: VaultKeys = createVaultKeys()) {
   const [state, setState] = createStore<WorkspaceState>({
     agents: [],
     signInPrompts: [],
     signIn: {},
+    vaults: {},
     sessions: [],
     views: {},
     unread: {},
@@ -346,10 +358,55 @@ export function createWorkspace(channel: AcpChannel) {
 
   const dispatch = (id: string, prompt: Prompt) => channel.send({ type: "prompt", id, content: contentOf(prompt) })
 
+  const vaultViews = new Map<string, VaultView>()
+  const setVault = (agent: string, next: VaultView) => {
+    vaultViews.set(agent, next)
+    setState((draft) => {
+      draft.vaults[agent] = next
+    })
+  }
+
+  const vaultFailed = (agent: string) => {
+    setVault(agent, { busy: false, lost: false })
+    setState((draft) => {
+      draft.signIn[agent] = { busy: false, error: VAULT_ERROR }
+    })
+  }
+
+  const openVault = async (agent: AgentInfo) => {
+    const id = agent.vaultId
+    if (!id || agent.vault === undefined || agent.vault === "open") return
+    const current = vaultViews.get(agent.name)
+    if (current?.busy || current?.lost) return
+    setVault(agent.name, { busy: true, lost: false })
+    try {
+      if (agent.vault === "absent") {
+        channel.send({ type: "vault.create", agent: agent.name, key: await keys.claim(id) })
+        return
+      }
+      const key = await keys.get(id)
+      if (key === null) setVault(agent.name, { busy: false, lost: true })
+      else channel.send({ type: "vault.unlock", agent: agent.name, key })
+    } catch (error) {
+      void error
+      vaultFailed(agent.name)
+    }
+  }
+
+  const syncVaults = (agents: readonly AgentInfo[]) => {
+    for (const agent of agents) {
+      if (agent.vault === "open") {
+        if (vaultViews.has(agent.name)) setVault(agent.name, { busy: false, lost: false })
+      } else void openVault(agent)
+    }
+  }
+
   const receive = (message: ServerMessage) => {
     let resume = null as { id: string; prompt: Prompt } | null
     let restart = null as { agent: string; prompt: Prompt | null } | null
     let settledSnapshot: Record<string, boolean> | null = null
+    let vaultAgents = null as readonly AgentInfo[] | null
+    let vaultReply = null as { agent: string; view: VaultView } | null
     setState((draft) => {
       switch (message.type) {
         case "agents":
@@ -357,7 +414,14 @@ export function createWorkspace(channel: AcpChannel) {
             ...agent,
             default: agent.default || agent.name === message.defaultAgent,
           }))
+          vaultAgents = message.agents
           return
+        case "vault": {
+          const lost = !message.ok && message.code === "wrong-key"
+          vaultReply = { agent: message.agent, view: { busy: false, lost } }
+          if (!message.ok && !lost && message.code !== "exists") draft.signIn[message.agent] = { busy: false, error: VAULT_ERROR }
+          return
+        }
         case "sessions": {
           const wasBusy = new Set(draft.sessions.filter((s) => s.busy).map((s) => s.id))
           for (const s of message.sessions) {
@@ -520,6 +584,8 @@ export function createWorkspace(channel: AcpChannel) {
       if (restart.prompt) channel.send({ type: "session.new", agent: restart.agent, title: titleOf(restart.prompt) })
       else channel.send({ type: "session.new", agent: restart.agent })
     }
+    if (vaultReply) setVault(vaultReply.agent, vaultReply.view)
+    if (vaultAgents) syncVaults(vaultAgents)
   }
 
   useSubscription(() => channel.subscribe(receive))
@@ -655,6 +721,20 @@ export function createWorkspace(channel: AcpChannel) {
         draft.signIn[agent] = { busy: true, error: null }
       })
       channel.send({ type: "authenticate", agent, methodId })
+    },
+    async signInAgain(agent: string) {
+      const info = state.agents.find((a) => a.name === agent)
+      if (!info?.vaultId) return
+      setVault(agent, { busy: true, lost: false, resetting: true })
+      setState((draft) => {
+        draft.signIn[agent] = { busy: false, error: null }
+      })
+      try {
+        channel.send({ type: "vault.reset", agent, key: await keys.replace(info.vaultId) })
+      } catch (error) {
+        void error
+        vaultFailed(agent)
+      }
     },
     signInTerminalStarted(agent: string) {
       setState((draft) => {

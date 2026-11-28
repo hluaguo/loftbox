@@ -7,7 +7,7 @@ import { Icon, Spinner } from "@loftbox/shared/ui/icon"
 import { Input } from "@ui-sdk/solid/input"
 import { createSignal, For, Show } from "solid-js"
 import { useLoftd } from "../loftd-context.ts"
-import type { SignInPrompt, SignInState } from "../state/workspace.ts"
+import type { SignInPrompt, SignInState, VaultView } from "../state/workspace.ts"
 
 const ESC = 27
 const BEL = 7
@@ -142,7 +142,9 @@ function LinkPrompt(props: { prompt: SignInPrompt; onAnswer: (action: Elicitatio
 export function SignInCard(props: {
   agent: AgentInfo
   state: SignInState | undefined
+  vault?: VaultView | undefined
   prompts: readonly SignInPrompt[]
+  onSignInAgain?: () => void
   onMethod: (methodId: string) => void
   onTerminal: () => void
   onAnswer: (requestId: string, action: ElicitationAction) => void
@@ -150,7 +152,9 @@ export function SignInCard(props: {
   const { signIn } = useLoftd()
   const [terminal, setTerminal] = createSignal<TerminalView | null>(null)
   const methods = () => signInMethods(props.agent)
-  const busy = () => props.state?.busy === true || terminal() !== null
+  const lost = () => props.vault?.lost === true
+  const preparing = () => props.vault?.busy === true
+  const busy = () => props.state?.busy === true || terminal() !== null || preparing()
   const start = (method: AuthMethod) => {
     if (!isTerminal(method)) {
       props.onMethod(method.id)
@@ -185,7 +189,15 @@ export function SignInCard(props: {
       <Show when={props.state?.error}>{(error) => <ErrorNotice message={error()} />}</Show>
       <For each={props.prompts}>{(prompt) => <LinkPrompt prompt={prompt} onAnswer={(action) => props.onAnswer(prompt.requestId, action)} />}</For>
       <Show when={terminal()}>{(view) => <SignInTerminal view={view()} />}</Show>
-      <Show when={!busy()}>
+      <Show when={lost() && !busy()}>
+        <p class="text-xs/5 text-ink-muted">This browser doesn't have your {props.agent.label} sign-in. It may have been made in another browser, or this one's site data was cleared.</p>
+        <div class="flex flex-wrap items-center gap-2">
+          <Button size="sm" variant="primary" onClick={() => props.onSignInAgain?.()}>
+            Sign in again
+          </Button>
+        </div>
+      </Show>
+      <Show when={!lost() && !busy()}>
         <Show
           when={methods().length > 0}
           fallback={<p class="text-xs/5 text-ink-muted">{props.agent.label} didn't offer a way to sign in from here. Ask your admin to switch it to your workspace's account.</p>}
@@ -201,7 +213,7 @@ export function SignInCard(props: {
           </div>
         </Show>
       </Show>
-      <Show when={props.state?.busy === true && props.prompts.length === 0 && terminal() === null}>
+      <Show when={(props.state?.busy === true || preparing()) && props.prompts.length === 0 && terminal() === null}>
         <span class="inline-flex items-center gap-1.5 text-xs text-ink-muted">
           <Spinner class="size-3.5" />
           Signing in…

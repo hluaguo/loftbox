@@ -20,6 +20,8 @@ export type {
   TerminalApi,
   TerminalSession,
   TurnStatus,
+  VaultOp,
+  VaultState,
   WorkspaceEntry,
   WorkspaceStatus,
 } from "./protocol.ts"
@@ -30,3 +32,4 @@ export { createFilesApi, filesUrl, type FilesApiOptions } from "./files.ts"
 export { createStatusApi, mapStatus } from "./status.ts"
 export { createTerminalApi, type TerminalApiOptions, type TerminalTransport } from "./terminal.ts"
 export { createSignInApi, signInTerminalPath } from "./sign-in.ts"
+export { createMemoryVaultKeys, createVaultKeys, newVaultKey, type VaultKeys } from "./vault-keys.ts"

@@ -10,7 +10,7 @@ import { SplitView } from "@loftbox/shared/ui/split"
 import { StubNotice } from "@loftbox/shared/ui/stub-notice"
 import { createMemo, createSignal, createStore, Show } from "solid-js"
 import { useLoftd } from "./loftd-context.ts"
-import { needsYouReason, statusOf } from "./state/workspace.ts"
+import { needsYouReason, statusOf, vaultNeedsYou } from "./state/workspace.ts"
 import { createWorkspace, pendingPermission, type Prompt, type TimelineItem } from "./state/workspace.ts"
 import { savedFiles, type WorkItem } from "./views/activity.tsx"
 import { Conversation, type Draft, emptyDraft, Welcome } from "./views/conversation.tsx"
@@ -123,7 +123,7 @@ export function App() {
   const agentLabel = () => activeAgent()?.label ?? "Loft"
   const signInAgent = () => {
     const agent = activeAgent()
-    return agent?.signIn === "user" && agent.needsSignIn === true ? agent : undefined
+    return agent?.signIn === "user" && (agent.needsSignIn === true || vaultNeedsYou(state, agent.name)) ? agent : undefined
   }
   const activeView = () => (state.activeId ? state.views[state.activeId] : undefined)
   const running = () => Boolean(activeView()?.running || active()?.busy)
@@ -226,6 +226,8 @@ export function App() {
             <SignInCard
               agent={agent()}
               state={state.signIn[agent().name]}
+              vault={state.vaults[agent().name]}
+              onSignInAgain={() => void workspace.signInAgain(agent().name)}
               prompts={state.signInPrompts.filter((prompt) => prompt.agent === agent().name)}
               onMethod={(methodId) => workspace.signIn(agent().name, methodId)}
               onTerminal={() => workspace.signInTerminalStarted(agent().name)}
