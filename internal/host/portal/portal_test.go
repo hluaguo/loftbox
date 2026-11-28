@@ -994,3 +994,57 @@ func TestIdleTracksLastInputFromStatus(t *testing.T) {
 		t.Fatalf("VM did not stop after idle timeout: %+v", v)
 	}
 }
+
+func TestAdminGatewayPricesAcceptASlashedModelID(t *testing.T) {
+	e := newEnv(t, 1)
+	b := e.browser()
+	b.enterWorkspace("alice")
+	price := `{"provider":"stub","api":"openai-completions","baseUrl":"http://127.0.0.1:1/v1","cost":{"input":1,"output":2,"cacheRead":0.1,"cacheWrite":1.25},"contextWindow":100,"maxTokens":10}`
+	resp, body := b.doBody(http.MethodPut, "http://loft.test/api/admin/gateway/prices/anthropic%2Fclaude-sonnet-4-5", price, "Origin", "http://loft.test", "Content-Type", "application/json")
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("price a model id with a slash: %d %s", resp.StatusCode, body)
+	}
+	resp, body = b.get("http://loft.test/api/admin/gateway/models")
+	if resp.StatusCode != http.StatusOK || !strings.Contains(body, `"id":"anthropic/claude-sonnet-4-5"`) {
+		t.Fatalf("slashed model id is not in the catalog: %d %s", resp.StatusCode, body)
+	}
+	resp, body = b.doBody(http.MethodDelete, "http://loft.test/api/admin/gateway/prices/anthropic%2Fclaude-sonnet-4-5", "", "Origin", "http://loft.test")
+	if resp.StatusCode != http.StatusNoContent {
+		t.Fatalf("unprice a model id with a slash: %d %s", resp.StatusCode, body)
+	}
+	resp, body = b.get("http://loft.test/api/admin/gateway/models")
+	if strings.Contains(body, "anthropic/claude-sonnet-4-5") {
+		t.Fatalf("deleted price is still in the catalog: %d %s", resp.StatusCode, body)
+	}
+}
+
+func TestAdminGatewayRefusesExtraSegmentsOutsidePrices(t *testing.T) {
+	e := newEnv(t, 1)
+	b := e.browser()
+	b.enterWorkspace("alice")
+	alice := string(e.tenantID("alice"))
+	for _, c := range []struct {
+		method     string
+		path       string
+		body, want string
+	}{
+		{http.MethodPut, "/api/admin/gateway/prices/", `{}`, ""},
+		{http.MethodPut, "/api/admin/gateway/prices/a%2F%2Fb", `{}`, ""},
+		{http.MethodPut, "/api/admin/gateway/prices/a/b/", `{}`, ""},
+		{http.MethodPut, "/api/admin/gateway/models/extra", `{}`, ""},
+		{http.MethodPut, "/api/admin/gateway/hosted-tools/web_search/extra", `{"priceUsd":0.02}`, ""},
+		{http.MethodPut, "/api/admin/gateway/hosted-tools/web%2Fsearch", `{"priceUsd":0.02}`, ""},
+		{http.MethodPut, "/api/admin/gateway/keys/" + alice + "/extra", `{}`, ""},
+		{http.MethodGet, "/api/admin/gateway/keys/" + alice + "/extra", "", ""},
+		{http.MethodPut, "/api/admin/gateway/defaults/extra", `{}`, ""},
+	} {
+		resp, body := b.doBody(c.method, "http://loft.test"+c.path, c.body, "Origin", "http://loft.test", "Content-Type", "application/json")
+		if resp.StatusCode != http.StatusNotFound {
+			t.Fatalf("%s %s: %d %s", c.method, c.path, resp.StatusCode, body)
+		}
+	}
+	resp, body := b.doBody(http.MethodPut, "http://loft.test/api/admin/gateway/hosted-tools/web_search", `{"priceUsd":0.02}`, "Origin", "http://loft.test", "Content-Type", "application/json")
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("a single-segment hosted tool price: %d %s", resp.StatusCode, body)
+	}
+}

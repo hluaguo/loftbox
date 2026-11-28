@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"os"
 	"slices"
 	"strconv"
@@ -399,6 +400,13 @@ func dotSegment(path string) bool {
 	})
 }
 
+func modelPath(rest string) bool {
+	if rest == "" {
+		return false
+	}
+	return !slices.Contains(strings.Split(rest, "/"), "")
+}
+
 func (s *Server) adminGateway(w http.ResponseWriter, r *http.Request, _ Session) {
 	path := r.PathValue("path")
 	if dotSegment(path) {
@@ -406,9 +414,11 @@ func (s *Server) adminGateway(w http.ResponseWriter, r *http.Request, _ Session)
 		return
 	}
 	head, rest, _ := strings.Cut(path, "/")
+	upstream := "/control/" + path
 	methods := gatewayAdminPaths[head]
 	switch {
-	case head == "prices" && rest != "" && !strings.Contains(rest, "/") && (r.Method == http.MethodPut || r.Method == http.MethodDelete):
+	case head == "prices" && modelPath(rest) && (r.Method == http.MethodPut || r.Method == http.MethodDelete):
+		upstream = "/control/prices/" + url.PathEscape(rest)
 	case head == "hosted-tools" && rest != "" && !strings.Contains(rest, "/") && (r.Method == http.MethodPut || r.Method == http.MethodDelete):
 	case head == "keys" && rest != "" && strings.HasSuffix(rest, "/models") && r.Method == http.MethodGet:
 		id, cut := strings.CutSuffix(rest, "/models")
@@ -430,7 +440,7 @@ func (s *Server) adminGateway(w http.ResponseWriter, r *http.Request, _ Session)
 		httpx.Error(w, http.StatusNotFound, "not an admin gateway path")
 		return
 	}
-	s.gateway.proxy(w, r, "/control/"+path)
+	s.gateway.proxy(w, r, upstream)
 }
 
 func containsMethod(methods []string, m string) bool {

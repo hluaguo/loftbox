@@ -36,7 +36,7 @@ Usage always comes from the provider's own report: the final chunk on `/v1/chat/
 
 ## Control API
 
-`gateway-admin.token` grants full control; `egress-policy.token` can read `/control/egress` only. Endpoints cover egress policy, keys, the catalog, prices, hosted tools, defaults and the request log. A price override may set a model's cost and add a model for a keyless provider, but not move a provider that holds an operator key to another base URL: `PUT /control/prices/{model}` refuses a `baseUrl` the operator did not configure for that provider (`providerConfigured` and `operatorBaseURLs` in `gateway/gateway.go`), because the next request would carry the operator's key there. The portal proxies `/api/admin/gateway/*` with a path and method allowlist (`internal/host/portal/admin.go`); the egress proxy polls `/control/egress`.
+`gateway-admin.token` grants full control; `egress-policy.token` can read `/control/egress` only. Endpoints cover egress policy, keys, the catalog, prices, hosted tools, defaults and the request log. A price override may set a model's cost and add a model for a keyless provider, but not move a provider that holds an operator key to another base URL: `PUT /control/prices/{model}` refuses a `baseUrl` the operator did not configure for that provider (`providerConfigured` and `operatorBaseURLs` in `gateway/gateway.go`), because the next request would carry the operator's key there. The portal proxies `/api/admin/gateway/*` with a path and method allowlist (`internal/host/portal/admin.go`), and escapes a model ID containing `/` so it still arrives as the single `{model}` segment the control API matches; the egress proxy polls `/control/egress`.
 
 ## Traps
 
