@@ -22,23 +22,21 @@ Every writable path in the guest except `/var/lib/loft` is RAM-backed, so the ca
 | Path | Backing | Cap | Where it comes from |
 |---|---|---|---|
 | `/` | tmpfs | 50% of RAM (3072 MiB) | microvm.nix `mounts.nix`, `size=50%` |
-| `/tmp` | tmpfs | 50% of RAM (3072 MiB) | `boot.tmp.tmpfsSize = "50%"`, the NixOS default |
+| `/tmp` | tmpfs | 1024 MiB | `boot.tmp.tmpfsSize`, set by the guest module |
 | `/run` | tmpfs | 50% of RAM (3072 MiB) | systemd's own `/run` mount; nothing here sets a size |
-| journal | `/run/log/journal` | 10% of `/run` (307 MiB) | journald's `RuntimeMaxUse` default; nothing here sets it |
+| journal | `/run/log/journal` | 256 MiB | `services.journald.extraConfig`, set by the guest module |
 | `/var/lib/loft` | ext4 on the tenant volume | `guest.stateMiB` (20480 MiB, sparse) | host module, portal |
 | `/etc/loft` | 9p, read-only | n/a | host module |
 
-The three RAM caps add up to 9216 MiB, half again what the guest has, so a writer that fills `/tmp` or `/run` reaches the kernel's OOM killer before it reaches `ENOSPC`, and what gets killed is whichever process the kernel scores highest, usually the agent. A percentage cap on a RAM-backed filesystem grows with the memory it competes for, which is why the table above bounds nothing useful.
+`/` and `/run` are still capped at a percentage, and those two are what the module cannot reach: microvm.nix sets the root tmpfs with `lib.mkDefault`, so overriding it means redefining the root mount options, and systemd mounts `/run` itself. A `mount -o remount,size=` unit would bound them, and only a boot can confirm it, so it is not here. What the module does pin is the rest: `/tmp` at 1024 MiB and the journal at 256 MiB, both asserted — `boot.tmp.tmpfsSize` may not contain `%`, and the two caps together must fit in half of `microvm.mem` (`(1024 + 256) * 2 <= mem`, so the dev VM's 3072 MiB passes and anything under 2560 MiB fails). A writer that fills `/` or `/run` still reaches the kernel's OOM killer before it reaches `ENOSPC`, and what gets killed is whichever process the kernel scores highest, usually the agent.
 
-The fix belongs in `nix/modules/guest/default.nix`, which this round's audit only proposes: fix `/tmp` at 1024 MiB with `boot.tmp.tmpfsSize`, fix the journal at 256 MiB with `services.journald.extraConfig = "RuntimeMaxUse=256M"`, and assert that `boot.tmp.tmpfsSize` carries no `%` and that the two caps together fit in half of `microvm.mem`. Bounding `/` and `/run` is harder: both mounts are created outside the module (microvm.nix uses `mkDefault` for the root tmpfs, and systemd mounts `/run` itself), and both need a `mount -o remount,size=` unit that only a boot can verify.
-
-The journal is the guest's main log sink: every unit writes `StandardError=journal`, agents included, and with `services.logrotate.enable = false` and `storage = volatile` nothing else collects or rotates in the guest. 256 MiB would be about 1.3M lines.
+The journal is the guest's main log sink: every unit writes `StandardError=journal`, agents included, and with `services.logrotate.enable = false` and `storage = volatile` nothing else collects or rotates in the guest. 256 MiB is about 1.3M lines.
 
 `guest.stateMiB` holds the workspace, the browser profile, `/var/lib/loft/sessions/*.jsonl` and `/var/lib/loft/vault/<agent>.luks`. The vault is one file per agent on `user` sign-in, `ContainerSize = 256 << 20` sparse, formatted ext4 and mounted at `/run/loft/vault/<agent>`; its metadata costs a few MiB inside that 256, and the file's pages count as page cache rather than guest memory while it is mapped. Two agents on user sign-in therefore reserve 512 MiB of the tenant volume before any workspace data, and `stateMiB` itself is only checked to be at least 1024 MiB.
 
 ## Sockets and message sizes
 
-Every guest socket is `Accept=yes`, so each connection it accepts is a process: `loft-agent-<name>@` and `loft-auth-<name>@` run an agent, `loft-terminal@` runs a shell, `loft-vault@` runs the vault helper. Only `loft-vault` sets `MaxConnections` (4). `loft-terminal.socket`, `loft-agent-<name>.socket` and `loft-auth-<name>.socket` have no bound, so a client with a workspace cookie can open connections until the guest runs out of memory, each one an agent or a shell; `Backlog` is left at systemd's default on all of them. Giving all four families `MaxConnections = 4` and asserting it for every socket in the module is the proposed change to that file.
+Every guest socket is `Accept=yes`, so each connection it accepts is a process: `loft-agent-<name>@` and `loft-auth-<name>@` run an agent, `loft-terminal@` runs a shell, `loft-vault@` runs the vault helper. All four families set `MaxConnections = maxSocketConnections` (4), and an assertion requires a positive `MaxConnections` on every socket the module declares, so a client with a workspace cookie cannot open connections until the guest runs out of memory. `Backlog` is left at systemd's default on all of them.
 
 | Path | Limit |
 |---|---|

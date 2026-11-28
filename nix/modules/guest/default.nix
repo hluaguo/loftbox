@@ -2,6 +2,7 @@
 {
   config,
   lib,
+  options,
   pkgs,
   ...
 }:
@@ -18,6 +19,9 @@ let
   };
   run = "/run/loft";
   state = "/var/lib/loft";
+  tmpMiB = 1024;
+  journalMiB = 256;
+  maxSocketConnections = 4;
   desktopRun = "${run}/desktop";
   vncSocket = "${desktopRun}/vnc.sock";
   display = ":1";
@@ -41,6 +45,13 @@ let
   }) agentNames;
   agentSockets = map (n: "loft-agent-${n}.socket") agentNames;
   authSockets = map (n: "loft-auth-${n}.socket") agentNames;
+  guestSockets =
+    [
+      "loft-terminal"
+      "loft-vault"
+    ]
+    ++ map (n: "loft-agent-${n}") agentNames
+    ++ map (n: "loft-auth-${n}") agentNames;
 
   agentModule = import ../agent.nix { inherit lib loftPkgs; };
 
@@ -90,6 +101,7 @@ let
     socketConfig = {
       ListenStream = listen;
       Accept = true;
+      MaxConnections = maxSocketConnections;
       SocketUser = "loftd";
       SocketGroup = "loftd";
       SocketMode = "0600";
@@ -271,6 +283,24 @@ in
         message = "loft-vault@ mounts the vault for the whole guest, so it must not get a mount namespace of its own.";
       }
       {
+        assertion = lib.all (
+          name:
+          let
+            connections = config.systemd.sockets.${name}.socketConfig.MaxConnections or 0;
+          in
+          connections != null && connections > 0
+        ) guestSockets;
+        message = "Every guest socket has Accept=yes, so each connection it accepts is a process holding guest RAM; set socketConfig.MaxConnections on loft-terminal, loft-vault, loft-agent-<name> and loft-auth-<name>.";
+      }
+      {
+        assertion = !(lib.hasInfix "%" (toString config.boot.tmp.tmpfsSize));
+        message = "boot.tmp.tmpfsSize must be an absolute size: /tmp is tmpfs on guest RAM, so a percentage cap grows with the memory it competes for.";
+      }
+      {
+        assertion = !(options ? microvm.mem) || (tmpMiB + journalMiB) * 2 <= config.microvm.mem;
+        message = "The /tmp and journal caps in nix/modules/guest/default.nix claim more than half of guest.memMiB; raise services.loftbox.guest.memMiB or lower boot.tmp.tmpfsSize.";
+      }
+      {
         assertion = cfg.agents != { } -> builtins.hasAttr cfg.defaultAgent cfg.agents;
         message = "services.loftbox.guest.defaultAgent must name one of services.loftbox.guest.agents.";
       }
@@ -307,6 +337,7 @@ in
     networking.hostName = "loft";
 
     boot.tmp.useTmpfs = true;
+    boot.tmp.tmpfsSize = "${toString tmpMiB}M";
     boot.kernelModules = [
       "dm_crypt"
       "loop"
@@ -336,6 +367,9 @@ in
       };
     };
     services.journald.storage = "volatile";
+    services.journald.extraConfig = ''
+      RuntimeMaxUse=${toString journalMiB}M
+    '';
     services.logrotate.enable = false;
     documentation.enable = false;
     nix.enable = false;
@@ -480,6 +514,7 @@ in
           socketConfig = {
             ListenStream = "${run}/terminal.sock";
             Accept = true;
+            MaxConnections = maxSocketConnections;
             SocketUser = "loftd";
             SocketGroup = "loftd";
             SocketMode = "0600";
@@ -502,7 +537,7 @@ in
             SocketUser = "loftd";
             SocketGroup = "loftd";
             SocketMode = "0600";
-            MaxConnections = 4;
+            MaxConnections = maxSocketConnections;
           };
         };
       }
