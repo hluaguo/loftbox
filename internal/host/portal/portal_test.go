@@ -897,6 +897,44 @@ func TestAgentPolicyAdminAndPersistence(t *testing.T) {
 	}
 }
 
+func TestStoppedTenantKeepsNoCredentials(t *testing.T) {
+	e := newEnv(t, 1)
+	b := e.browser()
+	b.enterWorkspace("alice")
+	e.running(b, "alice")
+	id := e.tenantID("alice")
+	config := filepath.Join(e.stateDir, "tenants", string(id), "config")
+	read := func(name string) string {
+		data, err := os.ReadFile(filepath.Join(config, name))
+		if err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		return string(data)
+	}
+	firstKey := read("loftd.key")
+	if read("gateway.env") == "" {
+		t.Fatal("gateway.env is empty")
+	}
+	if resp, body := b.post("/api/admin/tenants/" + string(id) + "/stop"); resp.StatusCode != http.StatusOK {
+		t.Fatalf("stop: %d %s", resp.StatusCode, body)
+	}
+	for _, name := range []string{"gateway.env", "loftd.key"} {
+		if _, err := os.Stat(filepath.Join(config, name)); !os.IsNotExist(err) {
+			t.Fatalf("%s survived the stop: %v", name, err)
+		}
+	}
+	for _, name := range []string{"identity.json", "models.json", "agents.json"} {
+		read(name)
+	}
+	e.running(b, "alice")
+	if read("loftd.key") == firstKey {
+		t.Fatal("loftd.key was not rotated when the tenant woke again")
+	}
+	if read("gateway.env") == "" {
+		t.Fatal("gateway.env was not written again")
+	}
+}
+
 func TestIdleTracksLastInputFromStatus(t *testing.T) {
 	e := newEnv(t, 1)
 	b := e.browser()

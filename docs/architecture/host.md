@@ -30,7 +30,7 @@ Signing out is a `POST` on whichever origin the browser is on. `POST /logout` on
 
 `PRODUCT.md` §4. State lives under `StateDir`: `tenants/<T>/{state.img,config/}` plus `slots/<n>/{state.img,config}`, symlinks the guest sees as its volume and read-only config share. On start, `manager.rebuild` reads each slot's symlink and unit state: a linked, active slot resumes as `starting`, anything else is stopped and unlinked, so the symlinks and systemd are the source of truth.
 
-`wake` queues the tenant, `dispatchLocked` binds the first free slot, and `awaitReady` polls `loftd /status` through the hostfwd port until `ready` or `ReadyTimeout`. `sweep` polls every bound slot, folds `lastInput` from the guest into `lastAction`, and stops the unit when the tenant is idle, no turn is in flight and no human holds the desktop. `stop` then releases the slot.
+`wake` queues the tenant, `dispatchLocked` binds the first free slot, and `awaitReady` polls `loftd /status` through the hostfwd port until `ready` or `ReadyTimeout`. `sweep` polls every bound slot, folds `lastInput` from the guest into `lastAction`, and stops the unit when the tenant is idle, no turn is in flight and no human holds the desktop. `stop` then releases the slot, which also removes `gateway.env` and `loftd.key` from the tenant's config directory (`layout.stripTenantSecrets`): the tenant keeps its volume and its config share but no credential, and the next bind issues both again.
 
 ## Packing
 
@@ -75,3 +75,4 @@ Three more things are unasserted:
 - Admin suspend disables the gateway key before it stops the VM, so a unit that will not stop cannot leave a suspended tenant's key live.
 - `Units`, `Imager` and `StatusProber` are interfaces so the portal tests run against fakes (`portal_test.go`, `admission_test.go`); slot wiring itself is tested in `internal/host/slotvm`.
 - `awaitReady` records a `running` event even when the VM was stopped or rebound while it waited.
+- The config share has to be readable by the QEMU process, and microvm.nix runs one `microvm@` template with a single `User`/`Group` for every slot, so group `loftbox-vm` (QEMU, the portal, and the egress proxy) can read the config directory of any *bound* tenant — `loftd.key` included, which is what authenticates `loftd` on the hostfwd port. Stripping the credential on release is what keeps that from covering tenants that are stopped; closing it for bound tenants needs a per-slot uid for the QEMU process, which the microvm.nix template cannot express.

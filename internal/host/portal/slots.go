@@ -264,6 +264,16 @@ func (l layout) boundTenant(s addr.Slot) (tenant.ID, bool) {
 	return id, err == nil
 }
 
+func (l layout) stripTenantSecrets(id tenant.ID) error {
+	var errs []error
+	for _, name := range []string{"gateway.env", "loftd.key"} {
+		if err := os.Remove(filepath.Join(l.tenantConfig(id), name)); err != nil && !errors.Is(err, os.ErrNotExist) {
+			errs = append(errs, fmt.Errorf("remove %s of %s: %w", name, id, err))
+		}
+	}
+	return errors.Join(errs...)
+}
+
 func (l layout) loftdKey(id tenant.ID) (secret.Value, error) {
 	return secret.ReadFile(filepath.Join(l.tenantConfig(id), "loftd.key"))
 }

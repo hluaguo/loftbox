@@ -366,8 +366,14 @@ func (m *manager) failLocked(ctx context.Context, id tenant.ID, cause error) {
 }
 
 func (m *manager) releaseLocked(s addr.Slot) {
+	id, ok := m.slots[s]
 	if err := m.layout.unlink(s); err != nil {
 		m.log.Error("release slot", "slot", int(s), "err", err)
+	}
+	if ok {
+		if err := m.layout.stripTenantSecrets(id); err != nil {
+			m.log.Error("strip tenant secrets", "tenant", id, "err", err)
+		}
 	}
 	delete(m.slots, s)
 	m.updateGaugeLocked()

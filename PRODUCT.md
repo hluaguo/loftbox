@@ -152,7 +152,7 @@ microvm.nix declares VMs at build time, and users appear at runtime. Loftbox dec
 3. Write `identity.json`, `gateway.env`, `loftd.key`, `models.json` and `agents.json` into the config share. `agents.json` lists the agents this tenant may use, each with its sign-in mode and egress token (§6.1). The share is readable only by root in the guest.
 4. Record the binding and start the unit.
 
-**Release** happens after the unit stops: both symlinks are removed and the slot is freed. When the portal starts, it rebuilds slot state from the symlinks and the systemd unit states, and it releases any slot whose unit is inactive. The portal manages units through a polkit rule scoped to `microvm@slot-*`.
+**Release** happens after the unit stops: both symlinks are removed, the slot is freed, and `gateway.env` and `loftd.key` are deleted from the tenant's config directory, so a stopped tenant leaves no credential on the host; the next bind writes a freshly issued key pair. When the portal starts, it rebuilds slot state from the symlinks and the systemd unit states, and it releases any slot whose unit is inactive. The portal manages units through a polkit rule scoped to `microvm@slot-*`.
 
 When every slot is busy, the wake page polls until one frees up. Adding users never needs a rebuild. Changing the guest image or `capacity` does.
 
@@ -424,7 +424,8 @@ Each host service exposes Prometheus `/metrics` on loopback: gateway requests, t
   gateway/gateway.db           keys, budgets, pricing overrides, request log, policies
   egress/audit.jsonl*
   tenants/<T>/state.img        guest /var/lib/loft
-  tenants/<T>/config/          identity.json gateway.env loftd.key models.json agents.json
+  tenants/<T>/config/          identity.json models.json agents.json, plus gateway.env and
+                               loftd.key only while the tenant's VM is bound
   slots/<n>/                   symlinks bound by the portal
 ```
 
