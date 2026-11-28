@@ -176,13 +176,12 @@ test("the scope popover explains where work happens in plain words", async () =>
   await waitFor(() => expect(screen.queryByText(/Works only inside your workspace files/)).toBeNull())
 })
 
-test("a provider rate limit reads as too many requests", () => {
-  const limited = blockedBy("429 Too Many Requests")
-  expect(limited?.id).toBe("rate-limit")
-  expect(limited?.askable).toBe(false)
-  expect(blockedBy("Stream error: rate limit reached")?.description).toBe("Wait a moment before trying again.")
-  expect(blockedBy("rate limit reached, resets at 14:00")?.description).toBe("Work resumes 14:00.")
-  expect(blockedBy("loftbox_budget exceeded, rate limit resets at 14:00")?.id).toBe("budget")
+test("a spending limit still points at the admin, and a provider limit no longer does", () => {
+  const budget = blockedBy("loftbox_budget exceeded, rate limit resets at 14:00")
+  expect(budget?.id).toBe("budget")
+  expect(budget?.description).toBe("Work resumes 14:00. Your admin can raise the limit sooner.")
+  expect(blockedBy("429 Too Many Requests")).toBeNull()
+  expect(blockedBy("Stream error: rate limit reached")).toBeNull()
 })
 
 type UploadGate = { readonly promise: Promise<void>; readonly resolve: () => void; readonly fail: (reason: Error) => void }

@@ -1,13 +1,14 @@
-export type TaskStatus = "approval" | "waiting-user" | "failed" | "working" | "unread" | "settled" | "idle"
+export type TaskStatus = "approval" | "waiting-user" | "unknown" | "failed" | "working" | "unread" | "settled" | "idle"
 
 export const TASK_STATUS_RANK: Record<TaskStatus, number> = {
   approval: 0,
   "waiting-user": 1,
-  failed: 2,
-  working: 3,
-  unread: 4,
-  idle: 5,
-  settled: 6,
+  unknown: 2,
+  failed: 3,
+  working: 4,
+  unread: 5,
+  idle: 6,
+  settled: 7,
 }
 
 export type UnreadDecision = { readonly admit: true } | { readonly admit: false; readonly reason: "viewed-here" | "settled-folded" | "not-finished" }

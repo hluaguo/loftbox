@@ -12,10 +12,10 @@ import { FileInput, FileInputDropzone, FileInputTrigger } from "@ui-sdk/solid/fi
 import { Textarea } from "@ui-sdk/solid/textarea"
 import { createMemo, createSignal, For, Match, Show, Switch } from "solid-js"
 import { useLoftd } from "../loftd-context.ts"
-import type { Prompt, QueuedPrompt, SessionUsage, SessionView, TimelineItem } from "../state/workspace.ts"
+import { type Prompt, type QueuedPrompt, type SessionUsage, type SessionView, type TimelineItem, unknownLine } from "../state/workspace.ts"
 import { DiffPreview, savedFiles, type WorkItem, WorkBlock } from "./activity.tsx"
 import { fileFormat, fileName } from "./format.ts"
-import { BlockedNotice, blockedBy, cardOf, ConnectCard, connectorOf, HandoffCard, handoffOf, QuestionCard, questionOf, ScopePopover } from "./cards.tsx"
+import { BlockedNotice, blockedBy, cardOf, ConnectCard, connectorOf, HandoffCard, handoffOf, LimitNotice, QuestionCard, questionOf, ScopePopover } from "./cards.tsx"
 import { RichText } from "./rich-text.tsx"
 import { SKILL_PREFIX, skillIn, skillName, skillTitle, ToolsMenu, withoutSkill } from "./tools-menu.tsx"
 
@@ -520,6 +520,15 @@ function Turn(props: {
                         </Switch>
                       )}
                     </Match>
+                    <Match when={only(item(), "limit")}>
+                      {(limit) => (
+                        <LimitNotice
+                          line={limit().line}
+                          details={limit().details.length > 0 ? limit().details : undefined}
+                          onTryAgain={props.last && !props.live ? () => props.onRetry() : undefined}
+                        />
+                      )}
+                    </Match>
                     <Match when={blockedBy(errorText(item()))}>
                       {(blocked) => <BlockedNotice blocked={blocked()} details={errorText(item())} />}
                     </Match>
@@ -983,6 +992,13 @@ export function Conversation(props: {
                 </Switch>
               )}
             </For>
+            <Show when={props.view.outcomeUnknown}>
+              {(outcome) => (
+                <p role="status" data-outcome={outcome().reconnected ? "reconnected" : "lost"} class="ps-10 text-xs text-ink-muted">
+                  {unknownLine(outcome())}
+                </p>
+              )}
+            </Show>
           </div>
         </div>
         <Show when={!stick.pinned()}>

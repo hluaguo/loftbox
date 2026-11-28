@@ -32,6 +32,7 @@ export type TimelineItem =
       closed: "allowed" | "declined" | "unanswered" | null
     }
   | { readonly kind: "error"; readonly key: string; readonly at: number; readonly message: string }
+  | { readonly kind: "limit"; readonly key: string; readonly at: number; readonly line: string; readonly details: string }
   | { readonly kind: "stopped"; readonly key: string; readonly at: number }
 
 export type SessionUsage = {
@@ -55,7 +56,10 @@ export type SessionView = {
   running: boolean
   queue: QueuedPrompt[]
   commands: AvailableCommand[]
+  outcomeUnknown: UnknownOutcome | null
 }
+
+export type UnknownOutcome = { readonly reconnected: boolean }
 
 export type SignInPrompt = {
   readonly agent: string
@@ -145,7 +149,7 @@ function pendingCard(view: SessionView | undefined, kind: string): boolean {
 }
 
 export function emptyView(): SessionView {
-  return { items: [], plan: null, config: [], usage: null, running: false, queue: [], commands: [] }
+  return { items: [], plan: null, config: [], usage: null, running: false, queue: [], commands: [], outcomeUnknown: null }
 }
 
 let keySeq = 0
@@ -289,11 +293,54 @@ export function waitingQuestion(view: SessionView | undefined): boolean {
   return pendingCard(view, "question")
 }
 
+export function unknownLine(outcome: UnknownOutcome): string {
+  return outcome.reconnected ? "Reconnected. It's safe to ask the agent what happened." : "Lost the workspace connection mid-turn."
+}
+
+export type UsageLimit = { readonly line: string }
+
+const BUDGET_SIGNAL = /loftbox_budget/i
+const LIMIT_SIGNAL = /\b429\b|rate[ _-]?limit|usage[ _-]?limit|quota|limit reached|too many requests/i
+const LIMIT_WINDOW = /\b(hourly|daily|weekly|monthly)\b/i
+const LIMIT_SIZED_WINDOW = /\b(\d+)[- ]?(hour|day|week|month)s?\b/i
+const LIMIT_RESET = /(?:resets?|try again|available again|retry after)\s*(at|on|in)?\s*([^.,;\n)]+)/i
+
+function windowOf(text: string): string | null {
+  const named = LIMIT_WINDOW.exec(text)?.[1]
+  if (named) return named[0]?.toUpperCase() + named.slice(1).toLowerCase()
+  const sized = LIMIT_SIZED_WINDOW.exec(text)
+  if (!sized) return null
+  return `${sized[1]}-${(sized[2] ?? "").toLowerCase()}`
+}
+
+function resetOf(text: string): string | null {
+  const found = LIMIT_RESET.exec(text)
+  const when = found?.[2]?.trim()
+  if (!when) return null
+  return `${found?.[1] ? `${found[1]} ` : ""}${when}`
+}
+
+export function limitOf(stopReason: string | undefined, message: string | undefined): UsageLimit | null {
+  const text = `${stopReason ?? ""} ${message ?? ""}`.trim()
+  if (text.length === 0 || BUDGET_SIGNAL.test(text) || !LIMIT_SIGNAL.test(text)) return null
+  const window = windowOf(text)
+  const reset = resetOf(text)
+  const base = window ? `${window} limit reached` : "Usage limit reached"
+  return { line: reset ? `${base} · resets ${reset}` : `${base}.` }
+}
+
+function lastOutcome(view: SessionView | undefined): TimelineItem | undefined {
+  return view && !view.running ? view.items.at(-1) : undefined
+}
+
 export function statusOf(state: WorkspaceState, session: SessionSummary): TaskStatus {
   const view = state.views[session.id]
   if (pendingPermission(view)) return "approval"
   if (waitingCard(view)) return "waiting-user"
-  if (view && !view.running && view.items.at(-1)?.kind === "error") return "failed"
+  if (view?.outcomeUnknown && !state.settled[session.id]) return "unknown"
+  const outcome = lastOutcome(view)
+  if (outcome?.kind === "limit") return "waiting-user"
+  if (outcome?.kind === "error") return "failed"
   if (session.busy || view?.running) return "working"
   if (state.unread[session.id]) return "unread"
   if (state.settled[session.id]) return "settled"
@@ -302,7 +349,7 @@ export function statusOf(state: WorkspaceState, session: SessionSummary): TaskSt
 
 export function attentionOf(state: WorkspaceState, session: SessionSummary): Attention {
   const status = statusOf(state, session)
-  if (status === "approval" || status === "waiting-user" || status === "failed") return "needs-you"
+  if (status === "approval" || status === "waiting-user" || status === "unknown" || status === "failed") return "needs-you"
   if (status === "working") return "working"
   if (status === "unread") return "unread"
   return null
@@ -311,8 +358,14 @@ export function attentionOf(state: WorkspaceState, session: SessionSummary): Att
 export function needsYouReason(state: WorkspaceState, session: SessionSummary): string | null {
   const status = statusOf(state, session)
   if (status === "approval") return "Approval needed"
+  if (status === "unknown") {
+    const outcome = state.views[session.id]?.outcomeUnknown
+    return outcome ? unknownLine(outcome) : "Outcome unknown"
+  }
   if (status === "failed") return "Couldn't finish"
   if (status !== "waiting-user") return null
+  const outcome = lastOutcome(state.views[session.id])
+  if (outcome?.kind === "limit") return outcome.line
   const view = state.views[session.id]
   const card = view?.items.findLast(
     (item) => item.kind === "tool" && item.call["_meta"]?.["loftbox/card"] && (item.call.status === "pending" || item.call.status === "in_progress"),
@@ -357,6 +410,19 @@ export function createWorkspace(channel: AcpChannel, keys: VaultKeys = createVau
   }
 
   const dispatch = (id: string, prompt: Prompt) => channel.send({ type: "prompt", id, content: contentOf(prompt) })
+
+  const attached = new Set<string>()
+
+  const heard = (draft: WorkspaceState, id: string) => {
+    const view = draft.views[id]
+    if (view) view.outcomeUnknown = null
+  }
+
+  const endTurnWithError = (view: SessionView, message: string, stopReason?: string) => {
+    const limit = limitOf(stopReason, message)
+    if (limit) view.items.push({ kind: "limit", key: nextKey("limit"), at: Date.now(), line: limit.line, details: message })
+    else view.items.push({ kind: "error", key: nextKey("error"), at: Date.now(), message })
+  }
 
   const vaultViews = new Map<string, VaultView>()
   const vaultAttempts = new Map<string, string>()
@@ -493,6 +559,7 @@ export function createWorkspace(channel: AcpChannel, keys: VaultKeys = createVau
           if (created || draft.activeId === meta.id) draft.activeId = meta.id
           const previous = draft.views[meta.id]
           const v = view(meta.id, draft)
+          attached.add(meta.id)
           if (!created && previous) {
             v.items = []
             v.plan = null
@@ -513,6 +580,7 @@ export function createWorkspace(channel: AcpChannel, keys: VaultKeys = createVau
           return
         }
         case "permission":
+          heard(draft, message.id)
           if (draft.settled[message.id]) {
             delete draft.settled[message.id]
             settledSnapshot = plainSettled(draft.settled)
@@ -529,6 +597,7 @@ export function createWorkspace(channel: AcpChannel, keys: VaultKeys = createVau
           })
           return
         case "turn": {
+          heard(draft, message.id)
           const v = draft.views[message.id]
           if (message.status === "started") {
             if (v) v.running = true
@@ -544,7 +613,7 @@ export function createWorkspace(channel: AcpChannel, keys: VaultKeys = createVau
             closePermissions(v)
             if (message.status === "cancelled") v.items.push({ kind: "stopped", key: nextKey("stopped"), at: Date.now() })
             if (message.status === "error") {
-              v.items.push({ kind: "error", key: nextKey("error"), at: Date.now(), message: message.error ?? "The agent couldn't finish this turn." })
+              endTurnWithError(v, message.error ?? "The agent couldn't finish this turn.", message.stopReason)
             }
           }
           setBusy(draft.sessions, message.id, false)
@@ -596,8 +665,9 @@ export function createWorkspace(channel: AcpChannel, keys: VaultKeys = createVau
           }
           if (message.id && draft.views[message.id]) {
             const v = view(message.id, draft)
+            heard(draft, message.id)
             v.running = false
-            v.items.push({ kind: "error", key: nextKey("error"), at: Date.now(), message: message.message })
+            endTurnWithError(v, message.message)
             if (draft.settled[message.id]) {
               delete draft.settled[message.id]
               settledSnapshot = plainSettled(draft.settled)
@@ -629,10 +699,25 @@ export function createWorkspace(channel: AcpChannel, keys: VaultKeys = createVau
         previous = phase
         setState((draft) => {
           draft.phase = phase
+          if (phase !== "live") {
+            for (const session of draft.sessions) {
+              const existing = draft.views[session.id]
+              if (!session.busy && !existing?.running) continue
+              const marked = existing ?? (draft.views[session.id] = emptyView())
+              if (!marked.outcomeUnknown) marked.outcomeUnknown = { reconnected: false }
+            }
+            return
+          }
+          for (const view of Object.values(draft.views)) {
+            if (view.outcomeUnknown) view.outcomeUnknown = { reconnected: true }
+          }
         })
         if (!resumed) return
         channel.send({ type: "sessions.list" })
-        if (state.activeId) channel.send({ type: "session.attach", id: state.activeId })
+        if (state.activeId) {
+          attached.add(state.activeId)
+          channel.send({ type: "session.attach", id: state.activeId })
+        }
       })
     })
     return () => {
@@ -668,7 +753,8 @@ export function createWorkspace(channel: AcpChannel, keys: VaultKeys = createVau
   return {
     state,
     open(id: string) {
-      const attach = !state.views[id]
+      const attach = !attached.has(id)
+      attached.add(id)
       setState((draft) => {
         draft.activeId = id
         draft.views[id] ??= emptyView()

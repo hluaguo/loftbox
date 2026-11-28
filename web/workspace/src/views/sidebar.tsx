@@ -26,6 +26,10 @@ function StatusSlot(props: { status: TaskStatus }) {
           <span aria-hidden="true" class="size-2 rounded-full bg-warning" />
           <span class="sr-only">Needs you</span>
         </Match>
+        <Match when={props.status === "unknown"}>
+          <Icon name="circle" class="size-3.5 text-ink-subtle" />
+          <span class="sr-only">Outcome unknown</span>
+        </Match>
         <Match when={props.status === "failed"}>
           <span aria-hidden="true" class="size-2 rounded-full bg-danger" />
           <span class="sr-only">Failed</span>
@@ -277,7 +281,7 @@ export function Sidebar(props: {
     return q ? props.sessions.filter((s) => s.title.toLowerCase().includes(q)) : props.sessions
   }
   const withStatus = (statuses: readonly TaskStatus[]) => matching().filter((s) => statuses.includes(props.statusOf(s)))
-  const needsYou = () => withStatus(["approval", "waiting-user", "failed"])
+  const needsYou = () => withStatus(["approval", "waiting-user", "unknown", "failed"])
   const row = (session: SessionSummary): RowProps => ({
     session,
     active: session.id === props.activeId,

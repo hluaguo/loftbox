@@ -1,5 +1,5 @@
 import type { AvailableCommand, ContentBlock, PermissionOption, PlanEntry, SessionConfigOption, SessionUpdate, ToolCallContent } from "@agentclientprotocol/sdk"
-import type { AcpChannel, AgentInfo, ClientMessage, ServerMessage, SessionSummary } from "@loftbox/shared/api"
+import type { AcpChannel, AgentInfo, ClientMessage, ConnectionPhase, ServerMessage, SessionSummary } from "@loftbox/shared/api"
 import type { ConnectorsApi } from "@loftbox/shared/api"
 import type { FakeDesktop } from "./fake-desktop.ts"
 import type { MemoryFs } from "./memory-fs.ts"
@@ -179,9 +179,12 @@ function commands(id: string): ServerMessage {
   return { type: "update", id, update: { sessionUpdate: "available_commands_update", availableCommands: [...SKILLS] } }
 }
 
-export function createScriptedChannel(fs: MemoryFs, options?: ScriptedChannelOptions): AcpChannel {
+export type ScriptedChannel = AcpChannel & { setPhase: (phase: ConnectionPhase) => void }
+
+export function createScriptedChannel(fs: MemoryFs, options?: ScriptedChannelOptions): ScriptedChannel {
   const delayScale = options?.delayScale ?? 1
   const listeners = new Set<(message: ServerMessage) => void>()
+  const phaseListeners = new Set<(phase: ConnectionPhase) => void>()
   const sessions = new Map<string, ScriptedSession>()
   let seq = 0
 
@@ -379,8 +382,20 @@ export function createScriptedChannel(fs: MemoryFs, options?: ScriptedChannelOpt
         record(session, { type: "error", id, message: "400 refused_field: web_search is not allowed through the Loftbox gateway" })
         return true
       }
+      if (/\bkeep working\b/i.test(prompt)) {
+        await until(
+          () => false,
+          () => () => undefined,
+        )
+        return true
+      }
       return false
     }
+    const limited = /\bweekly limit\b/i.test(prompt)
+      ? "429 rate limit reached · Weekly limit reached · resets Monday 09:00"
+      : /\blimit\b/i.test(prompt)
+        ? "429 Too Many Requests"
+        : null
     const visual = /\b(chart|graph|page|dashboard)\b/i.test(prompt)
     const outputName = `${titleFrom(prompt).toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 32) || "notes"}.${visual ? "html" : "md"}`
 
@@ -389,6 +404,10 @@ export function createScriptedChannel(fs: MemoryFs, options?: ScriptedChannelOpt
     record(session, { type: "turn", id, status: "started", busy: true })
     try {
       await wait(500)
+      if (limited) {
+        record(session, { type: "turn", id, status: "error", error: limited, busy: false })
+        return
+      }
       if (await specialTurn()) {
         record(session, { type: "turn", id, status: "finished", stopReason: "end_turn", busy: false })
         return
@@ -540,8 +559,14 @@ export function createScriptedChannel(fs: MemoryFs, options?: ScriptedChannelOpt
       return () => listeners.delete(listener)
     },
     onPhase(listener) {
+      phaseListeners.add(listener)
       listener("live")
-      return () => undefined
+      return () => {
+        phaseListeners.delete(listener)
+      }
+    },
+    setPhase(phase) {
+      for (const listener of phaseListeners) listener(phase)
     },
     reconnect() {
       return undefined

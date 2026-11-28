@@ -347,7 +347,7 @@ describe("connectAcpSocket", () => {
 describe("task attention", () => {
   test("ranks approvals ahead of settled work", () => {
     const ordered = (Object.keys(TASK_STATUS_RANK) as TaskStatus[]).toSorted((left, right) => TASK_STATUS_RANK[left] - TASK_STATUS_RANK[right])
-    expect(ordered).toEqual(["approval", "waiting-user", "failed", "working", "unread", "idle", "settled"])
+    expect(ordered).toEqual(["approval", "waiting-user", "unknown", "failed", "working", "unread", "idle", "settled"])
     expect(TASK_STATUS_RANK.approval).toBeLessThan(TASK_STATUS_RANK.working)
     expect(TASK_STATUS_RANK.settled).toBeGreaterThan(TASK_STATUS_RANK.idle)
   })
