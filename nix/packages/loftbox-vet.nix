@@ -25,7 +25,7 @@ in
     ];
   };
 
-  vendorHash = "sha256-os0lESXcxRcywhOZXLHyPWZEI5jRbh383owC7vfx1gs=";
+  vendorHash = "sha256-M2FNDnDsbuJiBMIGO3xKt3L1f+PKCeGJsZTHO//IaeE=";
   subPackages = [ "cmd/loftbox-vet" ];
   allowGoReference = true;
 
