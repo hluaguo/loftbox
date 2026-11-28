@@ -184,7 +184,7 @@ export function HandoffCard(props: { reason: string; agent: string; status: Tool
       title={done() ? "You handed the desktop back" : props.control ? "You're using the desktop" : "Your turn on the desktop"}
       action={
         <Show when={!done() && !props.control}>
-          <Button size="sm" variant="primary" icon="hand" onClick={() => props.onTakeControl()}>
+          <Button size="sm" variant="secondary" icon="hand" onClick={() => props.onTakeControl()}>
             Take control
           </Button>
         </Show>

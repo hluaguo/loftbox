@@ -45,7 +45,7 @@ function DesktopPane(props: { agent: string; agentBusy: boolean; control: boolea
       <div class="relative min-h-0 flex-1 bg-sunken">
         <iframe title="Workspace desktop" src={desktop.viewerUrl(control())} class="absolute inset-0 size-full border-0" />
       </div>
-      <p class="border-t border-line px-3 py-1.5 text-xs text-ink-subtle">Separate from your own browser — sign-ins stay inside your workspace.</p>
+      <p class="border-t border-line px-3 py-1 text-xs text-ink-subtle">Separate from your own browser — sign-ins stay inside your workspace.</p>
     </div>
   )
 }
@@ -77,7 +77,7 @@ function FileList(props: FileListProps) {
         {(entry) => (
           <li
             class={cls(
-              "group flex items-center gap-2 rounded-lg px-2.5 py-2 transition-colors hover:bg-hover",
+              "group flex items-center gap-2 rounded-lg px-2 py-2 transition-colors hover:bg-hover",
               entry.path === props.highlight && "bg-accent-soft",
             )}
           >
@@ -115,7 +115,7 @@ function FileList(props: FileListProps) {
                       href={files.downloadUrl(entry.path)}
                       download={fileName(entry.path)}
                       aria-label={`Download ${entry.path}`}
-                      class="grid size-7 place-items-center rounded-full text-ink-muted opacity-0 transition hover:bg-hover hover:text-ink group-hover:opacity-100 focus-visible:opacity-100 [@media(hover:none)]:opacity-100"
+                      class="ui-button-frame ui-btn-ghost grid size-7 place-items-center rounded-full opacity-0 transition group-hover:opacity-100 focus-visible:opacity-100 [@media(hover:none)]:opacity-100 motion-reduce:transition-none"
                     >
                       <Icon name="download" />
                     </a>
@@ -226,7 +226,7 @@ function FilesPane(props: { highlight: string | null; onOpen: (path: string) => 
             type="button"
             aria-current={current().length === 0 ? "page" : undefined}
             class={cls(
-              "shrink-0 rounded px-1 py-0.5 hover:bg-hover",
+              "shrink-0 rounded-lg px-1 py-0.5 hover:bg-hover",
               current().length === 0 ? "font-medium text-ink" : "text-ink-muted hover:text-ink",
             )}
             onClick={() => navigate("")}
@@ -242,7 +242,7 @@ function FilesPane(props: { highlight: string | null; onOpen: (path: string) => 
                   aria-current={index() === crumbs().length - 1 ? "page" : undefined}
                   title={crumb.path}
                   class={cls(
-                    "min-w-0 max-w-32 truncate rounded px-1 py-0.5 hover:bg-hover",
+                    "min-w-0 max-w-32 truncate rounded-lg px-1 py-0.5 hover:bg-hover",
                     index() === crumbs().length - 1 ? "font-medium text-ink" : "text-ink-muted hover:text-ink",
                   )}
                   onClick={() => navigate(crumb.path)}
@@ -265,7 +265,7 @@ function FilesPane(props: { highlight: string | null; onOpen: (path: string) => 
             for (const file of picked) void files.put(joinPath(directory, file.name), file)
           }}
         >
-          <FileInputTrigger class="ui-button-frame ui-btn-secondary inline-flex h-7 items-center gap-1.5 rounded-full px-3 text-[13px] font-medium select-none">
+          <FileInputTrigger class="ui-button-frame ui-btn-secondary inline-flex h-7 items-center gap-1 rounded-full px-3 text-[13px] font-medium select-none">
             <Icon name="upload" class="size-3.5" />
             Upload files
           </FileInputTrigger>
@@ -373,7 +373,7 @@ function TerminalPane() {
   return (
     <div ref={watch} class="flex min-h-0 flex-1 flex-col bg-sunken font-mono text-xs/5 text-ink">
       <Show when={!connected()}>
-        <p class="border-b border-line bg-surface px-3 py-1.5 text-xs text-ink-muted">Disconnected from the terminal.</p>
+        <ErrorNotice class="m-2" message="Disconnected from the terminal." />
       </Show>
       <pre ref={setScroller} class="min-h-0 flex-1 overflow-y-auto px-3 pt-3 whitespace-pre-wrap">
         {output()}

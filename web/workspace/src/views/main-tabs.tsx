@@ -1,5 +1,6 @@
 import { cls } from "@loftbox/shared/ui/cls"
 import { Icon } from "@loftbox/shared/ui/icon"
+import { underlineTabClass } from "@loftbox/shared/ui/tabs"
 import type { JSX } from "@solidjs/web"
 import { Button as BaseButton } from "@ui-sdk/solid/button"
 import { Tabs, TabsList, TabsPanel, TabsTab } from "@ui-sdk/solid/tabs"
@@ -9,9 +10,6 @@ import { fileFormat, fileName } from "./format.ts"
 
 export const TASK_TAB = "task"
 export const VIEW_TAB = "view"
-
-const tabClass =
-  "relative inline-flex h-full max-w-56 items-center gap-1.5 ps-3 text-[13px] font-medium text-ink-muted transition-colors hover:text-ink data-selected:text-ink after:absolute after:inset-x-0 after:bottom-0 after:h-0.5 after:bg-transparent data-selected:after:bg-ink motion-reduce:transition-none"
 
 export function MainTabs(props: {
   title: string
@@ -39,7 +37,7 @@ export function MainTabs(props: {
         {props.leading}
         <h1 class="sr-only">{props.title}</h1>
         <TabsList aria-label="Open in this task" class="flex h-full min-w-0 flex-1 items-center gap-1 overflow-x-auto">
-          <TabsTab value={TASK_TAB} class={cls(tabClass, "pe-3")}>
+          <TabsTab value={TASK_TAB} class={cls(underlineTabClass, "max-w-56 ps-3 pe-3")}>
             <Icon name="chat" class="size-3.5 shrink-0" />
             <span class="truncate">{props.title}</span>
           </TabsTab>
@@ -48,7 +46,7 @@ export function MainTabs(props: {
               <div class="group/tab flex h-full shrink-0 items-center">
                 <TabsTab
                   value={path}
-                  class={tabClass}
+                  class={cls(underlineTabClass, "max-w-56 ps-3")}
                   onKeyDown={(event: KeyboardEvent) => {
                     if (event.key === "Delete" || event.key === "Backspace") props.onClose(path)
                   }}
@@ -56,14 +54,14 @@ export function MainTabs(props: {
                     if (event.button === 1) props.onClose(path)
                   }}
                 >
-                  <span aria-hidden="true" class="rounded bg-sunken px-1 text-[10px] font-semibold tracking-wide text-ink-muted">{fileFormat(path).tag}</span>
+                  <span aria-hidden="true" class="rounded-lg bg-sunken px-1 text-[10px] font-semibold tracking-wide text-ink-muted">{fileFormat(path).tag}</span>
                   <span class="truncate">{fileName(path)}</span>
                 </TabsTab>
                 <BaseButton
                   aria-label={`Close ${fileName(path)}`}
                   tabindex={-1}
                   onClick={() => props.onClose(path)}
-                  class="ms-1 me-1 grid size-5 place-items-center rounded text-ink-subtle opacity-0 transition hover:bg-hover hover:text-ink group-hover/tab:opacity-100 group-has-data-selected/tab:opacity-100 [@media(hover:none)]:opacity-100 motion-reduce:transition-none"
+                  class="ms-1 me-1 grid size-5 place-items-center rounded-full text-ink-subtle opacity-0 transition hover:bg-hover hover:text-ink group-hover/tab:opacity-100 group-has-data-selected/tab:opacity-100 [@media(hover:none)]:opacity-100 motion-reduce:transition-none"
                 >
                   <Icon name="close" class="size-3" />
                 </BaseButton>
@@ -72,7 +70,7 @@ export function MainTabs(props: {
           </For>
           <Show when={props.view}>
             {(view) => (
-              <TabsTab value={VIEW_TAB} class={cls(tabClass, "pe-3")}>
+              <TabsTab value={VIEW_TAB} class={cls(underlineTabClass, "max-w-56 ps-3 pe-3")}>
                 <span class="truncate">{view().label}</span>
               </TabsTab>
             )}

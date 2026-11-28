@@ -455,3 +455,13 @@ test("a number picks that answer while the card has focus", async () => {
   fireEvent.keyDown(first, { key: "2" })
   await waitFor(() => expect(screen.getByRole("button", { name: /sales-q4\.csv/ }).getAttribute("aria-pressed")).toBe("true"))
 })
+
+test("the agent mark is decorative and does not repeat the agent name", async () => {
+  render(() => <ConversationHarness />)
+  const prose = await screen.findByText("Here is the start of the report")
+  const turn = prose.closest('[data-turn-prose="true"]')?.parentElement
+  const mark = turn?.firstElementChild
+  expect(mark?.querySelector("svg")).toBeTruthy()
+  expect(mark?.textContent).toBe("")
+  expect(screen.getByRole("textbox", { name: "Message Loft" })).toBeTruthy()
+})

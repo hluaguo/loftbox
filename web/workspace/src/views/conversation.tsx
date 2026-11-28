@@ -131,11 +131,10 @@ function replyText(blocks: readonly Block[]): string {
     .join("\n\n")
 }
 
-function AgentMark(props: { agent: string }) {
+function AgentMark() {
   return (
     <span class="grid size-7 shrink-0 place-items-center rounded-full bg-accent-soft text-accent-ink select-none">
       <Icon name="spark" class="size-3.5" />
-      <span class="sr-only">{props.agent}</span>
     </span>
   )
 }
@@ -460,7 +459,7 @@ function Turn(props: {
   const canContinue = () => props.onContinue !== undefined && props.blocks.some((block) => block.kind === "work")
   return (
     <div class="group/turn flex gap-3">
-      <AgentMark agent={props.agent} />
+      <AgentMark />
       <div class="flex min-w-0 flex-1 flex-col gap-3 pt-0.5" data-turn-prose="true">
         <For each={props.blocks}>
           {(block, index) => (

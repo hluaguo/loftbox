@@ -37,7 +37,7 @@ export function Settings(props: {
   return (
     <div class="flex min-h-0 flex-1 flex-col overflow-y-auto">
       <div class="mx-auto w-full max-w-2xl px-6 py-8">
-        <h1 ref={heading} tabindex="-1" class="text-base font-semibold text-ink outline-none">
+        <h1 ref={heading} tabindex="-1" class="text-base font-semibold text-ink">
           Settings
         </h1>
         <section aria-label="Agent accounts" class="mt-8 flex flex-col">

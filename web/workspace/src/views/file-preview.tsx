@@ -2,6 +2,7 @@ import { useSubscription, useTimeout } from "@loftbox/shared/effects"
 import { Button } from "@loftbox/shared/ui/button"
 import { cls } from "@loftbox/shared/ui/cls"
 import { EmptyState } from "@loftbox/shared/ui/empty-state"
+import { ErrorNotice } from "@loftbox/shared/ui/error-notice"
 import { Icon, Spinner } from "@loftbox/shared/ui/icon"
 import { Segmented } from "@loftbox/shared/ui/segmented"
 import { createSignal, For, Match, Show, Switch } from "solid-js"
@@ -238,7 +239,7 @@ function PreviewPanel(props: PreviewProps) {
         <a
           href={files.downloadUrl(props.path)}
           download={name()}
-          class="ui-button-frame ui-btn-secondary inline-flex h-6 items-center gap-1 rounded-full px-2.5 text-xs select-none"
+          class="ui-button-frame ui-btn-ghost inline-flex h-6 items-center gap-1 rounded-full px-2 text-xs select-none"
         >
           <Icon name="download" class="size-3.5" />
           Download
@@ -246,9 +247,7 @@ function PreviewPanel(props: PreviewProps) {
       </div>
       <Switch>
         <Match when={failed()}>
-          <EmptyState icon="alert" title="Couldn't open this file">
-            Download it instead, or ask the agent to save it again.
-          </EmptyState>
+          <ErrorNotice class="m-4" message="Couldn't open this file" description="Download it instead, or ask the agent to save it again." />
         </Match>
         <Match when={kind() === "none"}>
           <EmptyState icon="file" title={`${format().kind} files can't be previewed here`}>
@@ -272,9 +271,7 @@ function PreviewPanel(props: PreviewProps) {
               </div>
             }
           >
-            <EmptyState icon="alert" title="Couldn't open this file">
-              Download it instead, or ask the agent to save it again.
-            </EmptyState>
+            <ErrorNotice class="m-4" message="Couldn't open this file" description="Download it instead, or ask the agent to save it again." />
           </Show>
         </Match>
         <Match when={kind() === "pdf" || kind() === "page"}>
@@ -297,9 +294,7 @@ function PreviewPanel(props: PreviewProps) {
               </div>
             }
           >
-            <EmptyState icon="alert" title="Couldn't open this file">
-              Download it instead, or ask the agent to save it again.
-            </EmptyState>
+            <ErrorNotice class="m-4" message="Couldn't open this file" description="Download it instead, or ask the agent to save it again." />
           </Show>
         </Match>
         <Match when={text() === null}>
@@ -344,7 +339,7 @@ function PreviewPanel(props: PreviewProps) {
         </Match>
       </Switch>
       <Show when={kind() === "page" && frame() !== "unavailable"}>
-        <p class="border-t border-line px-3 py-1.5 text-xs text-ink-subtle">Shown in a sandbox: the page can't reach your workspace or sign-ins.</p>
+        <p class="border-t border-line px-3 py-1 text-xs text-ink-subtle">Shown in a sandbox: the page can't reach your workspace or sign-ins.</p>
       </Show>
       <Show when={citeAt()}>
         {(at) => (

@@ -42,7 +42,7 @@ function Inlines(props: { source: string }) {
             <strong class="font-semibold text-ink">{part.value}</strong>
           </Match>
           <Match when={part.kind === "code"}>
-            <code class="rounded bg-sunken px-1 py-0.5 font-mono text-xs">{part.value}</code>
+            <code class="rounded-md bg-sunken px-1 py-0.5 font-mono text-xs">{part.value}</code>
           </Match>
         </Switch>
       )}
