@@ -8,6 +8,8 @@ Workspace execution and persistent state live on the organization's infrastructu
 
 Loftbox is under active development. [PRODUCT.md](PRODUCT.md) specifies the running software and opens with its current status. The [product strategy](docs/product-rules/STRATEGY.md) describes the intended customer, commercial open-source model and development priorities. Design rules, architecture and infrastructure notes live in [`docs/`](docs/). Contributor and agent notes are in [AGENTS.md](AGENTS.md).
 
+Planned capabilities and their priorities are tracked in the [roadmap](docs/roadmap/README.md).
+
 ## Try it
 
 Requires Nix with flakes on `x86_64-linux` or `aarch64-linux`; booting guests needs `/dev/kvm`.

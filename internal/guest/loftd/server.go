@@ -44,6 +44,7 @@ type Connector struct {
 }
 
 type Config struct {
+	Routines    *RoutineStore
 	Connectors  []Connector
 	Tenant      tenant.ID
 	Account     Account
@@ -88,6 +89,13 @@ func (s *Server) authorized(r *http.Request) bool {
 func (s *Server) Handler() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /status", s.status)
+	if s.cfg.Routines != nil {
+		mux.HandleFunc("GET /routines", s.routines)
+		mux.HandleFunc("POST /routines", s.routines)
+		mux.HandleFunc("PUT /routines/{id}", s.routines)
+		mux.HandleFunc("PATCH /routines/{id}", s.routines)
+		mux.HandleFunc("DELETE /routines/{id}", s.routines)
+	}
 	if s.cfg.ACP != nil {
 		mux.HandleFunc("GET /acp/ws", s.cfg.ACP.ServeWS)
 		mux.HandleFunc("GET /auth/{agent}/terminal", s.cfg.ACP.ServeAuthTerminal)

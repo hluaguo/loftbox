@@ -26,6 +26,7 @@ import { type SideTab, SidePane } from "./views/side-pane.tsx"
 import { MainTabs, TASK_TAB, VIEW_TAB } from "./views/main-tabs.tsx"
 import { skillIn, withoutSkill } from "./views/tools-menu.tsx"
 import { Settings } from "./views/settings.tsx"
+import { Routines } from "./views/routines.tsx"
 import { Marketplace } from "./views/marketplace.tsx"
 import { Sidebar, type WorkspaceDestination } from "./views/sidebar.tsx"
 
@@ -90,7 +91,7 @@ function parsePlace(value: unknown): Place | null {
   const task = Reflect.get(value, "task")
   const agent = Reflect.get(value, "agent")
   const view = Reflect.get(value, "view")
-  const destination = view === "settings" || view === "connectors" ? view : null
+  const destination = view === "settings" || view === "connectors" || view === "routines" ? view : null
   const id = typeof task === "string" && task.length > 0 ? task : null
   const owner = typeof agent === "string" && agent.length > 0 ? agent : null
   if (id === null && destination === null) return null
@@ -635,6 +636,20 @@ export function App() {
               onAnswer={(requestId, action) => workspace.answerSignIn(requestId, action)}
             />
           )
+        },
+      }
+    if (destination === "routines")
+      return {
+        label: "Routines",
+        get body() {
+          return <Routines api={loftd.routines} onPrepare={(instruction) => {
+            setDraftAgent(null)
+            workspace.clear()
+            hideView()
+            showTaskTab()
+            setDraftFor(NEW_TASK, { ...draftFor(NEW_TASK), text: withPrompt(draftFor(NEW_TASK).text, instruction) })
+            queueMicrotask(() => composerElement?.focus())
+          }} />
         },
       }
     if (destination === "connectors")
