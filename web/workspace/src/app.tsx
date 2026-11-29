@@ -9,7 +9,7 @@ import { SplitView } from "@loftbox/shared/ui/split"
 import { StubNotice } from "@loftbox/shared/ui/stub-notice"
 import { Button as BaseButton } from "@ui-sdk/solid/button"
 import { Dialog, DialogBackdrop, DialogContent, DialogTitle } from "@ui-sdk/solid/dialog"
-import { createMemo, createSignal, createStore, Show } from "solid-js"
+import { createEffect, createMemo, createSignal, createStore, Show } from "solid-js"
 import { useLoftd } from "./loftd-context.ts"
 import { needsYouReason, statusOf, vaultNeedsYou } from "./state/workspace.ts"
 import { createWorkspace, pendingPermission, type Prompt, type TimelineItem } from "./state/workspace.ts"
@@ -24,6 +24,10 @@ import { Sidebar, type WorkspaceDestination } from "./views/sidebar.tsx"
 
 const NEW_TASK = "new"
 const DRAFTS_KEY = "loftbox:drafts:v1"
+const PLACE_KEY = "loftbox:place:v1"
+const LOGOUT_PATH = "/_loftbox/logout"
+
+type Place = { readonly task: string | null; readonly agent: string | null; readonly view: WorkspaceDestination | null }
 
 function parseDraft(value: unknown): Draft | null {
   if (typeof value !== "object" || value === null) return null
@@ -74,6 +78,41 @@ function writeDrafts(drafts: Record<string, Draft>): void {
 
 function workItems(items: readonly TimelineItem[]): WorkItem[] {
   return items.filter((item): item is WorkItem => item.kind === "tool" || item.kind === "thought")
+}
+
+function parsePlace(value: unknown): Place | null {
+  if (typeof value !== "object" || value === null) return null
+  const task = Reflect.get(value, "task")
+  const agent = Reflect.get(value, "agent")
+  const view = Reflect.get(value, "view")
+  const destination = view === "settings" || view === "connectors" ? view : null
+  const id = typeof task === "string" && task.length > 0 ? task : null
+  const owner = typeof agent === "string" && agent.length > 0 ? agent : null
+  if (id === null && destination === null) return null
+  if (id !== null && owner === null) return null
+  return { task: id, agent: id === null ? null : owner, view: destination }
+}
+
+function readPlace(): Place | null {
+  if (typeof localStorage === "undefined") return null
+  try {
+    const raw = localStorage.getItem(PLACE_KEY)
+    if (raw === null) return null
+    return parsePlace(JSON.parse(raw))
+  } catch (error) {
+    void error
+    return null
+  }
+}
+
+function writePlace(place: Place | null): void {
+  if (typeof localStorage === "undefined") return
+  try {
+    if (place === null) localStorage.removeItem(PLACE_KEY)
+    else localStorage.setItem(PLACE_KEY, JSON.stringify(place))
+  } catch (error) {
+    void error
+  }
 }
 
 export function App() {
@@ -141,6 +180,36 @@ export function App() {
 
   const defaultAgent = () => state.agents.find((a) => a.default) ?? state.agents[0]
   const active = createMemo(() => state.sessions.find((s) => s.id === state.activeId) ?? null)
+
+  const storedPlace = readPlace()
+  let placeRestored = false
+  const place = (): Place | null => {
+    const destination = view()
+    const session = active()
+    if (session === null) return destination === null ? null : { task: null, agent: null, view: destination }
+    return { task: session.id, agent: session.agent, view: destination }
+  }
+  createEffect(
+    () => ({ loaded: state.sessionsLoaded, sessions: state.sessions, place: place() }),
+    (next) => {
+      if (!placeRestored) {
+        if (!next.loaded) return
+        placeRestored = true
+        const found = storedPlace === null ? undefined : next.sessions.find((s) => s.id === storedPlace.task && s.agent === storedPlace.agent)
+        if (found) workspace.open(found.id)
+        if (storedPlace?.view) openView(storedPlace.view, null)
+        writePlace(place())
+        return
+      }
+      writePlace(next.place)
+    },
+  )
+
+  useDocumentEvent("submit", (event) => {
+    const form = event.target
+    if (form instanceof HTMLFormElement && form.action.endsWith(LOGOUT_PATH)) writePlace(null)
+  })
+
   const activeAgent = () => {
     const name = active()?.agent ?? state.pendingNew?.agent ?? draftAgent() ?? defaultAgent()?.name
     return state.agents.find((a) => a.name === name)
