@@ -76,7 +76,6 @@ function mountRail(): { readonly channel: FakeChannel; readonly workspace: Works
         sessions={workspace.state.sessions}
         activeId={workspace.state.activeId}
         drafting={false}
-        view={null}
         status={null}
         phase={workspace.state.phase}
         statusOf={(session) => statusOf(workspace.state, session)}
