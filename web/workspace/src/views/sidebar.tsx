@@ -280,7 +280,7 @@ export function Sidebar(props: {
   needsYouReason: (session: SessionSummary) => string | null
   settled: (session: SessionSummary) => boolean
   onOpen: (id: string) => void
-  onNew: (agent: string | null) => void
+  onNew: () => void
   onSettle: (id: string) => void
   onUnsettle: (id: string) => void
   onOpenView: (destination: WorkspaceDestination, opener: HTMLElement) => void
@@ -289,7 +289,6 @@ export function Sidebar(props: {
   const [query, setQuery] = createSignal("")
   const now = useNow(1000)
   const defaultAgent = () => props.agents.find((a) => a.default) ?? props.agents[0]
-  const others = () => props.agents.filter((a) => a.name !== defaultAgent()?.name)
   const agentLabel = (name: string) => (name === defaultAgent()?.name ? null : (props.agents.find((a) => a.name === name)?.label ?? name))
   const matching = () => {
     const q = query().trim().toLowerCase()
@@ -329,7 +328,7 @@ export function Sidebar(props: {
       <div class="flex flex-col gap-px px-2 pb-1">
         <div class="flex items-center gap-0.5">
           <BaseButton
-            onClick={() => props.onNew(null)}
+            onClick={() => props.onNew()}
             aria-current={props.drafting ? "page" : undefined}
             class={cls(
               "flex h-8 min-w-0 flex-1 items-center gap-2 rounded-lg px-2 text-[13px] font-medium transition-colors motion-reduce:transition-none",
@@ -339,15 +338,6 @@ export function Sidebar(props: {
             <Icon name="pencil" class="text-ink-muted" />
             New task
           </BaseButton>
-          <Show when={others().length > 0}>
-            <ActionMenu
-              label="Start a task with another agent"
-              triggerClass="ui-button-frame ui-btn-ghost size-8 justify-center rounded-lg"
-              trigger={<Icon name="chevronDown" />}
-              items={others().map((agent) => ({ value: agent.name, label: `New task with ${agent.label}`, icon: "chat" as const }))}
-              onAction={(value) => props.onNew(value)}
-            />
-          </Show>
         </div>
         <div class="flex h-8 items-center gap-2 rounded-lg px-2 text-ink-muted transition-colors focus-within:bg-hover hover:bg-hover motion-reduce:transition-none">
           <Icon name="search" />

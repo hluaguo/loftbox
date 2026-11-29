@@ -268,14 +268,21 @@ test("search filters the task list", async () => {
   expect(await screen.findByText(/No tasks match/)).toBeTruthy()
 })
 
-test("picks another agent from the sidebar menu", async () => {
+test("chooses the draft agent in the composer and remembers an explicit default", async () => {
   renderApp()
-  const moreAgents = await screen.findByRole("button", { name: "Start a task with another agent" })
-  moreAgents.click()
-  const item = await screen.findByRole("menuitem", { name: /New task with Claude Code/ })
-  item.click()
+  ;(await screen.findByRole("combobox", { name: "Model or agent" })).click()
+  ;(await screen.findByRole("option", { name: "Claude Code" })).click()
   expect(await screen.findByRole("textbox", { name: "Message Claude Code" })).toBeTruthy()
-  expect(screen.getByText("Claude Code")).toBeTruthy()
+  screen.getByRole("button", { name: "New task" }).click()
+  expect(await screen.findByRole("textbox", { name: "Message Loft" })).toBeTruthy()
+  screen.getByRole("button", { name: "Settings" }).click()
+  ;(await screen.findByRole("combobox", { name: "Default agent" })).click()
+  ;(await screen.findByRole("option", { name: "Claude Code" })).click()
+  screen.getByRole("button", { name: "New task" }).click()
+  expect(await screen.findByRole("textbox", { name: "Message Claude Code" })).toBeTruthy()
+  cleanup()
+  renderApp()
+  expect(await screen.findByRole("textbox", { name: "Message Claude Code" })).toBeTruthy()
 })
 
 test("a skill from the composer menu shows as a chip and sends as its command", async () => {

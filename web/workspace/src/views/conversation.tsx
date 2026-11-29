@@ -15,6 +15,7 @@ import { FileInput, FileInputDropzone, FileInputTrigger } from "@ui-sdk/solid/fi
 import { Input } from "@ui-sdk/solid/input"
 import { Textarea } from "@ui-sdk/solid/textarea"
 import { createMemo, createSignal, For, Match, Show, Switch } from "solid-js"
+import type { JSX } from "@solidjs/web"
 import { useLoftd } from "../loftd-context.ts"
 import { changedInReply, type Prompt, type QueuedPrompt, type SessionUsage, type SessionView, type TimelineItem, unknownLine } from "../state/workspace.ts"
 import { DiffPreview, stepAction, type WorkItem, WorkBlock } from "./activity.tsx"
@@ -795,6 +796,7 @@ function contextWarning(usage: SessionUsage | null): string | null {
 }
 
 export function Composer(props: {
+  modelPicker?: JSX.Element
   agent: string
   running: boolean
   config: readonly SessionConfigOption[]
@@ -997,7 +999,7 @@ export function Composer(props: {
             <Show when={uploading().length > 0}>
               <span class="text-xs text-ink-subtle">Uploading files…</span>
             </Show>
-            <Show when={model()}>
+            <Show when={model()} fallback={props.modelPicker}>
               {(option) => (
                 <div data-composer="model" class="flex min-w-0 max-w-40 shrink justify-end [&>button]:min-w-0 [&>button>span:first-child]:truncate">
                   <ChoiceSelect
@@ -1319,6 +1321,7 @@ const SUGGESTIONS: readonly Suggestion[] = [
 const BATCH = 3
 
 export function Welcome(props: {
+  modelPicker?: JSX.Element
   agent: string
   commands: readonly AvailableCommand[]
   apps?: ToolApps
@@ -1340,6 +1343,7 @@ export function Welcome(props: {
           apps={props.apps}
           agent={props.agent}
           running={false}
+          modelPicker={props.modelPicker}
           config={[]}
           usage={null}
           draft={props.draft}
