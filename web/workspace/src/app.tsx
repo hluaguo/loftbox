@@ -1,4 +1,4 @@
-import type { WorkspaceStatus } from "@loftbox/shared/api"
+import type { DesktopControlPhase, WorkspaceStatus } from "@loftbox/shared/api"
 import { useDelayedValue, useDocumentEvent, useInterval, useTimeout } from "@loftbox/shared/effects"
 import { Badge } from "@loftbox/shared/ui/badge"
 import { Button, IconButton } from "@loftbox/shared/ui/button"
@@ -121,7 +121,9 @@ export function App() {
   const [sideAnimating, setSideAnimating] = createSignal(false)
   const [drawerOpen, setDrawerOpen] = createSignal(false)
   const [tabs, setTabs] = createStore<Record<string, { files: string[]; active: string }>>({})
-  const [desktopControl, setDesktopControl] = createSignal(false)
+  const [desktopWanted, setDesktopWanted] = createSignal(false)
+  const [desktopAttempt, setDesktopAttempt] = createSignal(0)
+  const [desktopControl, setDesktopControl] = createSignal<DesktopControlPhase>("watching")
   const afterMotion = useTimeout()
   const [sideTab, setSideTab] = createSignal<SideTab>("desktop")
   const [highlightFile, setHighlightFile] = createSignal<string | null>(null)
@@ -135,7 +137,6 @@ export function App() {
   let composerElement: HTMLTextAreaElement | undefined
   const pollStatus = async () => {
     const next = await loftd.status.get()
-    if (typeof next.desktop.control === "boolean") setDesktopControl(next.desktop.control)
     setStatus(next)
   }
   void pollStatus()
@@ -245,6 +246,15 @@ export function App() {
   const openSide = (tab: SideTab) => {
     setSideTab(tab)
     toggleSide(true)
+  }
+  const takeDesktop = () => {
+    setDesktopAttempt((attempt) => attempt + 1)
+    setDesktopWanted(true)
+    openSide("desktop")
+  }
+  const handBackDesktop = () => {
+    setDesktopWanted(false)
+    setDesktopControl("watching")
   }
   const taskTabs = () => tabs[draftKey()] ?? { files: [], active: TASK_TAB }
   const updateTabs = (change: (current: { files: string[]; active: string }) => void) => {
@@ -369,12 +379,9 @@ export function App() {
             onOpenFile={openFile}
             onWatch={() => openSide("desktop")}
             commands={commands()}
-            takeover={desktopControl()}
-            onHandBack={() => setDesktopControl(false)}
-            onTakeControl={() => {
-              setDesktopControl(true)
-              openSide("desktop")
-            }}
+            takeover={desktopControl() === "held"}
+            onHandBack={handBackDesktop}
+            onTakeControl={takeDesktop}
             onAnswerQuestion={(text) => withActive((id) => workspace.prompt(id, { text, attachments: [] }))()}
             onContinue={withActive((id) => workspace.continueTask(id))}
             composerRef={(element) => {
@@ -507,8 +514,12 @@ export function App() {
       agentBusy={anyBusy()}
       highlightFile={highlightFile()}
       onOpenFile={openFile}
-      control={desktopControl()}
-      onControl={setDesktopControl}
+      desktopWanted={desktopWanted()}
+      desktopAttempt={desktopAttempt()}
+      desktopControl={desktopControl()}
+      onTakeDesktop={takeDesktop}
+      onHandBackDesktop={handBackDesktop}
+      onViewerControl={setDesktopControl}
       taskFiles={taskFiles()}
     />
   )

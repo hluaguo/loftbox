@@ -229,7 +229,7 @@ function WorkspaceFooter(props: { status: WorkspaceStatus | null; phase: Connect
                   <StatusDot tone={props.phase === "offline" ? "danger" : status().ready ? "success" : "warning"} />
                   {props.phase === "offline" ? "Offline" : status().ready ? (status().busy ? "Working" : "Ready") : "Starting"}
                 </dd>
-                <dt class="text-ink-subtle">Browser</dt>
+                <dt class="text-ink-subtle">Desktop browser</dt>
                 <dd class="text-ink">{status().desktop.ok ? "Available" : "Unavailable"}</dd>
                 <dt class="text-ink-subtle">Storage</dt>
                 <dd class="text-ink tabular-nums">
@@ -239,7 +239,7 @@ function WorkspaceFooter(props: { status: WorkspaceStatus | null; phase: Connect
             )}
           </Show>
           <p class="mt-3 text-xs text-ink-muted">Your work runs in your workspace — you can close this tab and it keeps going.</p>
-          <p class="mt-1 text-xs text-ink-subtle">Files and the browser stay here between visits.</p>
+          <p class="mt-1 text-xs text-ink-subtle">Files and the desktop stay here between visits.</p>
           <Show when={props.phase === "offline" && props.onReconnect}>
             <BaseButton
               onClick={() => props.onReconnect?.()}

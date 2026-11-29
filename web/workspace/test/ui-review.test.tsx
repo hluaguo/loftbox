@@ -1,4 +1,4 @@
-import type { Loftd, TerminalApi } from "@loftbox/shared/api"
+import type { DesktopControlPhase, Loftd, TerminalApi } from "@loftbox/shared/api"
 import { Badge } from "@loftbox/shared/ui/badge"
 import { Button } from "@loftbox/shared/ui/button"
 import { Segmented } from "@loftbox/shared/ui/segmented"
@@ -43,7 +43,7 @@ function renderMainTabs(props: { files: readonly string[]; active: string }) {
   ))
 }
 
-function renderSidePane(props: { tab: SideTab; loftd?: Loftd; control?: boolean }) {
+function renderSidePane(props: { tab: SideTab; loftd?: Loftd; control?: DesktopControlPhase }) {
   return render(() => (
     <LoftdContext value={props.loftd ?? createTestLoftd({ delayScale: 0 })}>
       <SidePane
@@ -54,8 +54,12 @@ function renderSidePane(props: { tab: SideTab; loftd?: Loftd; control?: boolean 
         agentBusy={false}
         highlightFile={null}
         onOpenFile={noop}
-        control={props.control ?? false}
-        onControl={noop}
+        desktopWanted={props.control === "held"}
+        desktopAttempt={1}
+        desktopControl={props.control ?? "watching"}
+        onTakeDesktop={noop}
+        onHandBackDesktop={noop}
+        onViewerControl={noop}
       />
     </LoftdContext>
   ))
@@ -118,7 +122,7 @@ const variantCases: readonly VariantCase[] = [
     surface: "desktop pane",
     variant: "ui-btn-secondary",
     show: async () => {
-      renderSidePane({ tab: "desktop", control: false })
+      renderSidePane({ tab: "desktop", control: "watching" })
       return screen.getByRole("button", { name: "Take control" })
     },
   },
@@ -127,7 +131,7 @@ const variantCases: readonly VariantCase[] = [
     surface: "desktop pane",
     variant: "ui-btn-primary",
     show: async () => {
-      renderSidePane({ tab: "desktop", control: true })
+      renderSidePane({ tab: "desktop", control: "held" })
       return screen.getByRole("button", { name: "Hand back to Loft" })
     },
   },

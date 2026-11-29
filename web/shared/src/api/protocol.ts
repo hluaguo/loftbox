@@ -128,7 +128,7 @@ export interface FilesApi {
 }
 
 export interface DesktopApi {
-  viewerUrl(control: boolean): string
+  viewerUrl(control: boolean, attempt: number): string
 }
 
 export interface TerminalSession {

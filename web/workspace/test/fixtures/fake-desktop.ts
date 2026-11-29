@@ -9,12 +9,12 @@ export function createFakeDesktop(): FakeDesktop {
   let control = false
   const listeners = new Set<(control: boolean) => void>()
   return {
-    viewerUrl(next) {
+    viewerUrl(next, attempt) {
       if (next !== control) {
         control = next
         for (const listener of listeners) listener(next)
       }
-      return next ? "about:blank?control=1" : "about:blank"
+      return next ? `/desktop/?control=1&attempt=${attempt}` : "/desktop/"
     },
     control: () => control,
     onControl(listener) {
