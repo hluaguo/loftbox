@@ -664,17 +664,17 @@ func TestSlotConfigTellsTheGuestItsAccount(t *testing.T) {
 			t.Fatal(err)
 		}
 		var id struct {
-			Tenant string `json:"tenant"`
-			Email  string `json:"email"`
-			Name   string `json:"name"`
-			Role   string `json:"role"`
-			Portal string `json:"portal"`
-			Slot   int    `json:"slot"`
+			Tenant tenant.ID `json:"tenant"`
+			Email  string    `json:"email"`
+			Name   string    `json:"name"`
+			Role   string    `json:"role"`
+			Portal string    `json:"portal"`
+			Slot   int       `json:"slot"`
 		}
 		if err := json.Unmarshal(data, &id); err != nil {
 			t.Fatal(err)
 		}
-		if id.Email == "" || id.Name == "" || id.Tenant == "" || id.Portal != "http://loft.test" || id.Slot != slot {
+		if id.Email == "" || id.Name == "" || id.Tenant == tenant.ID("") || id.Portal != "http://loft.test" || id.Slot != slot {
 			t.Fatalf("slot %d identity %+v", slot, id)
 		}
 		roles[id.Email] = id.Role
