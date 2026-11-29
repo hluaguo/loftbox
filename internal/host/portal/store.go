@@ -37,6 +37,11 @@ CREATE TABLE IF NOT EXISTS sessions (
 	expires INTEGER NOT NULL
 );
 CREATE INDEX IF NOT EXISTS sessions_tenant ON sessions (tenant);
+CREATE TABLE IF NOT EXISTS session_links (
+	parent TEXT NOT NULL,
+	child TEXT NOT NULL,
+	PRIMARY KEY (parent, child)
+);
 CREATE TABLE IF NOT EXISTS enter_codes (
 	hash TEXT PRIMARY KEY,
 	tenant TEXT NOT NULL REFERENCES tenants (id) ON DELETE CASCADE,
@@ -243,6 +248,61 @@ func (s *store) deleteSessions(ctx context.Context, id tenant.ID) error {
 	return nil
 }
 
+func (s *store) linkSessions(ctx context.Context, parent, child string) error {
+	if _, err := s.db.ExecContext(ctx, `INSERT OR REPLACE INTO session_links (parent, child) VALUES (?, ?)`, parent, child); err != nil {
+		return fmt.Errorf("link sessions: %w", err)
+	}
+	return nil
+}
+
+func (s *store) linkedSessions(ctx context.Context, parent string) ([]string, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT child FROM session_links WHERE parent = ?`, parent)
+	if err != nil {
+		return nil, fmt.Errorf("linked sessions: %w", err)
+	}
+	defer rows.Close()
+	var out []string
+	for rows.Next() {
+		var child string
+		if err := rows.Scan(&child); err != nil {
+			return nil, fmt.Errorf("scan linked session: %w", err)
+		}
+		out = append(out, child)
+	}
+	return out, rows.Err()
+}
+
+func (s *store) linkedSessionsParents(ctx context.Context, child string) ([]string, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT parent FROM session_links WHERE child = ?`, child)
+	if err != nil {
+		return nil, fmt.Errorf("linked parents: %w", err)
+	}
+	defer rows.Close()
+	var out []string
+	for rows.Next() {
+		var parent string
+		if err := rows.Scan(&parent); err != nil {
+			return nil, fmt.Errorf("scan linked parent: %w", err)
+		}
+		out = append(out, parent)
+	}
+	return out, rows.Err()
+}
+
+func (s *store) unlinkChild(ctx context.Context, child string) error {
+	if _, err := s.db.ExecContext(ctx, `DELETE FROM session_links WHERE child = ?`, child); err != nil {
+		return fmt.Errorf("unlink child: %w", err)
+	}
+	return nil
+}
+
+func (s *store) unlinkSessions(ctx context.Context, parent string) error {
+	if _, err := s.db.ExecContext(ctx, `DELETE FROM session_links WHERE parent = ?`, parent); err != nil {
+		return fmt.Errorf("unlink sessions: %w", err)
+	}
+	return nil
+}
+
 func (s *store) putEnterCode(ctx context.Context, hash string, id tenant.ID, sessionExpires, expires time.Time) error {
 	if _, err := s.db.ExecContext(ctx, `INSERT INTO enter_codes (hash, tenant, session_expires, expires) VALUES (?, ?, ?, ?)`,
 		hash, id, sessionExpires.Unix(), expires.Unix()); err != nil {
@@ -279,7 +339,11 @@ func (s *store) redeemEnterCode(ctx context.Context, hash string, now time.Time)
 }
 
 func (s *store) prune(ctx context.Context, now time.Time) error {
-	for _, q := range []string{`DELETE FROM sessions WHERE expires <= ?`, `DELETE FROM enter_codes WHERE expires <= ?`} {
+	for _, q := range []string{
+		`DELETE FROM sessions WHERE expires <= ?`,
+		`DELETE FROM enter_codes WHERE expires <= ?`,
+		`DELETE FROM session_links WHERE parent NOT IN (SELECT hash FROM sessions) AND child NOT IN (SELECT hash FROM sessions)`,
+	} {
 		if _, err := s.db.ExecContext(ctx, q, now.Unix()); err != nil {
 			return fmt.Errorf("prune: %w", err)
 		}

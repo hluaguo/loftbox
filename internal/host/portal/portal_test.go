@@ -845,6 +845,29 @@ func TestSuspendDisablesTheKeyBeforeItStopsTheVM(t *testing.T) {
 	}
 }
 
+func TestLogoutEndsOnlyThisBrowsersSessions(t *testing.T) {
+	e := newEnv(t, 2)
+	first, second := e.browser(), e.browser()
+	first.enterWorkspace("alice")
+	second.enterWorkspace("alice")
+	e.running(first, "alice")
+	if resp, _ := first.post("/logout"); resp.StatusCode != http.StatusFound {
+		t.Fatalf("logout: %d", resp.StatusCode)
+	}
+	if resp, _ := first.get("http://loft.test/api/me"); resp.StatusCode != http.StatusUnauthorized {
+		t.Fatalf("the browser that signed out still has a portal session: %d", resp.StatusCode)
+	}
+	if resp := first.auth("GET"); resp.StatusCode != http.StatusUnauthorized {
+		t.Fatalf("the workspace session opened from that browser survived the sign-out: %d", resp.StatusCode)
+	}
+	if resp, _ := second.get("http://loft.test/api/me"); resp.StatusCode != http.StatusOK {
+		t.Fatalf("signing out in one browser ended the other's portal session: %d", resp.StatusCode)
+	}
+	if resp := second.auth("GET"); resp.StatusCode != http.StatusOK {
+		t.Fatalf("signing out in one browser ended the other's workspace session: %d", resp.StatusCode)
+	}
+}
+
 func TestRebuildAfterRestart(t *testing.T) {
 	e := newEnv(t, 2)
 	b := e.browser()
