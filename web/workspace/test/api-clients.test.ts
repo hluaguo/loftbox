@@ -38,6 +38,7 @@ test("maps /status onto the workspace status the views read", async () => {
         { name: "loft", label: "Loft", signIn: "gateway", ready: true, connected: true, default: true, authMethods: [] },
         { name: "byok", label: "Bring your own key", signIn: "user", ready: false, connected: false },
       ],
+      account: { tenant: "t_aaaaaaaaaaaaaaaa", email: "admin@corp.test", name: "Ada", role: "admin", portal: "http://portal.loft.test", slot: 0 },
       desktop: { running: true, control: true, lastInput: 17 },
       cua: { ok: false, error: "cua unreachable" },
       disk: { usedBytes: 1024, totalBytes: 4096 },
@@ -53,6 +54,13 @@ test("maps /status onto the workspace status the views read", async () => {
   expect(status.disk).toEqual({ usedBytes: 1024, totalBytes: 4096 })
   expect(status.agents[0]).toMatchObject({ name: "loft", signIn: "gateway", ready: true, connected: true })
   expect(status.agents[1]).toMatchObject({ name: "byok", signIn: "user", ready: false, connected: false })
+  expect(status.account).toEqual({ tenant: "t_aaaaaaaaaaaaaaaa", email: "admin@corp.test", name: "Ada", role: "admin", portal: "http://portal.loft.test", slot: 0 })
+})
+
+test("a guest that names nobody leaves the account absent instead of half-filled", async () => {
+  const fetch = recorder(() => json(200, { ready: true, busy: false, account: { tenant: "t_aaaaaaaaaaaaaaaa" } }))
+  const status = await createStatusApi({ fetch }).get()
+  expect(status.account).toBeUndefined()
 })
 
 test("maps a pending desktop as unavailable without inventing fields", async () => {

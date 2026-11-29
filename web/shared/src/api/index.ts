@@ -1,4 +1,5 @@
 export type {
+  Account,
   AcpChannel,
   AgentInfo,
   ClientMessage,

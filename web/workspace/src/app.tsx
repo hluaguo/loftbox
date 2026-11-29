@@ -351,6 +351,7 @@ export function App() {
         label: "Settings",
         body: (
           <Settings
+            account={status()?.account}
             agents={state.agents}
             signIn={state.signIn}
             vaults={state.vaults}

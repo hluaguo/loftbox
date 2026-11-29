@@ -1,4 +1,4 @@
-import type { AgentInfo, ElicitationAction } from "@loftbox/shared/api"
+import type { Account, AgentInfo, ElicitationAction } from "@loftbox/shared/api"
 import { For, onSettled, Show } from "solid-js"
 import type { SignInPrompt, SignInState, VaultView } from "../state/workspace.ts"
 import { SignInCardBody } from "./sign-in.tsx"
@@ -15,6 +15,7 @@ function stateLabel(agent: AgentInfo, signIn: SignInState | undefined, vault: Va
 }
 
 export function Settings(props: {
+  account?: Account
   agents: readonly AgentInfo[]
   signIn: Record<string, SignInState>
   vaults: Record<string, VaultView>
@@ -46,6 +47,37 @@ export function Settings(props: {
         >
           Settings
         </h1>
+        <Show when={props.account}>
+          {(account) => (
+            <section aria-label="Account" class="mt-8 flex flex-col">
+              <h2 class="text-sm font-medium text-ink">Account</h2>
+              <div class="mt-4 flex flex-col gap-3 border-t border-line py-4">
+                <div class="flex min-w-0 flex-col gap-0.5">
+                  <span class="truncate text-[13px] text-ink">{account().name || account().email}</span>
+                  <span class="truncate text-xs text-ink-muted">{account().email}</span>
+                </div>
+                <div class="flex items-center gap-2">
+                  <Show when={account().role === "admin" && account().portal.length > 0}>
+                    <a
+                      href={`${account().portal}/admin/`}
+                      class="ui-button-frame ui-btn-secondary inline-flex h-7 items-center rounded-full px-3 text-[13px] font-medium"
+                    >
+                      Open admin
+                    </a>
+                  </Show>
+                  <form method="post" action="/_loftbox/logout">
+                    <button
+                      type="submit"
+                      class="ui-button-frame ui-btn-ghost inline-flex h-7 items-center rounded-full px-3 text-[13px] font-medium"
+                    >
+                      Sign out
+                    </button>
+                  </form>
+                </div>
+              </div>
+            </section>
+          )}
+        </Show>
         <section aria-label="Agent accounts" class="mt-8 flex flex-col">
           <h2 class="text-sm font-medium text-ink">Agent accounts</h2>
           <p class="mt-1 text-xs/5 text-ink-muted">Gateway agents use your workspace's key instead, so they aren't listed here.</p>

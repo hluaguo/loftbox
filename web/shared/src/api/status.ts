@@ -1,6 +1,6 @@
 import type { AuthMethod } from "@agentclientprotocol/sdk"
 import { requestJson, type ApiOptions } from "./http.ts"
-import type { AgentInfo, StatusApi, WorkspaceStatus } from "./protocol.ts"
+import type { Account, AgentInfo, StatusApi, WorkspaceStatus } from "./protocol.ts"
 
 type ServerAgent = {
   readonly name: string
@@ -17,8 +17,18 @@ type ServerHealth = {
   readonly error?: string
 }
 
+type ServerAccount = {
+  readonly tenant?: string
+  readonly email?: string
+  readonly name?: string
+  readonly role?: string
+  readonly portal?: string
+  readonly slot?: number
+}
+
 type ServerStatus = {
   readonly ready: boolean
+  readonly account?: ServerAccount
   readonly busy: boolean
   readonly lastInput?: number
   readonly agents?: readonly ServerAgent[]
@@ -39,10 +49,23 @@ function agentOf(agent: ServerAgent): AgentInfo {
   }
 }
 
+function accountOf(account: ServerAccount | undefined): Account | undefined {
+  if (!account || !account.email) return undefined
+  return {
+    tenant: account.tenant ?? "",
+    email: account.email,
+    name: account.name ?? "",
+    role: account.role ?? "user",
+    portal: account.portal ?? "",
+    slot: account.slot ?? 0,
+  }
+}
+
 export function mapStatus(body: ServerStatus): WorkspaceStatus {
   const running = body.desktop?.running === true
   return {
     ready: body.ready,
+    account: accountOf(body.account),
     busy: body.busy,
     lastInput: body.lastInput ?? 0,
     agents: (body.agents ?? []).map(agentOf),

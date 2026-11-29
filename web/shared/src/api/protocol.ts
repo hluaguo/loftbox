@@ -147,8 +147,18 @@ export type CuaStatus = {
   readonly error: string | null
 }
 
+export type Account = {
+  readonly tenant: string
+  readonly email: string
+  readonly name: string
+  readonly role: string
+  readonly portal: string
+  readonly slot: number
+}
+
 export type WorkspaceStatus = {
   readonly ready: boolean
+  readonly account?: Account
   readonly busy: boolean
   readonly lastInput: number
   readonly agents: readonly AgentInfo[]
