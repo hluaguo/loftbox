@@ -263,10 +263,9 @@ type Desktop struct {
 	Control *Control
 	Clock   clock.Clock
 
-	mu       sync.Mutex
-	viewer   *websocket.Conn
-	watching bool
-	done     chan struct{}
+	mu     sync.Mutex
+	viewer *websocket.Conn
+	done   chan struct{}
 }
 
 const (
