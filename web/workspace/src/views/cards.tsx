@@ -381,7 +381,7 @@ export function ScopePopover() {
         <Icon name="folder" class="size-3.5" />
         Your workspace only
       </PopoverTrigger>
-      <PopoverContent side="top" align="start" sideOffset={6} class="w-80 rounded-xl border border-line bg-raised p-4 text-ink shadow-pop">
+      <PopoverContent side="top" align="start" sideOffset={6} class="ui-popover-motion w-80 rounded-xl border border-line bg-raised p-4 text-ink shadow-pop">
         <PopoverTitle class="text-sm font-semibold">Your workspace only</PopoverTitle>
         <ul class="mt-2 flex flex-col gap-2 text-xs/5 text-ink-muted">
           <li>Works only inside your workspace files — never your own computer or other people's workspaces.</li>
@@ -453,7 +453,7 @@ export function LimitNotice(props: { line: string; details?: string; onTryAgain?
                     <Icon name="chevronRight" class={cls("size-3.5 transition-transform duration-150 motion-reduce:transition-none", open() && "rotate-90")} />
                     {open() ? "Hide details" : "Details"}
                   </CollapsibleTrigger>
-                  <CollapsiblePanel class="w-full basis-full pt-1">
+                  <CollapsiblePanel class="ui-collapsible-panel w-full basis-full pt-1">
                     <pre class="max-h-40 overflow-auto rounded-lg border border-line bg-sunken px-3 py-2 font-mono text-xs/5 whitespace-pre-wrap text-ink-muted">
                       {details()}
                     </pre>

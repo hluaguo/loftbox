@@ -43,7 +43,7 @@ export function ToolsMenu(props: { commands: readonly AvailableCommand[]; onSkil
         side="top"
         align="start"
         sideOffset={8}
-        class="flex max-h-[min(30rem,var(--available-height))] w-80 flex-col overflow-y-auto rounded-xl border border-line bg-raised p-1.5 text-ink shadow-pop transition-[opacity,scale] duration-(--motion-fast) origin-(--transform-origin) data-starting-style:scale-97 data-starting-style:opacity-0 data-ending-style:opacity-0 motion-reduce:transition-none"
+        class="ui-popover-motion flex max-h-[min(30rem,var(--available-height))] w-80 flex-col overflow-y-auto rounded-xl border border-line bg-raised p-1.5 text-ink shadow-pop"
       >
         <PopoverTitle class="sr-only">Skills</PopoverTitle>
         <Show

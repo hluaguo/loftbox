@@ -526,10 +526,10 @@ export function App() {
 
   const sheet = (
     <Dialog open={sideOpen()} onOpenChange={(open) => toggleSide(open)}>
-      <DialogBackdrop class="fixed inset-0 z-30 bg-scrim" />
+      <DialogBackdrop class="ui-dialog-backdrop fixed inset-0 z-30 bg-scrim" />
       <DialogContent
         keepMounted
-        class="fixed inset-y-0 end-0 start-auto z-40 m-0 flex w-[min(92vw,28rem)] flex-col border-s border-line bg-surface"
+        class="ui-sheet-end fixed inset-y-0 end-0 start-auto z-40 m-0 flex w-[min(92vw,28rem)] flex-col border-s border-line bg-surface"
       >
         <DialogTitle class="sr-only">Workspace panel</DialogTitle>
         {sidePane()}
@@ -539,8 +539,8 @@ export function App() {
 
   const tasksDrawer = (
     <Dialog open={drawerOpen()} onOpenChange={(open) => setDrawerOpen(open)}>
-      <DialogBackdrop class="fixed inset-0 z-30 bg-scrim" />
-      <DialogContent class="fixed inset-y-0 start-0 end-auto z-40 m-0 flex w-64 flex-col border-e border-line bg-sunken">
+      <DialogBackdrop class="ui-dialog-backdrop fixed inset-0 z-30 bg-scrim" />
+      <DialogContent class="ui-drawer-start fixed inset-y-0 start-0 end-auto z-40 m-0 flex w-64 flex-col border-e border-line bg-sunken">
         <DialogTitle class="sr-only">Tasks</DialogTitle>
         {sidebar((id) => {
           openTask(id)

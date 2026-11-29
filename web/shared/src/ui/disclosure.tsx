@@ -18,7 +18,7 @@ export function Disclosure(props: {
         />
         <span class="min-w-0 flex-1">{props.summary}</span>
       </CollapsibleTrigger>
-      <CollapsiblePanel class="ps-6 pt-1">{props.children}</CollapsiblePanel>
+      <CollapsiblePanel class="ui-collapsible-panel ps-6 pt-1">{props.children}</CollapsiblePanel>
     </Collapsible>
   )
 }

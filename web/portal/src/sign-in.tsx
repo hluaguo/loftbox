@@ -65,7 +65,7 @@ export function SignIn(props: { query: string; api?: PortalApi }) {
                   <li>
                     <Button
                       disabled={signingInName() !== null && signingInName() !== provider.name}
-                      class="ui-button-frame ui-btn-secondary flex w-full items-center justify-between gap-3 rounded-xl px-4 py-3 text-left aria-disabled:opacity-55"
+                      class="ui-button-frame ui-btn-secondary flex w-full items-center justify-between gap-3 rounded-xl px-4 py-3 text-left transition-colors aria-disabled:opacity-55 motion-reduce:transition-none"
                       onClick={() => setSigningIn(provider.name)}
                       render={(buttonProps) => (
                         <a

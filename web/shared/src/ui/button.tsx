@@ -108,7 +108,7 @@ export function IconButton(props: {
       <TooltipContent
         side="bottom"
         sideOffset={6}
-        class="rounded-xl bg-ink px-2 py-1 text-xs leading-snug text-canvas select-none shadow-pop transition-opacity duration-100 data-starting-style:opacity-0 data-ending-style:opacity-0 motion-reduce:transition-none"
+        class="ui-tooltip-motion rounded-xl bg-ink px-2 py-1 text-xs leading-snug text-canvas select-none shadow-pop"
       >
         {props.label}
       </TooltipContent>

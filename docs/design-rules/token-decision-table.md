@@ -48,11 +48,32 @@ Canonical numeric values live in [web/shared/src/theme/theme.css](../../web/shar
 | `--font-mono` | `ui-monospace, "SF Mono", "JetBrains Mono", Menlo, Consolas, monospace` | Same | Code, paths, diffs, terminal |
 | `--shadow-pop` | `0 1px 2px oklch(0.2 0.01 255 / 0.06), 0 8px 24px oklch(0.2 0.01 255 / 0.12)` | `0 1px 2px oklch(0 0 0 / 0.3), 0 8px 24px oklch(0 0 0 / 0.45)` | Top-layer popovers, menus, selects, tooltips |
 | `--shadow-segmented` | `0 1px 2px oklch(0.2 0.01 255 / 0.08), 0 0.5px 1px oklch(0.2 0.01 255 / 0.04)` | `0 1px 2px oklch(0 0 0 / 0.32), 0 0.5px 1px oklch(0 0 0 / 0.2)` | Scoped elevation for the active `SegmentedControlIndicator` pill |
-| `--motion-instant` | `100ms` | Same | Button press-inset feedback and popup opacity transitions |
-| `--motion-fast` | `150ms` | Same | Button hover/active color swaps and disclosure chevron rotation |
-| `--motion-base` | `200ms` | Same | Panel transitions |
-| `--motion-ease-out` | `cubic-bezier(0.2, 0, 0, 1)` | Same | Easing curve for press-inset feedback |
+| `--motion-instant` | `100ms` | Same | Button press-inset feedback, popup exits, tooltips, icon pops and entrances |
+| `--motion-fast` | `150ms` | Same | Button hover/active color swaps, disclosure chevron rotation, popup entrances, select chevron turn |
+| `--motion-base` | `200ms` | Same | Collapsible panels, tab indicator slide, right-pane `flex-basis`, dialog scrim |
+| `--motion-slow` | `240ms` | Same | Dialog drawer/sheet edge slide |
+| `--motion-ease-out` | `cubic-bezier(0.2, 0, 0, 1)` | Same | Easing curve for press-inset feedback and opacities |
 | `--motion-ease-move` | `cubic-bezier(0.4, 0, 0.2, 1)` | Same | Panel slide easing for `SplitView` and the right-pane `flex-basis` transition |
+| `--motion-ease-spring` | `cubic-bezier(0.22, 1, 0.36, 1)` | Same | Entrances, collapses and the tab-indicator slide: fast leave, soft arrival, no overshoot |
+
+---
+
+## Governed Motion Classes
+
+Every class below lives in [theme.css](../../web/shared/src/theme/theme.css) `@layer components`, animates only existing tokens, and carries its own `@media (prefers-reduced-motion: reduce)` fallback in the same file. A surface uses one of these instead of a local `transition-*`/`animate-*` on a top-layer part.
+
+| Class | Applied by | Motion | Reduced motion |
+| --- | --- | --- | --- |
+| `.ui-popover-motion` | `MenuContent`, `SelectContent`; `PopoverContent` when its file is next touched | Fade plus `scale(0.97)` and a 4 px lean away from the anchor side, over `--motion-fast` / `--motion-ease-spring`; exits on `scale(0.98)` in `--motion-instant` | Transitions off, transform reset |
+| `.ui-tooltip-motion` | `TooltipContent` | Fade plus `scale(0.96)` from `var(--transform-origin)` over `--motion-instant` | Transitions off, transform reset |
+| `.ui-collapsible-panel` | Every `CollapsiblePanel` (`Disclosure`, `ErrorNotice`) | Height from `--collapsible-panel-height` and opacity together, `--motion-base` / `--motion-ease-spring`; `[hidden]` still hides | Transitions off, panel opens at its measured height |
+| `.ui-dialog-backdrop` | Dialog scrim (designated; `app.tsx` keeps its own transitions until next touched) | Opacity over `--motion-base` / `--motion-ease-out` | Transitions off |
+| `.ui-drawer-start`, `.ui-sheet-end` | Dialog drawer and sheet (designated, same condition) | Edge slide (`translateX` ±100%) plus opacity 0.4 over `--motion-slow` / `--motion-ease-spring`; `:dir(rtl)` flips the direction | Transitions off |
+| `.ui-tab-indicator` | Shared `SlidingTabIndicator` for `PaneTabs` and `MainTabs` | `left` and `width` from `--active-tab-left` / `--active-tab-width` over `--motion-base` / `--motion-ease-spring`; no transition while `data-activation-direction="none"`, so the first placement never flashes | Transitions off |
+| `.ui-icon-pop` | A check that replaces an icon | `scale(0.76)` → `1`, fade and 1.5 px blur over `--motion-fast` / `--motion-ease-spring` | Animation off, resting state |
+| `.ui-enter` | `ErrorNotice` when it mounts; available for suggestions, floating pills, the find bar and queued rows | 4 px rise and fade over `--motion-fast` / `--motion-ease-out` | Animation off, resting state |
+| `.ui-shimmer-text` | Waiting copy that needs one moving cue (defined, not yet placed on a surface) | `ink-muted`→`ink` gradient swept over 2.2 s | Animation off, solid `color: var(--color-ink)` |
+| `.ui-hairline-beam` | A card that is still working (defined, not yet placed on a surface) | 2 px `accent` hairline swept across the top edge over 2.4 s | Animation off, static `accent` hairline |
 
 ---
 
@@ -62,3 +83,4 @@ Canonical numeric values live in [web/shared/src/theme/theme.css](../../web/shar
 2. **Paired contrast rule:** Always pair `accent` + `on-accent`, `danger` + `on-accent`, `accent-soft` + `accent-ink`, `warning-soft` + `warning`, `danger-soft` + `danger`, `success-soft` + `success`, `chip` + `ink`/`ink-muted`, and `ink` + `canvas`/`surface`/`sunken`/`raised`.
 3. **Static lint (`loftbox-guard/no-raw-colors`):** Bans raw `#hex`, `rgb()`, `hsl()`, and `oklch()` strings outside `web/shared/src/theme/`. Per `PRODUCT.md` §13.3, this rule will also cover CSS files, Tailwind default palette classes, and arbitrary values.
 4. **Control-edge contrast:** `line-strong` and `line-focus` MUST reach 3:1 against every layer background defined above (`canvas`, `surface`, `sunken`, `raised`, `chip`, `hover`, `pressed`) in both modes, and `line-focus` MUST stay at least one visible step stronger than `line-strong` on `raised`. `line` stays a structural hairline and is exempt. [web/workspace/test/theme.test.ts](../../web/workspace/test/theme.test.ts) reads the values out of `theme.css`, converts them, and pins all three claims.
+5. **Motion stays in the theme:** every governed class above takes its duration and curve from a `--motion-*` token, uses `var(--color-*)` tokens only, and keeps its reduced-motion fallback in the same file. [web/workspace/test/primitives.test.tsx](../../web/workspace/test/primitives.test.tsx) reads `theme.css`, asserts each class and keyframe, asserts each one stops under `prefers-reduced-motion: reduce`, and asserts the governed block carries no raw colour value.

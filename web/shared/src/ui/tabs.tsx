@@ -1,11 +1,18 @@
-import { Tabs as BaseTabs, TabsList, TabsPanel, TabsTab, TabsTabIcon } from "@ui-sdk/solid/tabs"
+import { Tabs as BaseTabs, TabsIndicator, TabsList, TabsPanel, TabsTab, TabsTabIcon } from "@ui-sdk/solid/tabs"
 import type { JSX } from "@solidjs/web"
 import { For, Show } from "solid-js"
 import { cls } from "./cls.tsx"
 import { Icon, type IconName } from "./icon.tsx"
 
+export const tabIndicatorClass =
+  "ui-tab-indicator pointer-events-none absolute bottom-0 h-0.5 rounded-full bg-ink motion-reduce:transition-none"
+
 export const underlineTabClass =
-  "relative inline-flex h-full items-center gap-1 text-[13px] font-medium text-ink-muted transition-colors hover:text-ink data-selected:text-ink after:absolute after:inset-x-0 after:bottom-0 after:h-0.5 after:rounded-full after:bg-transparent after:transition-colors data-selected:after:bg-ink motion-reduce:transition-none"
+  "relative inline-flex h-full items-center gap-1 text-[13px] font-medium text-ink-muted transition-colors hover:text-ink data-selected:text-ink motion-reduce:transition-none"
+
+export function SlidingTabIndicator() {
+  return <TabsIndicator class={tabIndicatorClass} />
+}
 
 export type TabItem = {
   readonly value: string
@@ -32,7 +39,7 @@ export function PaneTabs(props: {
       class={cls("flex min-h-0 flex-col", props.class)}
     >
       <div class="flex h-12 shrink-0 items-center gap-2 border-b border-line px-3">
-        <TabsList aria-label={props.label} class="flex h-full items-center gap-5">
+        <TabsList aria-label={props.label} class="relative flex h-full items-center gap-5">
           <For each={props.items}>
             {(item) => (
               <TabsTab value={item.value} class={underlineTabClass}>
@@ -47,6 +54,7 @@ export function PaneTabs(props: {
               </TabsTab>
             )}
           </For>
+          <SlidingTabIndicator />
         </TabsList>
         <div class="ms-auto flex items-center gap-1">{props.actions}</div>
       </div>

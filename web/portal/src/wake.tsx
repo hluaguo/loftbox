@@ -72,7 +72,7 @@ export function Wake(props: { navigate: (url: string) => void; api?: PortalApi }
           fallback={
             <p class="flex items-center gap-2 text-sm text-ink-muted">
               <Spinner class="size-4" />
-              {label()}
+              <span class="ui-shimmer-text">{label()}</span>
             </p>
           }
         >

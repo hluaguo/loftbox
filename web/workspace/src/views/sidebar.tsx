@@ -180,7 +180,7 @@ function SettledSection(props: { sessions: readonly SessionSummary[]; row: (sess
           />
           Settled ({props.sessions.length})
         </CollapsibleTrigger>
-        <CollapsiblePanel>
+        <CollapsiblePanel class="ui-collapsible-panel">
           <TaskList sessions={props.sessions} row={props.row} />
         </CollapsiblePanel>
       </Collapsible>
@@ -216,7 +216,7 @@ function WorkspaceFooter(props: { status: WorkspaceStatus | null; phase: Connect
         </Switch>
         <span class="truncate">{label()}</span>
         </PopoverTrigger>
-        <PopoverContent side="top" align="start" sideOffset={6} class="w-72 rounded-xl border border-line bg-raised p-4 text-ink shadow-pop">
+        <PopoverContent side="top" align="start" sideOffset={6} class="ui-popover-motion w-72 rounded-xl border border-line bg-raised p-4 text-ink shadow-pop">
           <PopoverTitle class="text-sm font-semibold">Your workspace</PopoverTitle>
           <Show
             when={props.status}

@@ -123,7 +123,7 @@ function CopyButton(props: { value: string }) {
     }
   }
   return (
-    <Button size="xs" variant="ghost" onClick={() => void copy()}>
+    <Button size="xs" variant="ghost" class={copied() ? "ui-icon-pop" : undefined} onClick={() => void copy()}>
       {copied() ? "Copied" : failed() ? "Couldn't copy" : "Copy"}
     </Button>
   )

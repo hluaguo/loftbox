@@ -39,7 +39,7 @@ export function ErrorNotice(props: {
 }) {
   const [open, setOpen] = createSignal(false)
   return (
-    <div role="alert" class={cls("flex items-start gap-2.5 rounded-xl border border-line bg-raised p-3", props.class)}>
+    <div role="alert" class={cls("ui-enter flex items-start gap-2.5 rounded-xl border border-line bg-raised p-3", props.class)}>
       <Icon name="alert" class="mt-0.5 text-danger" />
       <div class="min-w-0 flex-1">
         <div class="text-[13px]/5 break-words text-ink">{props.message}</div>
@@ -56,7 +56,7 @@ export function ErrorNotice(props: {
                     <Icon name="chevronRight" class={cls("size-3.5 transition-transform duration-150 motion-reduce:transition-none", open() && "rotate-90")} />
                     {open() ? "Hide details" : "Details"}
                   </CollapsibleTrigger>
-                  <CollapsiblePanel class="w-full basis-full pt-1">
+                  <CollapsiblePanel class="ui-collapsible-panel w-full basis-full pt-1">
                     <pre class="max-h-40 overflow-auto rounded-lg border border-line bg-sunken px-3 py-2 font-mono text-xs/5 whitespace-pre-wrap text-ink-muted">
                       {details()}
                     </pre>

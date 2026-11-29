@@ -60,3 +60,12 @@ test.each([
   expect(await screen.findByText(sentence)).toBeTruthy()
   expect(await screen.findByRole("link", { name: /corp/i })).toBeTruthy()
 })
+
+test("a provider row eases its hover fill instead of snapping", async () => {
+  const api = createPortalApi(async () => json([{ name: "corp", preset: "generic" }]))
+  render(() => <App path="/" query="" api={api} />)
+  const row = await screen.findByRole("link", { name: /corp/i })
+  const rowClasses = (row.getAttribute("class") ?? "").split(/\s+/)
+  expect(rowClasses).toContain("transition-colors")
+  expect(rowClasses).toContain("motion-reduce:transition-none")
+})

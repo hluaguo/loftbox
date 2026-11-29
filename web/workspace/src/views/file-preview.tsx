@@ -225,7 +225,7 @@ function PreviewPanel(props: PreviewProps) {
           />
         </Show>
         <Show when={readable()}>
-          <Button size="xs" variant="ghost" icon={copied() ? "check" : copyFailed() ? "alert" : "copy"} onClick={copy}>
+          <Button size="xs" variant="ghost" icon={copied() ? "check" : copyFailed() ? "alert" : "copy"} class={copied() ? "ui-icon-pop" : undefined} onClick={copy}>
             {copied() ? "Copied" : copyFailed() ? "Couldn't copy" : "Copy"}
           </Button>
         </Show>

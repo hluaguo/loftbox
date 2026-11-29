@@ -35,7 +35,7 @@ export function Shell(props: {
   onNavigate: (page: Page) => void
   children: JSX.Element
 }) {
-  const row = "flex h-8 items-center gap-2 rounded-lg px-2 text-[13px] font-medium"
+  const row = "flex h-8 items-center gap-2 rounded-lg px-2 text-[13px] font-medium transition-colors motion-reduce:transition-none"
   return (
     <div class="flex min-h-dvh bg-surface">
       <aside class="flex w-64 shrink-0 flex-col border-r border-line bg-sunken">

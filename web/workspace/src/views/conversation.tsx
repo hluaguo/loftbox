@@ -240,7 +240,7 @@ export function UserMessage(props: { item: Extract<TimelineItem, { kind: "user" 
         >
           <Show when={skillName(props.item.text)}>
             {(name) => (
-              <span class="me-1.5 inline-flex items-center gap-1 rounded-full bg-accent-soft px-2 align-[1px] text-xs font-medium text-accent">
+              <span class="me-1.5 inline-flex items-center gap-1 rounded-full bg-accent-soft px-2 align-[1px] text-xs font-medium text-accent-ink">
                 <Icon name="book" class="size-3" />
                 {skillTitle(name())}
               </span>
@@ -294,7 +294,7 @@ function Deliverables(props: { paths: readonly string[]; partial: boolean; onOpe
                   href={files.downloadUrl(path)}
                   download={fileName(path)}
                   aria-label={`Download ${path}`}
-                  class="ui-button-frame ui-btn-ghost grid size-7 shrink-0 place-items-center rounded-full opacity-0 group-hover:opacity-100 focus-visible:opacity-100"
+                  class="ui-button-frame ui-btn-ghost grid size-7 shrink-0 place-items-center rounded-full opacity-0 group-hover:opacity-100 focus-visible:opacity-100 [@media(hover:none)]:opacity-100"
                 >
                   <Icon name="download" />
                 </a>
@@ -418,7 +418,7 @@ export function PermissionCard(props: {
           </div>
         }
       >
-        <section aria-label="Approval needed" class="flex flex-col gap-3 rounded-xl border border-line-strong bg-raised p-4">
+        <section aria-label="Approval needed" class="ui-hairline-beam ui-enter flex flex-col gap-3 rounded-xl border border-line-strong bg-raised p-4">
           <div class="flex items-start gap-3">
             <span class="grid size-8 shrink-0 place-items-center rounded-lg bg-accent-soft text-accent-ink">
               <Icon name="hand" />
@@ -521,6 +521,7 @@ function ReplyActions(props: { text: string }) {
         icon={copied() ? "check" : "copy"}
         label={copied() ? "Copied" : "Copy reply"}
         size="xs"
+        class={copied() ? "ui-icon-pop" : undefined}
         onClick={() => void copy()}
       />
       <LiveStatus message={note()} />
@@ -711,7 +712,7 @@ function PlanPill(props: { entries: readonly PlanEntry[]; expired: boolean }) {
           )}
         />
       </CollapsibleTrigger>
-      <CollapsiblePanel>
+      <CollapsiblePanel class="ui-collapsible-panel">
         <ol class="flex flex-col gap-1.5 px-3 pt-0.5 pb-2.5">
           <For each={props.entries}>
             {(entry) => (
@@ -744,7 +745,7 @@ function QueuePanel(props: {
   onSendNow: (key: string) => void
 }) {
   return (
-    <section aria-label="Queued messages" class="flex flex-col rounded-xl border border-line bg-raised p-1">
+    <section aria-label="Queued messages" class="ui-enter flex flex-col rounded-xl border border-line bg-raised p-1">
       <p class="px-2.5 pt-1 pb-0.5 text-xs text-ink-subtle">
         {props.running ? `Sends when ${props.agent} finishes` : "Not sent yet"}
       </p>
@@ -889,12 +890,16 @@ export function Composer(props: {
     <FileInput aria-label="Attach files" multiple value={[]} onValueChange={(picked) => attach(picked)}>
       <FileInputDropzone
         pasteTarget={() => textarea()}
-        class="block rounded-xl border border-line-strong bg-raised transition-colors focus-within:border-line-focus data-dragging:border-accent motion-reduce:transition-none"
+        class="group/drop relative block rounded-xl border border-line-strong bg-raised transition-colors focus-within:border-line-focus data-dragging:border-accent data-dragging:bg-accent-soft motion-reduce:transition-none"
       >
+        <span
+          aria-hidden="true"
+          class="ui-hairline-beam pointer-events-none invisible absolute inset-0 rounded-xl group-data-dragging/drop:visible"
+        />
         <Show when={skill()}>
           {(command) => (
             <div class="flex items-center gap-1.5 px-3 pt-3">
-              <span class="inline-flex h-7 items-center gap-1.5 rounded-full bg-accent-soft ps-2.5 pe-1 text-xs font-medium text-accent">
+              <span class="inline-flex h-7 items-center gap-1.5 rounded-full bg-accent-soft ps-2.5 pe-1 text-xs font-medium text-accent-ink">
                 <Icon name="book" class="size-3.5" />
                 {skillTitle(command().name)}
                 <IconButton
@@ -1029,7 +1034,7 @@ export function Composer(props: {
 
 function TakeoverBanner(props: { agent: string; onHandBack: () => void }) {
   return (
-    <section aria-label="Desktop control" class="flex items-center gap-3 rounded-xl border border-line bg-warning-soft px-3 py-2">
+    <section aria-label="Desktop control" class="ui-enter flex items-center gap-3 rounded-xl border border-line bg-warning-soft px-3 py-2">
       <span class="grid size-7 shrink-0 place-items-center rounded-full bg-raised text-warning">
         <Icon name="hand" class="size-3.5" />
       </span>
@@ -1187,7 +1192,7 @@ export function Conversation(props: {
           </div>
         </div>
         <Show when={findOpen()}>
-          <div class="absolute end-3 top-2 z-10 flex items-center gap-2 rounded-xl border border-line bg-raised px-2 py-1 shadow-pop">
+          <div class="ui-enter absolute end-3 top-2 z-10 flex items-center gap-2 rounded-xl border border-line bg-raised px-2 py-1 shadow-pop">
             <Icon name="search" class="size-3.5 text-ink-subtle" />
             <Input
               ref={(element: HTMLInputElement) => {
@@ -1220,7 +1225,7 @@ export function Conversation(props: {
           </div>
         </Show>
         <Show when={!stick.pinned()}>
-          <div class="pointer-events-none absolute inset-x-0 bottom-3 flex justify-center">
+          <div class="ui-enter pointer-events-none absolute inset-x-0 bottom-3 flex justify-center">
             <Button size="sm" variant="secondary" icon="arrowDown" class="pointer-events-auto" onClick={() => stick.toBottom()}>
               Jump to latest
             </Button>
@@ -1228,7 +1233,7 @@ export function Conversation(props: {
         </Show>
         <Show when={cited()}>
           {(text) => (
-            <div class="pointer-events-none absolute inset-x-0 bottom-3 z-10 flex justify-center">
+            <div class="ui-enter pointer-events-none absolute inset-x-0 bottom-3 z-10 flex justify-center">
               <BaseButton
                 onMouseDown={(event: MouseEvent) => event.preventDefault()}
                 onClick={() => cite(text())}
@@ -1328,8 +1333,8 @@ export function Welcome(props: {
         <div class="group/sug -mt-2 flex flex-col items-start gap-px">
           <ul aria-label="Suggestions" class="flex w-full flex-col items-start gap-px">
             <For each={batch()}>
-              {(suggestion) => (
-                <li class="max-w-full">
+              {(suggestion, index) => (
+                <li class="ui-enter max-w-full" style={{ "animation-delay": `${index() * 30}ms` }}>
                   <BaseButton
                     onClick={() => {
                       setPreview(null)
@@ -1351,7 +1356,7 @@ export function Welcome(props: {
             size="xs"
             variant="ghost"
             icon="shuffle"
-            class="ms-1.5 opacity-0 group-hover/sug:opacity-100 focus-visible:opacity-100"
+            class="ms-1.5 opacity-0 group-hover/sug:opacity-100 focus-visible:opacity-100 [@media(hover:none)]:opacity-100"
             onClick={() => setOffset((offset() + BATCH) % SUGGESTIONS.length)}
           >
             Show other ideas

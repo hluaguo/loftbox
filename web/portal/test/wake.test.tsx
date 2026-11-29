@@ -74,3 +74,20 @@ test("a wake failure says so once and offers Try again", async () => {
   await waitFor(() => expect(navigated).toEqual(["/"]))
   expect(wakes).toBe(2)
 })
+
+test("the waking line shimmers calmly while the workspace starts", async () => {
+  const api = createPortalApi(async (url) =>
+    url === "/api/wake" ? json({ state: "queued" }) : json({ state: "starting" }),
+  )
+  render(() => (
+    <App
+      path="/wake"
+      api={api}
+      navigate={() => {
+        throw new Error("should not navigate")
+      }}
+    />
+  ))
+  const line = await screen.findByText("Starting your workspace…")
+  expect((line.getAttribute("class") ?? "").split(/\s+/)).toContain("ui-shimmer-text")
+})

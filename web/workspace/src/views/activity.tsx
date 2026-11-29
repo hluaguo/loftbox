@@ -171,7 +171,7 @@ function ExpandableRow(props: { label: string; head: JSX.Element; children: JSX.
           <Icon name="chevronRight" class="size-3 transition-transform duration-150 group-data-open/item:rotate-90 motion-reduce:transition-none" />
         </span>
       </CollapsibleTrigger>
-      <CollapsiblePanel>{props.children}</CollapsiblePanel>
+      <CollapsiblePanel class="ui-collapsible-panel">{props.children}</CollapsiblePanel>
     </Collapsible>
   )
 }
@@ -281,9 +281,9 @@ export function workSpan(items: readonly WorkItem[], startedAt: number): number 
 function LiveElapsed(props: { startedAt: number; waiting?: boolean }) {
   const now = useNow(1000)
   return (
-    <>
+    <span class={cls(!props.waiting && "ui-shimmer-text")}>
       {props.waiting ? "Waiting for you…" : "Working…"} {formatDuration(Math.max(0, now() - props.startedAt))}
-    </>
+    </span>
   )
 }
 

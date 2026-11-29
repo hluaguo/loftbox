@@ -26,13 +26,13 @@ export function ActionMenu(props: {
       <MenuContent
         sideOffset={6}
         align="start"
-        class="min-w-56 rounded-xl border border-line bg-raised p-1 text-ink shadow-pop transition-[opacity,scale] duration-100 data-starting-style:scale-98 data-starting-style:opacity-0 data-ending-style:opacity-0 motion-reduce:transition-none"
+        class="ui-popover-motion min-w-56 rounded-xl border border-line bg-raised p-1 text-ink shadow-pop"
       >
         <For each={props.items}>
           {(item) => (
             <MenuItem
               value={item.value}
-              class="flex cursor-default items-start gap-2.5 rounded-lg px-2.5 py-1.5 text-[13px]/5 data-highlighted:bg-hover"
+              class="flex cursor-default items-start gap-2 rounded-lg px-2 py-1 text-[13px]/5 data-highlighted:bg-hover"
             >
               <Show when={item.icon}>{(name) => <Icon name={name()} class="mt-0.5 text-ink-muted" />}</Show>
               <span class="flex min-w-0 flex-col">

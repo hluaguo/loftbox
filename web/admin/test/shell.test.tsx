@@ -121,3 +121,13 @@ test("each admin page has exactly one heading, which names the page", async () =
   expect(headings.map((heading) => heading.tagName)).toEqual(["H1"])
   expect(headings[0]?.textContent).toBe("Tenants")
 })
+
+test("the rail rows ease their hover fill instead of snapping", async () => {
+  const server = shellServer()
+  render(() => <App api={server.api} />)
+  await screen.findByText("No tenants have signed in yet.")
+  const row = within(nav()).getByRole("link", { name: "Models & budgets" })
+  const rowClasses = (row.getAttribute("class") ?? "").split(/\s+/)
+  expect(rowClasses).toContain("transition-colors")
+  expect(rowClasses).toContain("motion-reduce:transition-none")
+})

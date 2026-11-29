@@ -271,6 +271,10 @@ function underlines(element: Element): readonly string[] {
     .toSorted()
 }
 
+function indicators(element: Element): readonly Element[] {
+  return [...element.querySelectorAll('[data-slot="tabs-indicator"]')]
+}
+
 test("the strip scrolls the selected tab into view, caps tab width and keeps its own scrollbar", async () => {
   const scrolled: Element[] = []
   const original = Element.prototype.scrollIntoView
@@ -298,8 +302,9 @@ test("the strip scrolls the selected tab into view, caps tab width and keeps its
     ))
     const strip = screen.getByRole("tablist", { name: "Open in this task" })
     await waitFor(() => expect(scrolled).toContain(within(strip).getByRole("tab", { name: /letter\.txt/ })))
-    expect(classes(strip)).toContain("overflow-x-auto")
-    expect(classes(strip).some((token) => token.includes("scrollbar-width:none"))).toBe(true)
+    const scroller = strip.parentElement
+    expect(classes(scroller)).toContain("overflow-x-auto")
+    expect(classes(scroller).some((token) => token.includes("scrollbar-width:none"))).toBe(true)
     for (const tab of within(strip).getAllByRole("tab")) expect(classes(tab)).toContain("max-w-40")
 
     scrolled.length = 0
@@ -332,7 +337,11 @@ test("the task and pane tabs share one underline implementation", async () => {
     </LoftdContext>
   ))
   const taskTab = screen.getByRole("tab", { name: /Q3 sales summary/ })
-  const taskUnderline = underlines(taskTab)
+  expect(underlines(taskTab)).toEqual([])
+  const taskList = screen.getByRole("tablist", { name: "Open in this task" })
+  expect(classes(taskList)).toContain("relative")
+  const [taskIndicator] = indicators(taskList)
+  expect(indicators(taskList).length).toBe(1)
   cleanup()
 
   const { PaneTabs } = await import("@loftbox/shared/ui/tabs")
@@ -345,5 +354,15 @@ test("the task and pane tabs share one underline implementation", async () => {
     />
   ))
   const paneTab = screen.getByRole("tab", { name: "Desktop" })
-  expect(taskUnderline).toEqual(underlines(paneTab))
+  expect(underlines(paneTab)).toEqual([])
+  const paneList = screen.getByRole("tablist", { name: "Workspace" })
+  expect(classes(paneList)).toContain("relative")
+  const [paneIndicator] = indicators(paneList)
+  expect(indicators(paneList).length).toBe(1)
+  expect(classes(paneIndicator)).toEqual(classes(taskIndicator))
+  expect(classes(paneIndicator)).toContain("ui-tab-indicator")
+  expect(classes(paneIndicator)).toContain("bg-ink")
+  expect(classes(paneIndicator)).toContain("h-0.5")
+  expect(classes(paneIndicator)).toContain("rounded-full")
+  expect(classes(paneIndicator)).toContain("motion-reduce:transition-none")
 })
