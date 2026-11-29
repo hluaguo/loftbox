@@ -8,7 +8,7 @@
 |---|---|---|
 | `loft-setup` | root | reads `/etc/loft`, renders env files, writes `/etc/hosts`, creates workspace dirs |
 | `loftd` | `loftd` | inbound listener, workspace UI, ACP client, files, desktop and terminal WebSockets, Cua gate |
-| `loft-desktop` | `computer` | `Xvnc -nolisten tcp`, openbox, Chromium; one viewer at a time, replaced by the next `/desktop/ws` |
+| `loft-desktop` | `computer` | `Xvnc -nolisten tcp`, openbox, Chromium |
 | `loft-computer-cua` | `computer` | `cua-computer-server` on `127.0.0.1:8000` |
 | `loft-agent-<name>.socket` → `loft-agent-<name>@.service` | `agent-<name>` | one agent process per `loftd` connection |
 | `loft-terminal.socket` → `loft-terminal@.service` | `loft` | `loftd pty` for `/terminal/ws` |
@@ -89,3 +89,4 @@ The gate is the only consumer Cua allows. `nix/modules/guest/default.nix` builds
 - systemd `path = [...]` replaces `PATH`: tools an agent's shell needs belong in every agent and terminal unit, not only in `environment.systemPackages`.
 - Agent and terminal sockets disable `DefaultDependencies`, or they cycle with `loft-setup` through `sockets.target` (asserted).
 - `/status`'s `lastInput` folds ACP, terminal and VNC input from one shared `Control`; the portal's idle sweep is driven by it.
+- Xvnc blacklists its peer after five connections that never authenticate (`BlacklistThreshold`, a 10 s timeout that doubles on every re-block) and answers them with the 3.3-style security type `0` and `Too many security failures`. Over a unix socket the peer is the socket path, which every viewer shares, so one probe connection per `/status` refused every later viewer, the controller included, while the viewer that was already connected kept its pixels; each refused connection also left `Xvnc` spinning on `XserverDesktop::handleSocketEvent: Invalid Socket`. `desktop.running` is therefore `addr.SocketExists` on the socket, and `loftd` dials it only to serve a viewer.

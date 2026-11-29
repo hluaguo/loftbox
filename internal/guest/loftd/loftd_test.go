@@ -53,12 +53,26 @@ type fakeVNC struct {
 	received [][]byte
 	shared   []byte
 	client   string
+	accepts  int
+	refusal  string
 }
 
 func (v *fakeVNC) sessions() int {
 	v.mu.Lock()
 	defer v.mu.Unlock()
 	return len(v.shared)
+}
+
+func (v *fakeVNC) accepted() int {
+	v.mu.Lock()
+	defer v.mu.Unlock()
+	return v.accepts
+}
+
+func (v *fakeVNC) refuse(reason string) {
+	v.mu.Lock()
+	defer v.mu.Unlock()
+	v.refusal = reason
 }
 
 func (v *fakeVNC) clientVersion() string {
@@ -107,6 +121,9 @@ func (v *fakeVNC) serve() {
 		if err != nil {
 			return
 		}
+		v.mu.Lock()
+		v.accepts++
+		v.mu.Unlock()
 		go v.handle(conn)
 	}
 }
@@ -114,6 +131,13 @@ func (v *fakeVNC) serve() {
 func (v *fakeVNC) handle(conn net.Conn) {
 	defer conn.Close()
 	r := bufio.NewReader(conn)
+	v.mu.Lock()
+	refusal := v.refusal
+	v.mu.Unlock()
+	if refusal != "" {
+		v.refuseConnection(conn, refusal)
+		return
+	}
 	conn.Write([]byte(v.version))
 	ver := make([]byte, 12)
 	if _, err := io.ReadFull(r, ver); err != nil {
@@ -152,6 +176,20 @@ func (v *fakeVNC) handle(conn net.Conn) {
 			return
 		}
 	}
+}
+
+func (v *fakeVNC) refuseConnection(conn net.Conn, reason string) {
+	if v.version == rfb33 {
+		conn.Write([]byte(rfb33))
+		conn.Write([]byte{0, 0, 0, 0})
+	} else {
+		conn.Write([]byte(rfb38))
+		conn.Write([]byte{0})
+	}
+	size := make([]byte, 4)
+	binary.BigEndian.PutUint32(size, uint32(len(reason)))
+	conn.Write(append(size, reason...))
+	_, _ = io.Copy(io.Discard, conn)
 }
 
 func (v *fakeVNC) bytes() []byte {

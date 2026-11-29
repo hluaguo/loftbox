@@ -11,17 +11,37 @@ import (
 	"net"
 	"net/http"
 	"strconv"
-	"sync"
+	"strings"
 	"time"
 
 	"github.com/coder/websocket"
 
+	"loftbox/internal/shared/addr"
 	"loftbox/internal/shared/clock"
 )
 
 var errUnknownMessage = errors.New("unknown RFB client message")
 
 const rfbSecurityNone = 1
+
+func readRefusal(r *bufio.Reader) error {
+	raw := make([]byte, 4)
+	if _, err := io.ReadFull(r, raw); err != nil {
+		return fmt.Errorf("refusal reason: %w", err)
+	}
+	n := binary.BigEndian.Uint32(raw)
+	if n > 512 {
+		return fmt.Errorf("desktop refused the connection (%d-byte reason)", n)
+	}
+	text := make([]byte, n)
+	if _, err := io.ReadFull(r, text); err != nil {
+		return fmt.Errorf("refusal reason: %w", err)
+	}
+	if n == 0 {
+		return errors.New("desktop refused the connection")
+	}
+	return fmt.Errorf("desktop refused the connection: %s", strings.ToValidUTF8(string(text), "?"))
+}
 
 type rfbVersion int
 
@@ -109,7 +129,7 @@ func handshakeSecurityTypes(client *bufio.Reader, clientOut io.Writer, server *b
 		return err
 	}
 	if n == 0 {
-		return errors.New("server refused the connection")
+		return readRefusal(server)
 	}
 	choice, err := client.ReadByte()
 	if err != nil {
@@ -141,7 +161,9 @@ func handshakeSecurityType(client *bufio.Reader, clientOut io.Writer, server *bu
 	if _, err := clientOut.Write(raw); err != nil {
 		return err
 	}
-	if typ := binary.BigEndian.Uint32(raw); typ != rfbSecurityNone {
+	if typ := binary.BigEndian.Uint32(raw); typ == 0 {
+		return readRefusal(server)
+	} else if typ != rfbSecurityNone {
 		return fmt.Errorf("security type %d: only None runs over the guest socket", typ)
 	}
 	return forwardClientInit(client, serverOut)
@@ -262,10 +284,6 @@ type Desktop struct {
 	Socket  string
 	Control *Control
 	Clock   clock.Clock
-
-	mu     sync.Mutex
-	viewer *websocket.Conn
-	done   chan struct{}
 }
 
 const (
@@ -273,14 +291,8 @@ const (
 	controlPongWait  = 10 * time.Second
 )
 
-func (d *Desktop) Running(ctx context.Context) bool {
-	var dialer net.Dialer
-	conn, err := dialer.DialContext(ctx, "unix", d.Socket)
-	if err != nil {
-		return false
-	}
-	conn.Close()
-	return true
+func (d *Desktop) Running() bool {
+	return addr.SocketExists(d.Socket)
 }
 
 func (d *Desktop) ServeWS(w http.ResponseWriter, r *http.Request) {
@@ -300,10 +312,6 @@ func (d *Desktop) ServeWS(w http.ResponseWriter, r *http.Request) {
 		}
 		defer release()
 		go d.watch(ctx, cancel, ws)
-	}
-	if !d.takeOver(ctx, ws) {
-		ws.Close(websocket.StatusTryAgainLater, "the previous viewer is still closing")
-		return
 	}
 	var dialer net.Dialer
 	vnc, err := dialer.DialContext(ctx, "unix", d.Socket)
@@ -328,40 +336,13 @@ func (d *Desktop) ServeWS(w http.ResponseWriter, r *http.Request) {
 	_ = f.messages(clientR, vnc)
 }
 
-func (d *Desktop) takeOver(ctx context.Context, ws *websocket.Conn) bool {
-	done := make(chan struct{})
-	d.mu.Lock()
-	previous, previousDone := d.viewer, d.done
-	d.viewer, d.done = ws, done
-	d.mu.Unlock()
-	go func() {
-		<-ctx.Done()
-		d.mu.Lock()
-		if d.viewer == ws {
-			d.viewer, d.done = nil, nil
-		}
-		d.mu.Unlock()
-		close(done)
-	}()
-	if previous == nil {
-		return true
-	}
-	_ = previous.Close(websocket.StatusGoingAway, "replaced by a newer viewer")
-	select {
-	case <-previousDone:
-		return true
-	case <-ctx.Done():
-		return false
-	}
-}
-
 func reason(err error) string {
 	const limit = 100
 	text := "handshake refused: " + err.Error()
-	if len(text) <= limit {
-		return text
+	if len(text) > limit {
+		text = text[:limit]
 	}
-	return text[:limit]
+	return strings.ToValidUTF8(text, "?")
 }
 
 func (d *Desktop) watch(ctx context.Context, cancel context.CancelFunc, ws *websocket.Conn) {
