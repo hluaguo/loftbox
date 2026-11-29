@@ -19,6 +19,10 @@ const modes: readonly { readonly value: SignInMode; readonly label: string }[] =
   { value: "user", label: "user" },
 ]
 
+function signInMeaning(mode: SignInMode): string {
+  return mode === "gateway" ? "The workspace pays with its own key." : "Each person signs in with their own account."
+}
+
 function SignInControl(props: {
   agent: AgentRow
   disabled: boolean
@@ -186,6 +190,7 @@ export function AgentsPage(props: { api: AdminApi }) {
             disabled={saving() === agent.name}
             onChange={(mode) => void saveSignIn(agent, mode)}
           />
+          <span class="mt-1 block text-xs text-ink-muted">{signInMeaning(agent.policy.signIn)}</span>
           <Show when={rowError()}>
             {(error) => (
               <Show when={error().name === agent.name}>
@@ -236,7 +241,7 @@ export function AgentsPage(props: { api: AdminApi }) {
                   <div class="min-w-0 flex-1">
                     <DrawerTitle class="truncate text-base font-semibold text-ink">{agent().label}</DrawerTitle>
                     <div class="truncate text-xs text-ink-subtle">
-                      {tenancyLabel(agent().policy.tenants)} · sign-in {agent().policy.signIn}
+                      {tenancyLabel(agent().policy.tenants)} · sign-in {agent().policy.signIn} · {signInMeaning(agent().policy.signIn)}
                     </div>
                   </div>
                   <DrawerClose

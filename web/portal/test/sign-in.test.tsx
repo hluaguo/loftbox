@@ -10,6 +10,16 @@ function json(body: unknown, status = 200): Response {
   })
 }
 
+test("a non-admin is told to reach their admin and offered the way back", async () => {
+  const api = createPortalApi(async () => json([]))
+  const opened: string[] = []
+  render(() => <App path="/admin/denied" query="" api={api} navigate={(url) => opened.push(url)} />)
+  expect(screen.getByText("This page is for workspace admins.")).toBeTruthy()
+  expect(screen.getByText("Please reach out to your admin if you need access.")).toBeTruthy()
+  screen.getByRole("button", { name: "Open your workspace" }).click()
+  expect(opened).toEqual(["/"])
+})
+
 test("lists every configured provider with its preset", async () => {
   const api = createPortalApi(async () =>
     json([

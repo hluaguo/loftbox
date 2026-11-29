@@ -761,8 +761,12 @@ func TestSuspendAndAdminAPI(t *testing.T) {
 	if resp, _ := admin.get("http://loft.test/admin/"); resp.StatusCode != 200 {
 		t.Fatalf("admin page: %d", resp.StatusCode)
 	}
-	if resp, _ := user.get("http://loft.test/admin/"); resp.StatusCode != http.StatusForbidden {
-		t.Fatalf("admin page for a user: %d", resp.StatusCode)
+	resp, _ = user.get("http://loft.test/admin/")
+	if resp.StatusCode != http.StatusFound || resp.Header.Get("Location") != "/admin/denied" {
+		t.Fatalf("admin page for a user: %d %q, want a redirect to /admin/denied", resp.StatusCode, resp.Header.Get("Location"))
+	}
+	if resp, body := user.get("http://loft.test/admin/denied"); resp.StatusCode != 200 || !strings.Contains(body, "portal") {
+		t.Fatalf("the denial page for a user: %d %s", resp.StatusCode, body)
 	}
 	if resp, body := admin.do(http.MethodDelete, "http://loft.test/api/admin/tenants/"+string(bob), "Origin", "http://loft.test"); resp.StatusCode != http.StatusNoContent {
 		t.Fatalf("delete: %d %s", resp.StatusCode, body)

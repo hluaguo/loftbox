@@ -242,6 +242,7 @@ func (s *Server) Handler() http.Handler {
 	portal.HandleFunc("GET /admin/", s.adminPage)
 	portal.HandleFunc("GET /admin", func(w http.ResponseWriter, r *http.Request) { http.Redirect(w, r, "/admin/", http.StatusFound) })
 	portal.HandleFunc("GET /wake", s.app("portal"))
+	portal.HandleFunc("GET /admin/denied", s.app("portal"))
 	portal.HandleFunc("GET /assets/", s.assets)
 	portal.HandleFunc("GET /{$}", s.home)
 
@@ -656,7 +657,7 @@ func (s *Server) adminPage(w http.ResponseWriter, r *http.Request) {
 	case !ok:
 		http.Redirect(w, r, "/login", http.StatusFound)
 	case sess.Role != RoleAdmin:
-		http.Error(w, "admin only", http.StatusForbidden)
+		http.Redirect(w, r, "/admin/denied", http.StatusFound)
 	default:
 		s.app("admin")(w, r)
 	}
