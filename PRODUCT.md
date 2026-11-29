@@ -95,7 +95,7 @@ Provider wire formats are pi-ai's job: Loftbox writes no provider adapters, and 
 | `loftdev lint` | §13.1 |
 | `loftdev check` / `check host` | §14 |
 | `loftdev up` / `down` / `status` / `ssh <cmd>` | dev host VM lifecycle. `up` and `status` name the portal and workspace URLs, say how to sign in (`admin`, `alice`, `bob`, `carol` @ `loftbox.test`, password `loftbox`) and which `microvm@slot-*` slots are running, and print the `/etc/hosts` lines for the two origins when the host cannot resolve them. |
-| `loftdev web <app>` (planned) | Vite dev server for one `web/` app against a local backend and the stub provider |
+| `loftdev web <app>` | Vite dev server for one `web/` app on its real hostname at port 5173, with the backend paths proxied to the dev host VM |
 | `loftdev init` / `deploy` / `rollback` | deployment (§11) |
 | `loftdev secrets set <name>` | store a deployment secret (§11) |
 
