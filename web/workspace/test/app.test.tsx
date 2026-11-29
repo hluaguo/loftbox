@@ -117,6 +117,7 @@ test("terminal keeps output across tab switches and desktop toggles control", as
   screen.getByRole("button", { name: "Take control" }).click()
   expect(await screen.findByRole("button", { name: "Hand back to Loft" })).toBeTruthy()
   expect(frame.getAttribute("src")).toContain("control=1")
+  expect(screen.getAllByTitle("Workspace desktop").length).toBe(1)
 
   screen.getByRole("tab", { name: "Terminal" }).click()
   const terminalPanel = await screen.findByRole("tabpanel", { name: "Terminal" })
