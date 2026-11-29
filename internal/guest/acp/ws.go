@@ -7,6 +7,7 @@ import (
 	"errors"
 	"net/http"
 	"sync"
+	"time"
 
 	"github.com/coder/websocket"
 )
@@ -68,8 +69,9 @@ type wsServerMsg struct {
 	ID            string             `json:"id,omitempty"`
 	DefaultAgent  string             `json:"defaultAgent,omitempty"`
 	Agents        []AgentStatus      `json:"agents,omitempty"`
-	Sessions      []SessionSummary   `json:"sessions,omitempty"`
+	Sessions      *[]SessionSummary  `json:"sessions,omitempty"`
 	Session       *SessionMeta       `json:"session,omitempty"`
+	Summary       *SessionSummary    `json:"summary,omitempty"`
 	Pending       *PendingPermission `json:"pendingPermission,omitempty"`
 	ConfigOptions []json.RawMessage  `json:"configOptions,omitempty"`
 	Modes         json.RawMessage    `json:"modes,omitempty"`
@@ -77,8 +79,11 @@ type wsServerMsg struct {
 	Busy          *bool              `json:"busy,omitempty"`
 	Update        json.RawMessage    `json:"update,omitempty"`
 	RequestID     string             `json:"requestId,omitempty"`
+	Operation     string             `json:"operation,omitempty"`
+	ConfigID      string             `json:"configId,omitempty"`
 	ToolCall      json.RawMessage    `json:"toolCall,omitempty"`
 	Options       []PermissionOption `json:"options,omitempty"`
+	Outcome       *PermissionOutcome `json:"outcome,omitempty"`
 	Status        string             `json:"status,omitempty"`
 	StopReason    string             `json:"stopReason,omitempty"`
 	Error         string             `json:"error,omitempty"`
@@ -87,7 +92,10 @@ type wsServerMsg struct {
 	MethodID      string             `json:"methodId,omitempty"`
 	OK            *bool              `json:"ok,omitempty"`
 	URL           string             `json:"url,omitempty"`
+	Accepted      bool               `json:"accepted,omitempty"`
 	Code          string             `json:"code,omitempty"`
+	Replay        bool               `json:"replay,omitempty"`
+	At            string             `json:"at,omitempty"`
 }
 
 const (
@@ -114,15 +122,17 @@ func newSubscriber() *wsSubscriber {
 }
 
 func (m wsServerMsg) sizeBytes() int {
-	n := 128 + len(m.ID) + len(m.Message) + len(m.Error) + len(m.URL) + len(m.Code)
+	n := 128 + len(m.ID) + len(m.Message) + len(m.Error) + len(m.URL) + len(m.Code) + len(m.At) + len(m.Operation) + len(m.ConfigID) + len(m.RequestID)
 	n += len(m.Status) + len(m.StopReason) + len(m.Update) + len(m.ToolCall) + len(m.Modes) + len(m.Models)
 	for _, block := range m.ConfigOptions {
 		n += len(block)
 	}
-	for _, session := range m.Sessions {
-		n += 96 + len(session.ID) + len(session.Agent) + len(session.Title)
-		if session.PendingPermission != nil {
-			n += 48 + len(session.PendingPermission.RequestID) + len(session.PendingPermission.Title)
+	if m.Sessions != nil {
+		for _, session := range *m.Sessions {
+			n += 96 + len(session.ID) + len(session.Agent) + len(session.Title)
+			if session.PendingPermission != nil {
+				n += 48 + len(session.PendingPermission.RequestID) + len(session.PendingPermission.Title)
+			}
 		}
 	}
 	for _, option := range m.Options {
@@ -136,6 +146,15 @@ func (m wsServerMsg) sizeBytes() int {
 	}
 	if m.Session != nil {
 		n += 128 + len(m.Session.ID) + len(m.Session.Agent) + len(m.Session.Title)
+	}
+	if m.Summary != nil {
+		n += 96 + len(m.Summary.ID) + len(m.Summary.Agent) + len(m.Summary.Title)
+		if m.Summary.PendingPermission != nil {
+			n += len(m.Summary.PendingPermission.RequestID) + len(m.Summary.PendingPermission.Title)
+		}
+	}
+	if m.Outcome != nil {
+		n += len(m.Outcome.Outcome) + len(m.Outcome.OptionID)
 	}
 	if m.Pending != nil {
 		n += 48 + len(m.Pending.RequestID) + len(m.Pending.Title)
@@ -266,18 +285,21 @@ func (m *Manager) handleWSMessage(ctx context.Context, sub *wsSubscriber, req ws
 	sid := req.targetID()
 	switch req.Type {
 	case "sessions.list":
-		sessions, err := m.ListSessions()
+		m.mu.Lock()
+		sessions, err := m.listSessionsLocked()
 		if err != nil {
-			sub.enqueue(wsServerMsg{Type: "error", Message: err.Error()})
+			sub.enqueue(requestError(req, err))
+			m.mu.Unlock()
 			return
 		}
-		sub.enqueue(wsServerMsg{Type: "sessions", Sessions: sessions})
+		sub.enqueue(wsServerMsg{Type: "sessions", Sessions: &sessions, RequestID: req.RequestID})
+		m.mu.Unlock()
 
 	case "session.new":
 		m.touchInput()
 		snap, err := m.NewSession(ctx, req.Agent, req.Title)
 		if err != nil {
-			sub.enqueue(wsServerMsg{Type: "error", Message: err.Error()})
+			sub.enqueue(requestError(req, err))
 			return
 		}
 		m.mu.Lock()
@@ -287,7 +309,6 @@ func (m *Manager) handleWSMessage(ctx context.Context, sub *wsSubscriber, req ws
 		}
 		m.subscribers[snap.Meta.ID][sub] = struct{}{}
 		sub.attachedSession = snap.Meta.ID
-		m.mu.Unlock()
 
 		meta := snap.Meta
 		sub.enqueue(wsServerMsg{
@@ -298,12 +319,20 @@ func (m *Manager) handleWSMessage(ctx context.Context, sub *wsSubscriber, req ws
 			Modes:         snap.Modes,
 			Models:        snap.Models,
 			Busy:          boolPtr(false),
+			RequestID:     req.RequestID,
 		})
+		if ls := m.sessions[meta.ID]; ls != nil {
+			summary := m.summaryLocked(ls)
+			m.broadcastDetachedLocked(meta.ID, wsServerMsg{Type: "session.summary", ID: meta.ID, Summary: &summary})
+		}
+		m.mu.Unlock()
 
 	case "session.attach":
-		snap, err := m.AttachSession(sid, sub)
+		m.mu.Lock()
+		snap, err := m.attachSessionLocked(sid, sub)
 		if err != nil {
-			sub.enqueue(wsServerMsg{Type: "error", ID: sid, Message: err.Error()})
+			sub.enqueue(requestError(req, err))
+			m.mu.Unlock()
 			return
 		}
 		meta := snap.Meta
@@ -316,13 +345,27 @@ func (m *Manager) handleWSMessage(ctx context.Context, sub *wsSubscriber, req ws
 			Models:        snap.Models,
 			Busy:          boolPtr(snap.Busy),
 			Pending:       snap.Pending,
+			RequestID:     req.RequestID,
+			Replay:        true,
 		})
-		for _, upd := range snap.Updates {
-			sub.enqueue(wsServerMsg{
-				Type:   "update",
-				ID:     snap.Meta.ID,
-				Update: upd,
-			})
+		for _, event := range snap.Events {
+			msg := wsServerMsg{Type: "update", ID: meta.ID, Update: event.Update, Replay: true, At: event.At.Format(time.RFC3339Nano)}
+			if event.Status != "" {
+				msg.Type = "turn"
+				msg.Status = event.Status
+				msg.StopReason = event.StopReason
+				msg.Error = event.Error
+			} else if event.Permission != nil {
+				msg.Type = "permission"
+				msg.RequestID = event.Permission.RequestID
+				msg.ToolCall = event.Permission.ToolCall
+				msg.Options = event.Permission.Options
+			} else if event.Outcome != nil {
+				msg.Type = "permission.resolved"
+				msg.RequestID = event.RequestID
+				msg.Outcome = event.Outcome
+			}
+			sub.enqueue(msg)
 		}
 		for _, pp := range snap.PendingPerms {
 			sub.enqueue(wsServerMsg{
@@ -333,22 +376,24 @@ func (m *Manager) handleWSMessage(ctx context.Context, sub *wsSubscriber, req ws
 				Options:   pp.Options,
 			})
 		}
+		sub.enqueue(wsServerMsg{Type: "replay.done", ID: meta.ID, RequestID: req.RequestID})
+		m.mu.Unlock()
 
 	case "prompt":
 		m.touchInput()
 		blocks, err := parsePromptBlocks(req.Content, req.Prompt)
 		if err != nil {
-			sub.enqueue(wsServerMsg{Type: "error", ID: sid, Message: err.Error()})
+			sub.enqueue(requestError(req, err))
 			return
 		}
-		if err := m.StartPrompt(sid, blocks); err != nil {
-			sub.enqueue(wsServerMsg{Type: "error", ID: sid, Message: err.Error()})
+		if err := m.startPrompt(sid, blocks, req.RequestID); err != nil {
+			sub.enqueue(requestError(req, err))
 		}
 
 	case "cancel":
 		m.touchInput()
 		if err := m.Cancel(ctx, sid); err != nil {
-			sub.enqueue(wsServerMsg{Type: "error", ID: sid, Message: err.Error()})
+			sub.enqueue(requestError(req, err))
 		}
 
 	case "permission":
@@ -360,13 +405,15 @@ func (m *Manager) handleWSMessage(ctx context.Context, sub *wsSubscriber, req ws
 			outcome = PermissionOutcome{Outcome: "selected", OptionID: req.OptionID}
 		}
 		if err := m.ResolvePermission(sid, req.RequestID, outcome); err != nil {
-			sub.enqueue(wsServerMsg{Type: "error", ID: sid, Message: err.Error()})
+			sub.enqueue(requestError(req, err))
 		}
 
 	case "config":
 		m.touchInput()
-		if _, err := m.SetConfigOption(ctx, sid, req.ConfigID, req.Value); err != nil {
-			sub.enqueue(wsServerMsg{Type: "error", ID: sid, Message: err.Error()})
+		if opts, err := m.SetConfigOption(ctx, sid, req.ConfigID, req.Value); err != nil {
+			sub.enqueue(requestError(req, err))
+		} else {
+			sub.enqueue(wsServerMsg{Type: "config.result", ID: sid, RequestID: req.RequestID, ConfigID: req.ConfigID, ConfigOptions: opts})
 		}
 
 	case "authenticate":
@@ -376,7 +423,7 @@ func (m *Manager) handleWSMessage(ctx context.Context, sub *wsSubscriber, req ws
 	case "elicitation":
 		m.touchInput()
 		if err := m.ResolveElicitation(req.RequestID, req.Action); err != nil {
-			sub.enqueue(wsServerMsg{Type: "error", Message: err.Error()})
+			sub.enqueue(requestError(req, err))
 		}
 
 	case "vault.create", "vault.unlock", "vault.reset":
@@ -386,4 +433,15 @@ func (m *Manager) handleWSMessage(ctx context.Context, sub *wsSubscriber, req ws
 	default:
 		sub.enqueue(wsServerMsg{Type: "error", Message: "unknown message type"})
 	}
+}
+
+func requestError(req wsClientMsg, err error) wsServerMsg {
+	msg := wsServerMsg{Type: "error", ID: req.targetID(), Agent: req.Agent, RequestID: req.RequestID, Operation: req.Type, ConfigID: req.ConfigID, Message: err.Error()}
+	switch {
+	case authRequired(err):
+		msg.Code = "auth-required"
+	case errors.Is(err, errVaultLocked):
+		msg.Code = "vault-locked"
+	}
+	return msg
 }

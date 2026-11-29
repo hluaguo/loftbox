@@ -1,11 +1,12 @@
 import type { AdminApi, AgentRow, EgressPolicy, EgressRule } from "../http.ts"
 import { Empty, LoadFailure, Page, RowError } from "../page.tsx"
 import { DataTable, TableSkeleton, type Column } from "../table.tsx"
+import { mutationQueue } from "../mutations.ts"
 import { Button } from "@loftbox/shared/ui/button"
 import { ChoiceSelect, type Choice } from "@loftbox/shared/ui/select"
 import { Segmented, type Segment } from "@loftbox/shared/ui/segmented"
 import { Input } from "@ui-sdk/solid/input"
-import { createSignal, Show, untrack } from "solid-js"
+import { createMemo, createSignal, Show, untrack } from "solid-js"
 
 const modes: readonly Segment[] = [
   { value: "denylist", label: "denylist" },
@@ -18,11 +19,24 @@ const actions: readonly Choice[] = [
 ]
 
 function ruleKey(rule: EgressRule): string {
-  return `${rule.host} ${rule.agent ?? ""}`
+  return JSON.stringify([rule.host, rule.agent ?? "", rule.action])
+}
+
+type RuleRow = EgressRule & { readonly key: string; readonly index: number }
+
+function ruleRows(rules: readonly EgressRule[]): RuleRow[] {
+  const occurrences = new Map<string, number>()
+  return rules.map((rule, index) => {
+    const key = ruleKey(rule)
+    const occurrence = (occurrences.get(key) ?? 0) + 1
+    occurrences.set(key, occurrence)
+    return { ...rule, key: `${key}:${occurrence}`, index }
+  })
 }
 
 export function EgressPage(props: { api: AdminApi }) {
   const api = untrack(() => props.api)
+  const enqueue = mutationQueue()
   const [policy, setPolicy] = createSignal<EgressPolicy | null>(null)
   const [agents, setAgents] = createSignal<readonly AgentRow[]>([])
   const [loadError, setLoadError] = createSignal(false)
@@ -35,6 +49,7 @@ export function EgressPage(props: { api: AdminApi }) {
   const [pendingRule, setPendingRule] = createSignal(false)
   const [confirming, setConfirming] = createSignal<string | null>(null)
   const [removing, setRemoving] = createSignal<string | null>(null)
+  const rows = createMemo(() => ruleRows(policy()?.rules ?? []))
 
   const load = async () => {
     try {
@@ -76,17 +91,17 @@ export function EgressPage(props: { api: AdminApi }) {
   }
 
   const saveMode = async (mode: string) => {
-    const current = policy()
-    if (!current || (mode !== "denylist" && mode !== "allowlist") || current.mode === mode) return
-    const previous = current.mode
+    if (savingMode() || (mode !== "denylist" && mode !== "allowlist")) return
     setSavingMode(true)
     setError(null)
-    setPolicy({ ...current, mode })
     try {
-      const saved = await api.saveEgress({ mode, rules: current.rules })
-      setPolicy({ ...current, mode: saved.mode, rules: saved.rules })
+      await enqueue(() => untrack(async () => {
+        const current = policy()
+        if (!current || current.mode === mode) return
+        const saved = await api.saveEgress({ mode, rules: current.rules })
+        setPolicy({ ...current, ...saved })
+      }))
     } catch {
-      setPolicy({ ...current, mode: previous })
       setError("Couldn't save the egress mode.")
     } finally {
       setSavingMode(false)
@@ -94,16 +109,23 @@ export function EgressPage(props: { api: AdminApi }) {
   }
 
   const addRule = async () => {
-    const current = policy()
     const value = host().trim().toLowerCase()
-    if (!current || value === "") return
+    if (!policy() || pendingRule() || value === "") return
     const rule: EgressRule = { host: value, action: action(), ...(agent() === "" ? {} : { agent: agent() }) }
     setPendingRule(true)
     setError(null)
     try {
-      const saved = await api.saveEgress({ mode: current.mode, rules: [...current.rules, rule] })
-      setPolicy({ ...current, mode: saved.mode, rules: saved.rules })
-      cancelDraft()
+      await enqueue(() => untrack(async () => {
+        const current = policy()
+        if (!current) return
+        if (current.rules.some((candidate) => ruleKey(candidate) === ruleKey(rule))) {
+          setError("That rule already exists.")
+          return
+        }
+        const saved = await api.saveEgress({ mode: current.mode, rules: [...current.rules, rule] })
+        setPolicy({ ...current, ...saved })
+        cancelDraft()
+      }))
     } catch {
       setError("Couldn't add the rule.")
     } finally {
@@ -111,17 +133,21 @@ export function EgressPage(props: { api: AdminApi }) {
     }
   }
 
-  const removeRule = async (rule: EgressRule) => {
-    const current = policy()
-    if (!current) return
-    setRemoving(ruleKey(rule))
+  const removeRule = async (rule: RuleRow) => {
+    if (!policy() || removing() !== null) return
+    setRemoving(rule.key)
     setError(null)
     try {
-      const saved = await api.saveEgress({
-        mode: current.mode,
-        rules: current.rules.filter((candidate) => ruleKey(candidate) !== ruleKey(rule)),
-      })
-      setPolicy({ ...current, mode: saved.mode, rules: saved.rules })
+      await enqueue(() => untrack(async () => {
+        const current = policy()
+        const target = rows().find((candidate) => candidate.key === rule.key)
+        if (!current || !target) return
+        const saved = await api.saveEgress({
+          mode: current.mode,
+          rules: current.rules.filter((_, index) => index !== target.index),
+        })
+        setPolicy({ ...current, ...saved })
+      }))
       setConfirming(null)
     } catch {
       setError(`Couldn't remove ${rule.host}.`)
@@ -130,7 +156,7 @@ export function EgressPage(props: { api: AdminApi }) {
     }
   }
 
-  const columns: readonly Column<EgressRule>[] = [
+  const columns: readonly Column<RuleRow>[] = [
     { key: "host", header: "Host", cell: (rule) => rule.host },
     { key: "action", header: "Action", cell: (rule) => <span class="text-ink-muted">{rule.action}</span> },
     {
@@ -144,15 +170,16 @@ export function EgressPage(props: { api: AdminApi }) {
       align: "end",
       cell: (rule) => (
         <Show
-          when={confirming() === ruleKey(rule)}
+          when={confirming() === rule.key}
           fallback={
             <Button
               size="xs"
               variant="ghost"
               aria-label={`Remove ${rule.host}`}
+              disabled={removing() !== null}
               onClick={() => {
                 setError(null)
-                setConfirming(ruleKey(rule))
+                setConfirming(rule.key)
               }}
             >
               Remove
@@ -167,7 +194,7 @@ export function EgressPage(props: { api: AdminApi }) {
             <Button
               size="xs"
               variant="danger"
-              disabled={removing() === ruleKey(rule)}
+              disabled={removing() !== null}
               onClick={() => void removeRule(rule)}
             >
               Remove
@@ -185,6 +212,7 @@ export function EgressPage(props: { api: AdminApi }) {
           aria-label="New rule host"
           placeholder="api.example.com"
           value={host()}
+          disabled={pendingRule()}
           onValueChange={(value) => setHost(value)}
           onKeyDown={(event) => {
             if (event.key === "Enter") {
@@ -213,7 +241,7 @@ export function EgressPage(props: { api: AdminApi }) {
         <ChoiceSelect label="New rule agent" items={agentItems()} value={agent()} onValueChange={setAgent} />
       </td>
       <td class="px-3 py-2 text-right">
-        <Button size="xs" variant="ghost" onClick={cancelDraft}>
+        <Button size="xs" variant="ghost" disabled={pendingRule()} onClick={cancelDraft}>
           Cancel
         </Button>
         <Button
@@ -268,8 +296,8 @@ export function EgressPage(props: { api: AdminApi }) {
                 <DataTable
                   label="Egress rules"
                   columns={columns}
-                  rows={current().rules}
-                  rowKey={ruleKey}
+                  rows={rows()}
+                  rowKey={(rule) => rule.key}
                   footer={drafting() ? draftRow() : undefined}
                 />
               </Show>

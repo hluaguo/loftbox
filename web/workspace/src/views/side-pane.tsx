@@ -1,11 +1,11 @@
-import { desktopControlPhase, type DesktopControlPhase, type WorkspaceEntry } from "@loftbox/shared/api"
-import { useStickToBottom, useSubscription } from "@loftbox/shared/effects"
+import { desktopControlPhase, HttpError, type DesktopControlPhase, type TerminalSession, type WorkspaceEntry } from "@loftbox/shared/api"
+import { useStickToBottom, useSubscription, useTrackedEffect } from "@loftbox/shared/effects"
 import { Badge } from "@loftbox/shared/ui/badge"
 import { Button, IconButton } from "@loftbox/shared/ui/button"
 import { cls } from "@loftbox/shared/ui/cls"
 import { EmptyState } from "@loftbox/shared/ui/empty-state"
 import { ErrorNotice } from "@loftbox/shared/ui/error-notice"
-import { Icon } from "@loftbox/shared/ui/icon"
+import { Icon, Spinner } from "@loftbox/shared/ui/icon"
 import { PaneTabs } from "@loftbox/shared/ui/tabs"
 import { FileInput, FileInputTrigger } from "@ui-sdk/solid/file-input"
 import { Button as BaseButton } from "@ui-sdk/solid/button"
@@ -18,6 +18,7 @@ export type SideTab = "desktop" | "files" | "terminal"
 
 const MONO_CHAR_WIDTH = 7.3
 const MONO_LINE_HEIGHT = 20
+const MAX_TERMINAL_CHARS = 256 * 1024
 
 type DesktopPaneProps = {
   readonly agent: string
@@ -25,6 +26,8 @@ type DesktopPaneProps = {
   readonly wanted: boolean
   readonly attempt: number
   readonly control: DesktopControlPhase
+  readonly waking?: boolean
+  readonly error?: string | null
   readonly onTake: () => void
   readonly onHandBack: () => void
   readonly onViewerControl: (phase: DesktopControlPhase) => void
@@ -36,15 +39,16 @@ function DesktopPane(props: DesktopPaneProps) {
   const holder = () => props.control === "held"
   const line = () => {
     if (holder()) return `You're in control. ${props.agent} can look but won't click or type.`
+    if (props.waking) return "Starting desktop…"
     if (props.control === "refused") return "Someone else is controlling this desktop."
     return props.agentBusy ? `Watching ${props.agent} work` : `${props.agent}'s desktop`
   }
   useSubscription(() => {
     const listener = (event: MessageEvent) => {
       if (event.origin !== window.location.origin) return
-      if (frame !== undefined && event.source !== frame.contentWindow) return
-      const phase = desktopControlPhase(event.data)
-      if (phase !== null) props.onViewerControl(phase)
+      if (frame === undefined || event.source !== frame.contentWindow) return
+      const phase = desktopControlPhase(event.data, props.wanted ? props.attempt : undefined)
+      if (phase !== null && (props.wanted || phase === "watching")) props.onViewerControl(phase)
     }
     window.addEventListener("message", listener)
     return () => window.removeEventListener("message", listener)
@@ -63,11 +67,15 @@ function DesktopPane(props: DesktopPaneProps) {
           size="sm"
           variant={holder() ? "primary" : "secondary"}
           icon={holder() ? "check" : "hand"}
+          disabled={props.waking && !holder()}
           onClick={() => (holder() ? props.onHandBack() : props.onTake())}
         >
-          {holder() ? `Hand back to ${props.agent}` : "Take control"}
+          {holder() ? `Hand back to ${props.agent}` : props.waking ? "Starting…" : props.error ? "Retry" : "Take control"}
         </Button>
       </div>
+      <Show when={props.error}>
+        {(error) => <ErrorNotice class="mx-3 mb-2" message="Couldn't start the desktop." details={error()} />}
+      </Show>
       <div class="relative min-h-0 flex-1 bg-sunken">
         <iframe
           ref={(element) => {
@@ -78,7 +86,7 @@ function DesktopPane(props: DesktopPaneProps) {
           class="absolute inset-0 size-full border-0"
         />
       </div>
-      <p class="px-4 py-2 text-xs text-ink-subtle">
+      <p class="px-4 py-2 text-xs text-ink-muted">
         The desktop's browser is separate from your own — sign-ins stay inside your workspace.
       </p>
     </div>
@@ -89,7 +97,7 @@ function recent(entry: WorkspaceEntry): boolean {
   return Date.now() - Date.parse(entry.modified) < 10 * 60_000
 }
 
-type RemovalFailure = { readonly path: string; readonly details: string }
+type FileFailure = { readonly path: string; readonly details: string }
 
 type FileListProps = {
   readonly label: string
@@ -132,7 +140,7 @@ function FileList(props: FileListProps) {
                   <Badge tone="accent">New</Badge>
                 </Show>
               </span>
-              <span class="text-xs text-ink-subtle">
+              <span class="text-xs text-ink-muted">
                 <Show when={entry.kind === "dir"} fallback={<>{formatBytes(entry.size)} · {relativeTime(entry.modified)}</>}>
                   Folder
                 </Show>
@@ -191,15 +199,26 @@ function parentOf(path: string): string {
   return index < 0 ? "" : path.slice(0, index)
 }
 
-function FilesPane(props: { highlight: string | null; onOpen: (path: string) => void; taskFiles?: readonly string[] }) {
+type Upload = { readonly path: string; readonly file: File }
+
+function FilesPane(props: { highlight: string | null; highlightAttempt?: number; visible: boolean; onOpen: (path: string) => void; taskFiles?: readonly string[] }) {
   const { files } = useLoftd()
   const initial = untrack(() => parentOf(props.highlight ?? ""))
   const [current, setCurrent] = createSignal(initial)
   const [entries, setEntries] = createSignal<readonly WorkspaceEntry[]>([])
+  const [loading, setLoading] = createSignal(true)
+  const [listError, setListError] = createSignal<string | null>(null)
   const [confirmingPath, setConfirmingPath] = createSignal<string | null>(null)
-  const [failure, setFailure] = createSignal<RemovalFailure | null>(null)
+  const [failure, setFailure] = createSignal<FileFailure | null>(null)
+  const [uploading, setUploading] = createSignal(false)
+  const [selectedFiles, setSelectedFiles] = createSignal<File[]>([])
+  const [conflicts, setConflicts] = createSignal<readonly Upload[]>([])
+  const [uploadFailures, setUploadFailures] = createSignal<readonly FileFailure[]>([])
   let directory = initial
   let request = 0
+  let watching: string | null = null
+  let unsubscribe: (() => void) | undefined
+  let live = true
   const crumbs = () => {
     const path = current()
     if (path.length === 0) return []
@@ -209,25 +228,55 @@ function FilesPane(props: { highlight: string | null; onOpen: (path: string) => 
   const load = async (path: string, token: number) => {
     try {
       const listed = await files.listDir(path)
-      if (token === request) setEntries(listed)
+      if (token !== request) return
+      setEntries(listed)
+      setListError(null)
     } catch (error) {
-      void error
+      if (token !== request) return
+      setEntries([])
+      setListError(error instanceof Error ? error.message : String(error))
+    } finally {
+      if (token === request) setLoading(false)
     }
   }
   const refresh = () => {
-    request += 1
-    void load(directory, request)
+    if (watching === null) return
+    if (entries().length === 0) setLoading(true)
+    setListError(null)
+    void load(directory, ++request)
   }
-  refresh()
-  useSubscription(() => files.subscribe(refresh))
+  const syncWatch = (visible: boolean) => {
+    const next = visible ? directory : null
+    if (watching === next) return
+    unsubscribe?.()
+    unsubscribe = undefined
+    request += 1
+    watching = next
+    if (next !== null) {
+      unsubscribe = files.subscribe(refresh, next)
+      refresh()
+    }
+  }
+  useSubscription(() => () => {
+    live = false
+    request += 1
+    unsubscribe?.()
+  })
+  useTrackedEffect(() => props.visible, syncWatch)
   const navigate = (path: string) => {
     if (path === directory) return
     directory = path
     setCurrent(path)
     setConfirmingPath(null)
     setFailure(null)
-    refresh()
+    setEntries([])
+    setListError(null)
+    setLoading(true)
+    syncWatch(props.visible)
   }
+  useTrackedEffect(() => [props.highlight, props.highlightAttempt] as const, ([path]) => {
+    if (path !== null) navigate(parentOf(path))
+  })
   const outputs = () => {
     const wanted = new Set(props.taskFiles ?? [])
     return entries().filter((entry) => wanted.has(entry.path))
@@ -250,14 +299,45 @@ function FilesPane(props: { highlight: string | null; onOpen: (path: string) => 
     setFailure(null)
     files.remove(entry.path).then(
       () => undefined,
-      (error: unknown) => setFailure({ path: entry.path, details: error instanceof Error ? error.message : String(error) }),
+      (error: unknown) => {
+        if (live) setFailure({ path: entry.path, details: error instanceof Error ? error.message : String(error) })
+      },
     )
+  }
+  const upload = async (jobs: readonly Upload[], overwrite = false) => {
+    if (uploading()) return
+    setUploading(true)
+    const paths = new Set(jobs.map((job) => job.path))
+    setUploadFailures((previous) => previous.filter((failed) => !paths.has(failed.path)))
+    try {
+      for (const job of jobs) {
+        if (!live) break
+        try {
+          await files.put(job.path, job.file, overwrite)
+        } catch (error) {
+          if (!live) break
+          if (!overwrite && error instanceof HttpError && error.status === 412) setConflicts((previous) => [...previous, job])
+          else setUploadFailures((previous) => [...previous, { path: job.path, details: error instanceof Error ? error.message : String(error) }])
+        }
+      }
+    } finally {
+      if (live) {
+        setUploading(false)
+        setSelectedFiles([])
+      }
+    }
+  }
+  const dropConflict = (job: Upload) => setConflicts((previous) => previous.filter((item) => item !== job))
+  const replace = (job: Upload) => {
+    if (uploading()) return
+    dropConflict(job)
+    void upload([job], true)
   }
   return (
     <div class="flex min-h-0 flex-1 flex-col">
       <div class="flex h-10 shrink-0 items-center gap-2 px-3">
         <nav aria-label="Files" class="flex min-w-0 flex-1 items-center text-xs">
-          <button
+          <BaseButton
             type="button"
             aria-current={current().length === 0 ? "page" : undefined}
             class={cls(
@@ -267,12 +347,12 @@ function FilesPane(props: { highlight: string | null; onOpen: (path: string) => 
             onClick={() => navigate("")}
           >
             Your files
-          </button>
+          </BaseButton>
           <For each={crumbs()}>
             {(crumb, index) => (
               <>
                 <Icon name="chevronRight" class="size-3 shrink-0 text-ink-subtle" />
-                <button
+                <BaseButton
                   type="button"
                   aria-current={index() === crumbs().length - 1 ? "page" : undefined}
                   title={crumb.path}
@@ -283,21 +363,25 @@ function FilesPane(props: { highlight: string | null; onOpen: (path: string) => 
                   onClick={() => navigate(crumb.path)}
                 >
                   {crumb.label}
-                </button>
+                </BaseButton>
               </>
             )}
           </For>
         </nav>
-        <span class="hidden shrink-0 text-xs text-ink-subtle tabular-nums sm:inline">
-          {entries().length} {entries().length === 1 ? "item" : "items"}
-        </span>
+        <Show when={!loading() && !listError()}>
+          <span class="hidden shrink-0 text-xs text-ink-muted tabular-nums sm:inline">
+            {entries().length} {entries().length === 1 ? "item" : "items"}
+          </span>
+        </Show>
         <FileInput
           aria-label="Upload files"
           multiple
+          disabled={uploading()}
           class="shrink-0"
-          value={[]}
-          onValueChange={(picked) => {
-            for (const file of picked) void files.put(joinPath(directory, file.name), file)
+          value={selectedFiles()}
+          onValueChange={(picked, details) => {
+            setSelectedFiles(picked)
+            if (details.added.length > 0) void upload(details.added.map((file) => ({ path: joinPath(directory, file.name), file })))
           }}
         >
           <FileInputTrigger class="ui-button-frame ui-btn-secondary inline-flex h-7 items-center gap-1 rounded-lg px-3 text-[13px] font-medium select-none">
@@ -306,61 +390,89 @@ function FilesPane(props: { highlight: string | null; onOpen: (path: string) => 
           </FileInputTrigger>
         </FileInput>
       </div>
+      <Show when={uploading()}>
+        <output class="flex shrink-0 items-center gap-2 px-4 py-2 text-xs text-ink-muted">
+          <Spinner /> Uploading files…
+        </output>
+      </Show>
+      <For each={conflicts()}>
+        {(job) => (
+          <div class="px-2 pt-2">
+            <ErrorNotice
+              message={`Replace ${job.path}?`}
+              description="A file with this name already exists. Replacing it will overwrite the existing file."
+              actions={
+                <>
+                  <Button size="sm" variant="danger" disabled={uploading()} aria-label={`Replace ${job.path}`} onClick={() => replace(job)}>Replace</Button>
+                  <Button size="sm" variant="ghost" aria-label={`Keep existing ${job.path}`} onClick={() => dropConflict(job)}>Keep existing</Button>
+                </>
+              }
+            />
+          </div>
+        )}
+      </For>
+      <For each={uploadFailures()}>
+        {(failed) => (
+          <div class="px-2 pt-2">
+            <ErrorNotice message={`Couldn't upload ${failed.path}`} details={failed.details} />
+          </div>
+        )}
+      </For>
       <Show when={failure()}>
         {(failed) => (
           <div class="px-2 pt-2">
-            <ErrorNotice message={`Couldn't delete ${fileName(failed().path)}`} details={failed().details} />
+            <ErrorNotice message={`Couldn't delete ${failed().path}`} details={failed().details} />
           </div>
         )}
       </Show>
       <Show
-        when={entries().length > 0}
+        when={!loading() && !listError()}
         fallback={
-          <EmptyState icon="folder" title={current().length > 0 ? "This folder is empty" : "No files yet"}>
-            {current().length > 0
-              ? "Upload files here, or ask your agent to save something in this folder."
-              : "Files you upload or your agent creates show up here."}
-          </EmptyState>
+          <Show when={listError()} fallback={<div class="grid min-h-0 flex-1 place-items-center"><Spinner label="Opening folder" class="text-ink-muted" /></div>}>
+            {(error) => (
+              <ErrorNotice
+                class="m-2"
+                message="Couldn't open this folder"
+                details={error()}
+                actions={<Button size="sm" variant="ghost" onClick={refresh}>Retry</Button>}
+              />
+            )}
+          </Show>
         }
       >
         <Show
-          when={grouped()}
+          when={entries().length > 0}
           fallback={
-            <FileList
-              label="Workspace files"
-              entries={entries()}
-              highlight={props.highlight}
-              confirmingPath={confirmingPath()}
-              class="min-h-0 flex-1 overflow-y-auto"
-              onOpen={props.onOpen}
-              onNavigate={navigate}
-              onAskDelete={askDelete}
-              onKeep={keep}
-              onDelete={remove}
-            />
+            <EmptyState icon="folder" title={current().length > 0 ? "This folder is empty" : "No files yet"}>
+              {current().length > 0
+                ? "Upload files here, or ask your agent to save something in this folder."
+                : "Files you upload or your agent creates show up here."}
+            </EmptyState>
           }
         >
-          <div class="min-h-0 flex-1 overflow-y-auto">
-            <section class="flex flex-col gap-1 pt-2">
-              <h2 class="px-4 pt-2 text-xs text-ink-subtle">This task's outputs</h2>
+          <Show
+            when={grouped()}
+            fallback={
               <FileList
-                label="This task's outputs"
-                entries={outputs()}
+                label="Workspace files"
+                entries={entries()}
                 highlight={props.highlight}
                 confirmingPath={confirmingPath()}
+                class="min-h-0 flex-1 overflow-y-auto"
                 onOpen={props.onOpen}
                 onNavigate={navigate}
                 onAskDelete={askDelete}
                 onKeep={keep}
                 onDelete={remove}
               />
-            </section>
-            <Show when={others().length > 0}>
+            }
+          >
+            <div class="min-h-0 flex-1 overflow-y-auto">
               <section class="flex flex-col gap-1 pt-2">
-                <h2 class="px-4 pt-2 text-xs text-ink-subtle">Other workspace files</h2>
+                <h2 class="px-4 pt-2 text-xs text-ink-subtle">This task's outputs</h2>
                 <FileList
-                  label="Other workspace files"
-                  entries={others()}
+                  label="This task's outputs"
+                  entries={outputs()}
                   highlight={props.highlight}
                   confirmingPath={confirmingPath()}
                   onOpen={props.onOpen}
@@ -370,45 +482,108 @@ function FilesPane(props: { highlight: string | null; onOpen: (path: string) => 
                   onDelete={remove}
                 />
               </section>
-            </Show>
-          </div>
+              <Show when={others().length > 0}>
+                <section class="flex flex-col gap-1 pt-2">
+                  <h2 class="px-4 pt-2 text-xs text-ink-subtle">Other workspace files</h2>
+                  <FileList
+                    label="Other workspace files"
+                    entries={others()}
+                    highlight={props.highlight}
+                    confirmingPath={confirmingPath()}
+                    onOpen={props.onOpen}
+                    onNavigate={navigate}
+                    onAskDelete={askDelete}
+                    onKeep={keep}
+                    onDelete={remove}
+                  />
+                </section>
+              </Show>
+            </div>
+          </Show>
         </Show>
       </Show>
     </div>
   )
 }
 
-function TerminalPane() {
+type TerminalPhase = "connecting" | "connected" | "lost"
+
+function TerminalPane(props: { visible: boolean }) {
   const { terminal } = useLoftd()
   const [output, setOutput] = createSignal("")
+  const [truncated, setTruncated] = createSignal(false)
   const [line, setLine] = createSignal("")
-  const [connected, setConnected] = createSignal(true)
+  const [phase, setPhase] = createSignal<TerminalPhase>("connecting")
   const [scroller, setScroller] = createSignal<HTMLPreElement>()
-  const session = terminal.open(
-    (text) => setOutput((prev) => prev + text),
-    () => setConnected(false),
-  )
+  let session: TerminalSession | undefined
+  let generation = 0
+  let retained = ""
+  let container: HTMLDivElement | undefined
   let observer: ResizeObserver | undefined
-  const fit = (element: HTMLElement) => {
-    const cols = Math.max(20, Math.floor(element.clientWidth / MONO_CHAR_WIDTH))
-    const rows = Math.max(5, Math.floor(element.clientHeight / MONO_LINE_HEIGHT))
+  const fit = () => {
+    if (!props.visible || !container || !session || container.clientWidth === 0 || container.clientHeight === 0) return
+    const cols = Math.max(20, Math.floor(container.clientWidth / MONO_CHAR_WIDTH))
+    const rows = Math.max(5, Math.floor(container.clientHeight / MONO_LINE_HEIGHT))
     session.resize(cols, rows)
   }
+  const connect = () => {
+    const token = ++generation
+    session?.close()
+    setPhase("connecting")
+    let disconnected = false
+    const lost = () => {
+      disconnected = true
+      if (token === generation) setPhase("lost")
+    }
+    try {
+      session = terminal.open((text) => {
+        if (token !== generation) return
+        const next = retained + text
+        if (next.length > MAX_TERMINAL_CHARS) setTruncated(true)
+        retained = next.slice(-MAX_TERMINAL_CHARS)
+        setOutput(retained)
+      }, lost)
+      void session.ready.then(() => {
+        if (token !== generation || disconnected) return undefined
+        setPhase("connected")
+        fit()
+        return undefined
+      }, lost)
+    } catch {
+      session = undefined
+      lost()
+    }
+  }
+  useTrackedEffect(() => true, connect)
   const watch = (element: HTMLDivElement) => {
-    fit(element)
+    container = element
+    fit()
     observer?.disconnect()
-    observer = new ResizeObserver(() => fit(element))
+    observer = new ResizeObserver(fit)
     observer.observe(element)
   }
   useSubscription(() => () => {
+    generation += 1
     observer?.disconnect()
-    session.close()
+    session?.close()
   })
+  useTrackedEffect(() => props.visible, fit)
   useStickToBottom(scroller, output)
   return (
-    <div ref={watch} class="mx-2 mb-2 flex min-h-0 flex-1 flex-col rounded-lg bg-sunken font-mono text-xs/5 text-ink">
-      <Show when={!connected()}>
-        <ErrorNotice class="m-2" message="Disconnected from the terminal." />
+    <div ref={(element) => watch(element)} class="mx-2 mb-2 flex min-h-0 flex-1 flex-col rounded-lg bg-sunken font-mono text-xs/5 text-ink">
+      <Show when={phase() === "lost"}>
+        <ErrorNotice
+          class="m-2"
+          message="Disconnected from the terminal."
+          description="Reconnect to start a new terminal session. Your current input is kept."
+          actions={<Button size="sm" variant="secondary" onClick={connect}>Reconnect</Button>}
+        />
+      </Show>
+      <Show when={phase() === "connecting"}>
+        <output class="flex items-center gap-2 px-3 pt-3 text-ink-muted"><Spinner /> Connecting to terminal…</output>
+      </Show>
+      <Show when={truncated()}>
+        <p class="px-3 pt-2 text-ink-muted">Earlier terminal output is hidden.</p>
       </Show>
       <pre ref={setScroller} class="min-h-0 flex-1 overflow-y-auto px-3 pt-3 whitespace-pre-wrap">
         {output()}
@@ -417,8 +592,9 @@ function TerminalPane() {
         class="flex items-center gap-2 border-t border-line px-3 py-2"
         onSubmit={(event) => {
           event.preventDefault()
-          session.write(`${line()}\r`)
-          setLine("")
+          if (phase() !== "connected" || !session) return
+          if (session.write(`${line()}\r`) === false) setPhase("lost")
+          else setLine("")
         }}
       >
         <span aria-hidden="true" class="text-ink-subtle">›</span>
@@ -436,21 +612,30 @@ function TerminalPane() {
 }
 
 export function SidePane(props: {
+  open?: boolean
   tab: SideTab
   onTab: (tab: SideTab) => void
   onClose: () => void
   agent: string
   agentBusy: boolean
   highlightFile: string | null
+  highlightAttempt?: number
   onOpenFile: (path: string) => void
   desktopWanted: boolean
   desktopAttempt: number
   desktopControl: DesktopControlPhase
+  desktopWaking?: boolean
+  desktopError?: string | null
   onTakeDesktop: () => void
   onHandBackDesktop: () => void
   onViewerControl: (phase: DesktopControlPhase) => void
   taskFiles?: readonly string[]
 }) {
+  const visible = (tab: SideTab) => props.open !== false && props.tab === tab
+  const [shown, setShown] = createSignal<ReadonlySet<SideTab>>(new Set(untrack(() => props.open === false ? [] : [props.tab])))
+  useTrackedEffect(() => props.open === false ? null : props.tab, (tab) => {
+    if (tab !== null) setShown((current) => current.has(tab) ? current : new Set([...current, tab]))
+  })
   return (
     <PaneTabs
       label="Workspace"
@@ -465,20 +650,34 @@ export function SidePane(props: {
           icon: "monitor",
           keepMounted: true,
           panel: () => (
-            <DesktopPane
-              agent={props.agent}
-              agentBusy={props.agentBusy}
-              wanted={props.desktopWanted}
-              attempt={props.desktopAttempt}
-              control={props.desktopControl}
-              onTake={props.onTakeDesktop}
-              onHandBack={props.onHandBackDesktop}
-              onViewerControl={props.onViewerControl}
-            />
+            <Show when={shown().has("desktop")}>
+              <DesktopPane
+                agent={props.agent}
+                agentBusy={props.agentBusy}
+                wanted={props.desktopWanted}
+                attempt={props.desktopAttempt}
+                control={props.desktopControl}
+                waking={props.desktopWaking}
+                error={props.desktopError}
+                onTake={props.onTakeDesktop}
+                onHandBack={props.onHandBackDesktop}
+                onViewerControl={props.onViewerControl}
+              />
+            </Show>
           ),
         },
-        { value: "files", label: "Files", icon: "folder", panel: () => <FilesPane highlight={props.highlightFile} onOpen={props.onOpenFile} taskFiles={props.taskFiles} /> },
-        { value: "terminal", label: "Terminal", icon: "terminal", keepMounted: true, panel: () => <TerminalPane /> },
+        {
+          value: "files", label: "Files", icon: "folder", keepMounted: true,
+          panel: () => (
+            <Show when={shown().has("files")}>
+              <FilesPane visible={visible("files")} highlight={props.highlightFile} highlightAttempt={props.highlightAttempt} onOpen={props.onOpenFile} taskFiles={props.taskFiles} />
+            </Show>
+          ),
+        },
+        {
+          value: "terminal", label: "Terminal", icon: "terminal", keepMounted: true,
+          panel: () => <Show when={shown().has("terminal")}><TerminalPane visible={visible("terminal")} /></Show>,
+        },
       ]}
     />
   )

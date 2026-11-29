@@ -55,12 +55,12 @@ export type SessionSummary = {
 
 export type ClientMessage =
   | { readonly type: "sessions.list" }
-  | { readonly type: "session.new"; readonly agent: string; readonly title?: string }
-  | { readonly type: "session.attach"; readonly id: string }
-  | { readonly type: "prompt"; readonly id: string; readonly content: readonly ContentBlock[] }
+  | { readonly type: "session.new"; readonly agent: string; readonly title?: string; readonly requestId?: string }
+  | { readonly type: "session.attach"; readonly id: string; readonly requestId?: string }
+  | { readonly type: "prompt"; readonly id: string; readonly content: readonly ContentBlock[]; readonly requestId?: string }
   | { readonly type: "cancel"; readonly id: string }
   | { readonly type: "permission"; readonly id: string; readonly requestId: string; readonly optionId: string }
-  | { readonly type: "config"; readonly id: string; readonly configId: string; readonly value: string }
+  | { readonly type: "config"; readonly id: string; readonly configId: string; readonly value: string; readonly requestId?: string }
   | { readonly type: "authenticate"; readonly agent: string; readonly methodId: string }
   | { readonly type: "elicitation"; readonly requestId: string; readonly action: ElicitationAction }
   | { readonly type: VaultOp; readonly agent: string; readonly key: string }
@@ -77,14 +77,29 @@ export type ServerMessage =
       readonly models?: unknown
       readonly busy?: boolean
       readonly pendingPermission?: PendingPermission
+      readonly requestId?: string
+      readonly replay?: boolean
     }
-  | { readonly type: "update"; readonly id: string; readonly update: SessionUpdate }
+  | { readonly type: "session.summary"; readonly id: string; readonly summary: SessionSummary }
+  | { readonly type: "replay.done"; readonly id: string; readonly requestId?: string }
+  | { readonly type: "update"; readonly id: string; readonly update: SessionUpdate; readonly replay?: boolean; readonly at?: string }
   | {
       readonly type: "permission"
       readonly id: string
       readonly requestId: string
       readonly toolCall: ToolCallUpdate
       readonly options: readonly PermissionOption[]
+      readonly at?: string
+      readonly replay?: boolean
+    }
+  | {
+      readonly type: "permission.resolved"
+      readonly id: string
+      readonly requestId: string
+      readonly outcome: { readonly outcome: "selected"; readonly optionId: string } | { readonly outcome: "cancelled" }
+      readonly summary?: SessionSummary
+      readonly replay?: boolean
+      readonly at?: string
     }
   | {
       readonly type: "turn"
@@ -93,17 +108,37 @@ export type ServerMessage =
       readonly stopReason?: StopReason
       readonly error?: string
       readonly busy?: boolean
+      readonly requestId?: string
+      readonly summary?: SessionSummary
+      readonly replay?: boolean
+      readonly at?: string
+    }
+  | {
+      readonly type: "config.result"
+      readonly id: string
+      readonly requestId?: string
+      readonly configId: string
+      readonly configOptions?: readonly SessionConfigOption[]
     }
   | { readonly type: "authenticated"; readonly agent: string; readonly methodId: string; readonly ok: boolean }
-  | { readonly type: "elicitation"; readonly agent: string; readonly requestId: string; readonly message: string; readonly url: string }
+  | { readonly type: "elicitation"; readonly agent: string; readonly requestId: string; readonly message: string; readonly url: string; readonly accepted?: boolean }
   | { readonly type: "elicitation.done"; readonly agent: string; readonly requestId: string }
   | { readonly type: "vault"; readonly agent: string; readonly ok: boolean; readonly code?: string; readonly message?: string }
-  | { readonly type: "error"; readonly id?: string; readonly agent?: string; readonly message: string }
+  | {
+      readonly type: "error"
+      readonly id?: string
+      readonly agent?: string
+      readonly message: string
+      readonly requestId?: string
+      readonly operation?: string
+      readonly configId?: string
+      readonly code?: string
+    }
 
 export type ConnectionPhase = "connecting" | "live" | "reconnecting" | "offline"
 
 export interface AcpChannel {
-  send(message: ClientMessage): void
+  send(message: ClientMessage): void | boolean
   subscribe(listener: (message: ServerMessage) => void): () => void
   close(): void
   onPhase?(listener: (phase: ConnectionPhase) => void): () => void
@@ -120,26 +155,34 @@ export type WorkspaceEntry = {
 export interface FilesApi {
   list(): Promise<readonly WorkspaceEntry[]>
   listDir(path: string): Promise<readonly WorkspaceEntry[]>
-  subscribe(listener: () => void): () => void
+  subscribe(listener: () => void, directory?: string): () => void
   downloadUrl(path: string): string
+  preview(path: string, revision: number): Promise<string>
   read(path: string): Promise<string>
-  put(path: string, content: Blob | string): Promise<void>
+  put(path: string, content: Blob | string, overwrite?: boolean): Promise<void>
   remove(path: string): Promise<void>
 }
 
 export interface DesktopApi {
   viewerUrl(control: boolean, attempt: number): string
+  wake(): Promise<void>
+}
+
+export type TerminalClose = {
+  readonly opened: boolean
+  readonly code: number
+  readonly reason: string
 }
 
 export interface TerminalSession {
   readonly ready: Promise<void>
-  write(data: string): void
+  write(data: string): void | boolean
   resize(cols: number, rows: number): void
   close(): void
 }
 
 export interface TerminalApi {
-  open(onData: (text: string) => void, onClose?: () => void): TerminalSession
+  open(onData: (text: string) => void, onClose?: (close?: TerminalClose) => void): TerminalSession
 }
 
 export type DesktopStatus = {

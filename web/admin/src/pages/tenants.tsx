@@ -41,6 +41,12 @@ export function TenantFacts(props: { tenant: TenantRow }) {
       <Fact label="Slot" muted={props.tenant.vm.slot === undefined}>
         {slot()}
       </Fact>
+      <Show when={props.tenant.vm.queuePosition}>
+        {(position) => <Fact label="Queue position" span>{position()}</Fact>}
+      </Show>
+      <Show when={props.tenant.vm.reason}>
+        {(reason) => <Fact label="VM status detail" span><span class="break-words text-xs font-normal">{reason()}</span></Fact>}
+      </Show>
       <Fact label="Spend">{spend(props.tenant.spentUsd)}</Fact>
       <Fact label="Budget">{budget(props.tenant.budgetUsd)}</Fact>
       <Fact label="Last seen" span muted={relativeTime(props.tenant.lastSeen) === "N/A"}>

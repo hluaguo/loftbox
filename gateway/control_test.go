@@ -3,6 +3,7 @@ package gateway_test
 import (
 	"encoding/json"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -95,5 +96,124 @@ func TestDefaultsRefuseAnUnpricedHostedTool(t *testing.T) {
 	}
 	if resp, body := h.do(h.control, "PUT", "/control/defaults", h.admin, defaults([]string{"code_execution"})); resp.StatusCode != http.StatusBadRequest {
 		t.Fatalf("an unpriced default after a priced one: %d %s", resp.StatusCode, body)
+	}
+}
+
+func TestRemovingModelPriceRetiresUnavailableEntitlement(t *testing.T) {
+	h := newHarness(t)
+	h.key(alice)
+	path := "/control/keys/" + string(alice)
+	model := gateway.Model{Provider: "stub", API: gateway.Completions, BaseURL: h.upstream + "/v1", Cost: &gateway.Cost{Input: 1, Output: 2}}
+	if resp, body := h.do(h.control, "PUT", "/control/prices/stub-unpriced", h.admin, model); resp.StatusCode != http.StatusOK {
+		t.Fatalf("price: %d %s", resp.StatusCode, body)
+	}
+	if resp, body := h.do(h.control, "PATCH", path, h.admin, map[string]any{"allowedModels": []string{"stub-completions", "stub-unpriced"}}); resp.StatusCode != http.StatusOK {
+		t.Fatalf("entitle: %d %s", resp.StatusCode, body)
+	}
+	if resp, body := h.do(h.control, "DELETE", "/control/prices/stub-unpriced", h.admin, nil); resp.StatusCode != http.StatusNoContent {
+		t.Fatalf("remove price: %d %s", resp.StatusCode, body)
+	}
+	resp, body := h.do(h.control, "GET", path, h.admin, nil)
+	var k gateway.Key
+	if err := json.Unmarshal(body, &k); err != nil || resp.StatusCode != http.StatusOK || !slices.Equal(k.AllowedModels, []string{"stub-completions"}) {
+		t.Fatalf("entitlements after retirement: %d %s %v", resp.StatusCode, body, err)
+	}
+	_, body = h.do(h.control, "GET", "/control/defaults", h.admin, nil)
+	var d gateway.Defaults
+	if err := json.Unmarshal(body, &d); err != nil || slices.Contains(d.Models, "stub-unpriced") {
+		t.Fatalf("defaults after retirement: %s %v", body, err)
+	}
+	if resp, body := h.do(h.control, "PATCH", path, h.admin, map[string]any{"allowedModels": append(k.AllowedModels, "stub-responses")}); resp.StatusCode != http.StatusOK {
+		t.Fatalf("edit remaining entitlements: %d %s", resp.StatusCode, body)
+	}
+	if resp, body := h.do(h.control, "PUT", "/control/prices/stub-completions", h.admin, model); resp.StatusCode != http.StatusOK {
+		t.Fatalf("override: %d %s", resp.StatusCode, body)
+	}
+	if resp, body := h.do(h.control, "DELETE", "/control/prices/stub-completions", h.admin, nil); resp.StatusCode != http.StatusNoContent {
+		t.Fatalf("remove override: %d %s", resp.StatusCode, body)
+	}
+	_, body = h.do(h.control, "GET", path, h.admin, nil)
+	if err := json.Unmarshal(body, &k); err != nil || !slices.Contains(k.AllowedModels, "stub-completions") {
+		t.Fatalf("fallback-priced model was retired: %s %v", body, err)
+	}
+}
+
+func TestRemovingHostedToolPriceClearsEntitlements(t *testing.T) {
+	h := newHarness(t, func(cfg *gateway.Config) {
+		cfg.ToolPrices = map[gateway.HostedTool]float64{gateway.ToolWebSearch: 0.02, gateway.ToolWebFetch: 0.03}
+		cfg.Defaults.AllowedHostedTools = []gateway.HostedTool{gateway.ToolWebSearch, gateway.ToolWebFetch}
+	})
+	h.key(alice)
+	if resp, body := h.do(h.control, "DELETE", "/control/hosted-tools/web_search", h.admin, nil); resp.StatusCode != http.StatusNoContent {
+		t.Fatalf("remove price: %d %s", resp.StatusCode, body)
+	}
+	resp, body := h.do(h.control, "GET", "/control/defaults", h.admin, nil)
+	var d gateway.Defaults
+	if err := json.Unmarshal(body, &d); err != nil || resp.StatusCode != http.StatusOK || !slices.Equal(d.AllowedHostedTools, []gateway.HostedTool{gateway.ToolWebFetch}) {
+		t.Fatalf("defaults after removal: %d %s %v", resp.StatusCode, body, err)
+	}
+	d.BudgetUSD = 15
+	if resp, body := h.do(h.control, "PUT", "/control/defaults", h.admin, d); resp.StatusCode != http.StatusOK {
+		t.Fatalf("edit default budget: %d %s", resp.StatusCode, body)
+	}
+	resp, body = h.do(h.control, "GET", "/control/keys/"+string(alice), h.admin, nil)
+	var k gateway.Key
+	if err := json.Unmarshal(body, &k); err != nil || resp.StatusCode != http.StatusOK || !slices.Equal(k.AllowedHostedTools, []gateway.HostedTool{gateway.ToolWebFetch}) {
+		t.Fatalf("key after removal: %d %s %v", resp.StatusCode, body, err)
+	}
+}
+
+func TestEgressControlKeepsUniqueRules(t *testing.T) {
+	duplicate := gateway.EgressRule{Host: "example.test", Action: "allow"}
+	other := gateway.EgressRule{Host: "docs.example.test", Action: "allow"}
+	h := newHarness(t, func(cfg *gateway.Config) {
+		cfg.Egress.Rules = []gateway.EgressRule{duplicate, duplicate, other}
+	})
+	resp, body := h.do(h.control, "GET", "/control/egress", h.admin, nil)
+	var policy gateway.EgressPolicy
+	if err := json.Unmarshal(body, &policy); err != nil || resp.StatusCode != http.StatusOK || !slices.Equal(policy.Rules, []gateway.EgressRule{duplicate, other}) {
+		t.Fatalf("normalized rules: %d %s %v", resp.StatusCode, body, err)
+	}
+	policy.Rules = []gateway.EgressRule{other, other, duplicate}
+	resp, body = h.do(h.control, "PUT", "/control/egress", h.admin, policy)
+	if err := json.Unmarshal(body, &policy); err != nil || resp.StatusCode != http.StatusOK || !slices.Equal(policy.Rules, []gateway.EgressRule{other, duplicate}) {
+		t.Fatalf("saved rules: %d %s %v", resp.StatusCode, body, err)
+	}
+}
+
+func TestKeyPolicyEditPreservesRecordedSpend(t *testing.T) {
+	h := newHarness(t)
+	key := h.key(alice)
+	f := formats[0]
+	if resp, body := h.do(h.inference, "POST", f.path, key, f.first(f.model, false)); resp.StatusCode != http.StatusOK {
+		t.Fatalf("request: %d %s", resp.StatusCode, body)
+	}
+	path := "/control/keys/" + string(alice)
+	_, body := h.do(h.control, "GET", path, h.admin, nil)
+	var before gateway.Key
+	if err := json.Unmarshal(body, &before); err != nil || before.SpentUSD <= 0 {
+		t.Fatalf("recorded spend: %s %v", body, err)
+	}
+	resp, body := h.do(h.control, "PATCH", path, h.admin, map[string]any{"budgetUsd": 20})
+	var after gateway.Key
+	if err := json.Unmarshal(body, &after); err != nil || resp.StatusCode != http.StatusOK || after.BudgetUSD != 20 || after.SpentUSD != before.SpentUSD || !after.PeriodStart.Equal(before.PeriodStart) {
+		t.Fatalf("policy update: %d %s %v", resp.StatusCode, body, err)
+	}
+	resp, body = h.do(h.control, "PATCH", path, h.admin, map[string]any{"resetSpend": true})
+	if err := json.Unmarshal(body, &after); err != nil || resp.StatusCode != http.StatusOK || after.BudgetUSD != 20 || after.SpentUSD != 0 {
+		t.Fatalf("explicit reset: %d %s %v", resp.StatusCode, body, err)
+	}
+}
+
+func TestEmptyModelEntitlementsAreArrays(t *testing.T) {
+	h := newHarness(t, func(cfg *gateway.Config) {
+		cfg.Defaults.Models = nil
+	})
+	h.key(alice)
+	if resp, body := h.do(h.control, "GET", "/control/defaults", h.admin, nil); resp.StatusCode != http.StatusOK || !strings.Contains(string(body), `"models":[]`) {
+		t.Fatalf("empty defaults: %d %s", resp.StatusCode, body)
+	}
+	if resp, body := h.do(h.control, "GET", "/control/keys/"+string(alice), h.admin, nil); resp.StatusCode != http.StatusOK || !strings.Contains(string(body), `"allowedModels":[]`) {
+		t.Fatalf("empty tenant models: %d %s", resp.StatusCode, body)
 	}
 }

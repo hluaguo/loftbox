@@ -231,17 +231,22 @@ describe("classifyError", () => {
 })
 
 describe("connectAcpSocket", () => {
-  test("buffers client messages until the socket opens, then flushes them in order", () => {
+  test("rejects disconnected sends instead of replaying stale commands on the next socket", () => {
     const channel = connect()
-    channel.send({ type: "sessions.list" })
-    channel.send({ type: "session.attach", id: "s1" })
+    expect(channel.send({ type: "sessions.list" })).toBe(false)
+    expect(channel.send({ type: "session.attach", id: "s1" })).toBe(false)
     expect(latest().sent).toEqual([])
 
     latest().open()
-    expect(latest().sent).toEqual([JSON.stringify({ type: "sessions.list" }), JSON.stringify({ type: "session.attach", id: "s1" })])
+    expect(latest().sent).toEqual([])
 
-    channel.send({ type: "cancel", id: "s1" })
+    expect(channel.send({ type: "cancel", id: "s1" })).toBe(true)
     expect(latest().sent.at(-1)).toBe(JSON.stringify({ type: "cancel", id: "s1" }))
+    latest().drop()
+    expect(channel.send({ type: "prompt", id: "s1", content: [{ type: "text", text: "Continue" }] })).toBe(false)
+    vi.advanceTimersByTime(1200)
+    latest().open()
+    expect(latest().sent).toEqual([])
   })
 
   test("reports connecting, live and reconnecting as the socket changes", () => {

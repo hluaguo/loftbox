@@ -86,13 +86,13 @@ function SignInTerminal(props: { view: TerminalView }) {
           class="flex items-center gap-2 border-t border-line px-3 py-2"
           onSubmit={(event) => {
             event.preventDefault()
-            props.view.session.write(`${line()}\r`)
-            setLine("")
+            if (props.view.session.write(`${line()}\r`) !== false) setLine("")
           }}
         >
           <span aria-hidden="true" class="text-ink-subtle">›</span>
           <Input
             aria-label="Sign-in input"
+            data-agent-secret=""
             autocomplete="off"
             spellcheck={false}
             value={line()}
@@ -218,6 +218,7 @@ export type SignInCardProps = {
   onSignInAgain?: () => void
   onMethod: (methodId: string) => void
   onTerminal: () => void
+  onTerminalFailed?: () => void
   onAnswer: (requestId: string, action: ElicitationAction) => void
 }
 
@@ -235,6 +236,15 @@ export function SignInCardBody(props: SignInCardProps) {
   const { signIn } = useLoftd()
   const [terminal, setTerminal] = createSignal<TerminalView | null>(null)
   const [confirming, setConfirming] = createSignal(false)
+  let terminalAttempt = 0
+  useSubscription(() => () => {
+    terminalAttempt += 1
+    const current = terminal()
+    if (current) {
+      current.session.close()
+      props.onTerminalFailed?.()
+    }
+  })
   const methods = () => signInMethods(props.agent)
   const lost = () => props.vault?.lost === true
   const preparing = () => props.vault?.busy === true
@@ -254,18 +264,48 @@ export function SignInCardBody(props: SignInCardProps) {
       props.onMethod(method.id)
       return
     }
+    const attempt = ++terminalAttempt
     const [output, setOutput] = createSignal("")
-    const [open, setOpen] = createSignal(true)
-    const session = signIn.terminal(props.agent.name, method.id).open(
-      (text) => setOutput((prev) => prev + plainTerminalText(text)),
-      () => {
-        setOpen(false)
-        setTerminal(null)
-      },
-    )
-    session.resize(100, 24)
-    setTerminal({ session, output, open })
+    const [open, setOpen] = createSignal(false)
+    const onTerminalFailed = props.onTerminalFailed
+    let ended = false
+    const fail = () => {
+      if (attempt !== terminalAttempt || ended) return
+      ended = true
+      setOpen(false)
+      setTerminal(null)
+      onTerminalFailed?.()
+    }
     props.onTerminal()
+    try {
+      let raw = ""
+      const session = signIn.terminal(props.agent.name, method.id).open(
+        (text) => {
+          if (attempt !== terminalAttempt || ended) return
+          raw = (raw + text).slice(-128 * 1024)
+          setOutput(plainTerminalText(raw))
+        },
+        (close) => {
+          if (attempt !== terminalAttempt || ended) return
+          ended = true
+          setOpen(false)
+          setTerminal(null)
+          if (!close || !close.opened || close.code !== 1000 || close.reason !== "exited") onTerminalFailed?.()
+        },
+      )
+      void session.ready.then(() => {
+        if (attempt === terminalAttempt && !ended) setOpen(true)
+        return undefined
+      }, fail)
+      if (ended) {
+        session.close()
+        return
+      }
+      session.resize(100, 24)
+      setTerminal({ session, output, open })
+    } catch {
+      fail()
+    }
   }
   return (
     <>
@@ -314,7 +354,7 @@ export function SignInCardBody(props: SignInCardProps) {
           )
         }}
       </For>
-      <Show when={terminal()}>{(view) => <SignInTerminal view={view()} />}</Show>
+      <Show when={terminal()} keyed>{(view) => <SignInTerminal view={view} />}</Show>
       <Show when={lost() && !busy()}>
         <Show
           when={confirming()}

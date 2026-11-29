@@ -71,8 +71,9 @@ type Gateway struct {
 	limiter     *limiter
 	metrics     gatewayMetrics
 
-	mu      sync.Mutex
-	catalog map[string]Model
+	mu       sync.Mutex
+	catalog  map[string]Model
+	policyMu sync.Mutex
 }
 
 type gatewayMetrics struct {
@@ -251,6 +252,29 @@ func (g *Gateway) Catalog(ctx context.Context) (map[string]Model, error) {
 	if err != nil {
 		return nil, err
 	}
+	catalog, err := g.baseCatalog()
+	if err != nil {
+		return nil, err
+	}
+	for _, m := range overrides {
+		if !g.providerConfigured(m.Provider) {
+			continue
+		}
+		if err := m.validate(); err != nil {
+			g.log.Warn("ignoring invalid price override", "model", m.ID, "err", err)
+			continue
+		}
+		if m.Cost == nil {
+			g.log.Warn("ignoring invalid price override", "model", m.ID, "reason", "no cost")
+			continue
+		}
+		catalog[m.ID] = m
+	}
+	g.catalog = catalog
+	return catalog, nil
+}
+
+func (g *Gateway) baseCatalog() (map[string]Model, error) {
 	catalog := map[string]Model{}
 	for _, p := range g.providers {
 		for _, m := range g.prices.Models {
@@ -268,21 +292,6 @@ func (g *Gateway) Catalog(ctx context.Context) (map[string]Model, error) {
 			catalog[m.ID] = m
 		}
 	}
-	for _, m := range overrides {
-		if !g.providerConfigured(m.Provider) {
-			continue
-		}
-		if err := m.validate(); err != nil {
-			g.log.Warn("ignoring invalid price override", "model", m.ID, "err", err)
-			continue
-		}
-		if m.Cost == nil {
-			g.log.Warn("ignoring invalid price override", "model", m.ID, "reason", "no cost")
-			continue
-		}
-		catalog[m.ID] = m
-	}
-	g.catalog = catalog
 	return catalog, nil
 }
 
@@ -325,6 +334,9 @@ func (g *Gateway) defaults(ctx context.Context) (Defaults, error) {
 	if _, err := g.store.Setting(ctx, settingDefaults, &d); err != nil {
 		return Defaults{}, err
 	}
+	if d.Models == nil {
+		d.Models = []string{}
+	}
 	return d, nil
 }
 
@@ -344,7 +356,7 @@ func (g *Gateway) Egress(ctx context.Context) (EgressPolicy, error) {
 	if _, err := g.store.Setting(ctx, settingEgress, &p); err != nil {
 		return EgressPolicy{}, err
 	}
-	return p, nil
+	return p.unique(), nil
 }
 
 func (g *Gateway) effective(k Key, reset Period, now time.Time) Key {

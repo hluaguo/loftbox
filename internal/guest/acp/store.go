@@ -33,25 +33,41 @@ type SessionMeta struct {
 type SessionLog struct {
 	Meta          SessionMeta
 	Updates       []json.RawMessage
+	Events        []SessionEvent
 	ConfigOptions []json.RawMessage
 	Modes         json.RawMessage
 	Models        json.RawMessage
 }
 
+type SessionEvent struct {
+	At         time.Time
+	Update     json.RawMessage
+	Status     string
+	StopReason string
+	Error      string
+	Permission *PermissionPrompt
+	RequestID  string
+	Outcome    *PermissionOutcome
+}
+
 type storeLine struct {
-	Type           string            `json:"type"`
-	ID             string            `json:"id,omitempty"`
-	Agent          string            `json:"agent,omitempty"`
-	AgentSessionID string            `json:"agentSessionId,omitempty"`
-	Title          string            `json:"title,omitempty"`
-	Created        time.Time         `json:"created,omitempty"`
-	At             time.Time         `json:"at,omitempty"`
-	Update         json.RawMessage   `json:"update,omitempty"`
-	ConfigOptions  []json.RawMessage `json:"configOptions,omitempty"`
-	Modes          json.RawMessage   `json:"modes,omitempty"`
-	Models         json.RawMessage   `json:"models,omitempty"`
-	StopReason     string            `json:"stopReason,omitempty"`
-	Error          string            `json:"error,omitempty"`
+	Type           string             `json:"type"`
+	ID             string             `json:"id,omitempty"`
+	Agent          string             `json:"agent,omitempty"`
+	AgentSessionID string             `json:"agentSessionId,omitempty"`
+	Title          string             `json:"title,omitempty"`
+	Created        time.Time          `json:"created,omitempty"`
+	At             time.Time          `json:"at,omitempty"`
+	Update         json.RawMessage    `json:"update,omitempty"`
+	ConfigOptions  []json.RawMessage  `json:"configOptions,omitempty"`
+	Modes          json.RawMessage    `json:"modes,omitempty"`
+	Models         json.RawMessage    `json:"models,omitempty"`
+	StopReason     string             `json:"stopReason,omitempty"`
+	Error          string             `json:"error,omitempty"`
+	Status         string             `json:"status,omitempty"`
+	Permission     *PermissionPrompt  `json:"permission,omitempty"`
+	RequestID      string             `json:"requestId,omitempty"`
+	Outcome        *PermissionOutcome `json:"outcome,omitempty"`
 }
 
 type SessionStore struct {
@@ -132,6 +148,28 @@ func (s *SessionStore) AppendTurn(id string, at time.Time, stopReason, turnErr s
 	})
 }
 
+func (s *SessionStore) AppendTurnStarted(id string, at time.Time) error {
+	return s.appendLine(id, storeLine{Type: "turn", At: at, Status: "started"})
+}
+
+func (s *SessionStore) AppendPermission(id string, at time.Time, prompt PermissionPrompt) error {
+	return s.appendLine(id, storeLine{Type: "permission", At: at, Permission: &prompt})
+}
+
+func (s *SessionStore) AppendPermissionOutcome(id string, at time.Time, requestID string, outcome PermissionOutcome) error {
+	return s.appendLine(id, storeLine{Type: "permission.resolved", At: at, RequestID: requestID, Outcome: &outcome})
+}
+
+func turnStatus(stopReason, turnErr string) string {
+	if turnErr != "" {
+		return "error"
+	}
+	if stopReason == "cancelled" {
+		return "cancelled"
+	}
+	return "finished"
+}
+
 func (s *SessionStore) appendLine(id string, line storeLine) error {
 	if !validID(id) {
 		return fmt.Errorf("invalid session id %q", id)
@@ -189,7 +227,22 @@ func (s *SessionStore) Read(id string) (SessionLog, error) {
 				case "update":
 					if len(line.Update) > 0 {
 						log.Updates = append(log.Updates, line.Update)
+						log.Events = append(log.Events, SessionEvent{At: line.At, Update: line.Update})
 						applyUpdateState(&log, line.Update)
+					}
+				case "turn":
+					status := line.Status
+					if status == "" {
+						status = turnStatus(line.StopReason, line.Error)
+					}
+					log.Events = append(log.Events, SessionEvent{At: line.At, Status: status, StopReason: line.StopReason, Error: line.Error})
+				case "permission":
+					if line.Permission != nil {
+						log.Events = append(log.Events, SessionEvent{At: line.At, Permission: line.Permission})
+					}
+				case "permission.resolved":
+					if line.Outcome != nil {
+						log.Events = append(log.Events, SessionEvent{At: line.At, RequestID: line.RequestID, Outcome: line.Outcome})
 					}
 				case "meta":
 					if line.Title != "" {

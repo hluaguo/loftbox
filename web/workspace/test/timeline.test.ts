@@ -1,5 +1,5 @@
 import { describe, expect, test } from "vitest"
-import { applyUpdate, emptyView, type SessionView } from "../src/state/workspace.ts"
+import { applyUpdate, changedInReply, contentOf, emptyView, type SessionView } from "../src/state/workspace.ts"
 import { summarizeWork, type WorkItem, workSpan } from "../src/views/activity.tsx"
 import { toBlocks, toSegments } from "../src/views/conversation.tsx"
 import { parseTable, previewKind } from "../src/views/file-preview.tsx"
@@ -80,6 +80,23 @@ describe("toBlocks", () => {
     applyUpdate(view, { sessionUpdate: "tool_call", toolCallId: "w", title: "Saving", kind: "edit", status: "failed", locations: [{ path: "out.md" }] })
     expect(toBlocks(view.items).map((b) => b.kind)).toEqual(["work"])
   })
+
+  test("identifies files from real ACP absolute locations without duplicating the workspace root", () => {
+    const view = fresh()
+    applyUpdate(view, { sessionUpdate: "tool_call", toolCallId: "w", title: "Saving", kind: "edit", status: "completed", locations: [{ path: "/var/lib/loft/workspace/reports/q3.md" }] })
+    applyUpdate(view, { sessionUpdate: "tool_call", toolCallId: "e", title: "Editing", kind: "edit", status: "completed", locations: [{ path: "reports/q3.md" }, { path: "/tmp/other.md" }] })
+    expect(changedInReply(view.items)).toEqual({ files: ["reports/q3.md"], partial: true })
+    expect(toBlocks(view.items).find((b) => b.kind === "files")).toMatchObject({ paths: ["reports/q3.md"] })
+  })
+
+  test("encodes each attachment URI segment and restores the original filename", () => {
+    const view = fresh()
+    const attachment = "reports/100% #review?.md"
+    const blocks = contentOf({ text: "Review this", attachments: [attachment] })
+    expect(blocks[1]).toMatchObject({ uri: "file:///var/lib/loft/workspace/reports/100%25%20%23review%3F.md" })
+    for (const content of blocks) applyUpdate(view, { sessionUpdate: "user_message_chunk", content })
+    expect(view.items[0]).toMatchObject({ attachments: [attachment] })
+  })
 })
 
 describe("toSegments", () => {
@@ -129,6 +146,11 @@ test("previews pick a viewer by file type and parse quoted CSV cells", () => {
   expect(parseTable('name,note\nAcme,"big, ""key"" account"\n')).toEqual([
     ["name", "note"],
     ["Acme", 'big, "key" account'],
+  ])
+  expect(parseTable('name,note\r\nAcme,"first line\nsecond, ""quoted"" line"\r\nBeta,done\r\n')).toEqual([
+    ["name", "note"],
+    ["Acme", 'first line\nsecond, "quoted" line'],
+    ["Beta", "done"],
   ])
   expect(skillIn("/meeting-notes tuesday", [{ name: "meeting-notes", description: "" }])?.name).toBe("meeting-notes")
   expect(skillIn("/unknown hi", [{ name: "meeting-notes", description: "" }])).toBeNull()

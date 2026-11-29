@@ -27,7 +27,8 @@ The exemption file is also checked here: a stale entry, a glob, a count over `bu
 `lint/oxlint` wraps oxlint with the `correctness` and `suspicious` categories as errors, `eslint-plugin-solid`, `@interfere/landmines` for test hygiene, and the `loftbox-guard` plugin. `run.mjs` is the entry point, `loftbox-guard.mjs` holds the rules, and `test-rules.mjs` holds their fixtures, run by `loftdev check`.
 
 - Everywhere: `loftbox-guard/no-comments`, `no-cross-boundary-import`, and the `landmines` rules (no fixed sleeps, no silent catches, no conditional expects, no test doubles).
-- `web/`: Solid reactivity rules, `no-raw-effect`, `no-direct-fetch-in-ui`, `no-unsafe-dom-html`, and `no-raw-colors`, which confines raw colours and Tailwind palette classes to `web/shared`.
+- `web/`: Solid reactivity rules, `no-raw-effect`, `no-direct-fetch-in-ui`, `no-unsafe-dom-html`, and `no-raw-colors`, which confines raw colours and Tailwind palette classes to `web/shared`. `no-static-file-input-value` rejects a literal `value={[]}` on the UI SDK `FileInput` in source, including aliased imports; controlled pickers must commit their selection, or use an uncontrolled picker.
+- `web/workspace/src/`: `no-raw-workspace-storage` confines direct browser storage access to the tenant-scoped `state/storage.ts` module; it checks global references, not local names or test fixtures.
 - `agent/`: `no-unconfined-fs` (`node:fs` only through `agent/confined`), `no-child-process` (outside `agent/tools/shell`), `no-provider-literal` (models only from `LOFT_MODELS_FILE`), and `no-unbounded-fetch` (network calls carry an `AbortSignal` timeout).
 
 ## Adding a rule

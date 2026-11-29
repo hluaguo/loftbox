@@ -1,10 +1,11 @@
 import type { AgentInfo, SessionSummary } from "@loftbox/shared/api"
-import { fireEvent, render, screen } from "@solidjs/testing-library"
+import { fireEvent, render, screen, within } from "@solidjs/testing-library"
 import { expect, test } from "vitest"
 import { LoftdContext } from "../src/loftd-context.ts"
 import { emptyView } from "../src/state/workspace.ts"
 import { Conversation, emptyDraft } from "../src/views/conversation.tsx"
 import { Sidebar } from "../src/views/sidebar.tsx"
+import { SidePane } from "../src/views/side-pane.tsx"
 import { ToolsMenu } from "../src/views/tools-menu.tsx"
 import { createTestLoftd } from "./fixtures/test-loftd.ts"
 import { classList, contrast, textInk } from "./tokens.ts"
@@ -113,6 +114,23 @@ test("a delivered file's kind reads on the row highlight", async () => {
     </LoftdContext>
   ))
   expectReadsOnHover(await screen.findByText("Markdown · Saved to your files"), "a delivered file's kind")
+})
+
+test("workspace file metadata reads against hover and the highlighted file row", async () => {
+  render(() => (
+    <LoftdContext value={createTestLoftd({ delayScale: 0 })}>
+      <SidePane tab="files" onTab={noop} onClose={noop} agent="Loft" agentBusy={false} highlightFile="q3-sales-summary.md" onOpenFile={noop} desktopWanted={false} desktopAttempt={0} desktopControl="watching" onTakeDesktop={noop} onHandBackDesktop={noop} onViewerControl={noop} />
+    </LoftdContext>
+  ))
+  expectReadsOnHover(await screen.findByText("Folder"), "folder metadata")
+  const row = (await screen.findByRole("button", { name: "Open q3-sales-summary.md" })).closest("li")
+  if (!row) throw new Error("Expected a file row")
+  expect(classList(row)).toContain("bg-accent-soft")
+  const caption = within(row).getByText(/ · /)
+  expectReadsOnHover(caption, "file metadata")
+  for (const mode of ["light", "dark"] as const) {
+    expect(contrast(mode, textInk(caption), "accent-soft")).toBeGreaterThanOrEqual(BODY_TARGET)
+  }
 })
 
 test("quiet captions read on every resting layer", () => {

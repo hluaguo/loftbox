@@ -1,5 +1,6 @@
 import type { AvailableCommand, PermissionOption, PlanEntry, SessionConfigOption, ToolCallContent } from "@agentclientprotocol/sdk"
-import { useDocumentEvent, useStickToBottom, useTimeout } from "@loftbox/shared/effects"
+import { HttpError, type FilesApi } from "@loftbox/shared/api"
+import { useDocumentEvent, useStickToBottom, useSubscription, useTimeout } from "@loftbox/shared/effects"
 import { Badge } from "@loftbox/shared/ui/badge"
 import { Button, IconButton } from "@loftbox/shared/ui/button"
 import { useClipboard } from "@loftbox/shared/ui/clipboard"
@@ -539,7 +540,8 @@ function Turn(props: {
   live: boolean
   last: boolean
   onAnswer: (requestId: string, optionId: string) => void
-  onAnswerQuestion: (text: string) => void
+  onAnswerQuestion: (text: string) => unknown
+  canAnswerQuestion: boolean
   onOpenFile: (path: string) => void
   onRetry: () => void
   onContinue?: () => void
@@ -603,7 +605,7 @@ function Turn(props: {
                       <Switch>
                         <Match when={questionOf(tool().call)}>
                           {(data) => (
-                            <QuestionCard data={data()} agent={props.agent} status={tool().call.status} onSubmit={props.onAnswerQuestion} />
+                            <QuestionCard data={data()} agent={props.agent} status={tool().call.status} canSubmit={props.canAnswerQuestion} onSubmit={props.onAnswerQuestion} />
                           )}
                         </Match>
                         <Match when={handoffOf(tool().call)}>
@@ -795,6 +797,22 @@ function contextWarning(usage: SessionUsage | null): string | null {
   return pct >= 70 ? `Memory ${pct}% full` : null
 }
 
+async function uploadAttachment(files: FilesApi, file: File): Promise<string> {
+  const dot = file.name.lastIndexOf(".")
+  const base = dot > 0 ? file.name.slice(0, dot) : file.name
+  const ext = dot > 0 ? file.name.slice(dot) : ""
+  for (let copy = 1; copy <= 10; copy += 1) {
+    const path = copy === 1 ? file.name : `${base} (${copy})${ext}`
+    try {
+      await files.put(path, file)
+      return path
+    } catch (error) {
+      if (!(error instanceof HttpError) || error.status !== 412) throw error
+    }
+  }
+  throw new Error("A file with that name already exists.")
+}
+
 export function Composer(props: {
   modelPicker?: JSX.Element
   agent: string
@@ -802,8 +820,12 @@ export function Composer(props: {
   config: readonly SessionConfigOption[]
   usage: SessionUsage | null
   draft: Draft
+  currentDraft?: () => Draft
   onDraft: (draft: Draft) => void
-  onSend: (prompt: Prompt) => void
+  onAddAttachment?: (path: string) => void
+  onSend: (prompt: Prompt) => unknown
+  canSend?: boolean
+  clearOnSend?: boolean
   onCancel: () => void
   onConfigure: (configId: string, value: string) => void
   commands: readonly AvailableCommand[]
@@ -814,72 +836,106 @@ export function Composer(props: {
 }) {
   const { files } = useLoftd()
   const [textarea, setTextarea] = createSignal<HTMLTextAreaElement>()
-  const [uploading, setUploading] = createSignal<readonly string[]>([])
+  const [uploading, setUploading] = createSignal<readonly { readonly id: number; readonly name: string }[]>([])
   const [uploadError, setUploadError] = createSignal<string | null>(null)
   const [uploadNote, setUploadNote] = createSignal("")
   const [sendPending, setSendPending] = createSignal(false)
+  const [selectedFiles, setSelectedFiles] = createSignal<File[]>([])
+  const pending = new Map<number, { readonly id: number; readonly name: string }>()
+  let requested = false
+  let failed = false
+  let active = true
+  let nextUpload = 0
+  useSubscription(() => () => {
+    active = false
+  })
   const quotes = () => props.draft.quotes ?? []
+  const currentDraft = () => props.currentDraft?.() ?? props.draft
   const ready = () => Boolean(props.draft.text.trim() || props.draft.attachments.length || quotes().length)
-  const keepQuotes = (draft: Draft): Draft => ({ ...draft, quotes: props.draft.quotes })
-  const uploaded: string[] = []
+  const canSend = () => props.canSend !== false
+  const keepQuotes = (draft: Draft): Draft => ({ ...draft, quotes: currentDraft().quotes })
+  const requestSend = (value: boolean) => {
+    requested = value
+    setSendPending(value)
+  }
+  const changeDraft = (value: Draft) => {
+    requestSend(false)
+    props.onDraft(value)
+  }
   const dispatch = () => {
-    if (!ready()) return
-    props.onSend({ text: encodePromptWithQuotes(props.draft.text, props.draft.quotes), attachments: [...props.draft.attachments] })
-    uploaded.length = 0
-    setSendPending(false)
-    props.onDraft(emptyDraft)
+    requestSend(false)
+    if (!active || !canSend()) return
+    const value = currentDraft()
+    if (!value.text.trim() && value.attachments.length === 0 && !value.quotes?.length) return
+    const sent = props.onSend({ text: encodePromptWithQuotes(value.text, value.quotes), attachments: [...value.attachments] })
+    if (sent !== false && props.clearOnSend !== false) props.onDraft(emptyDraft)
   }
   const flushUploads = () => {
-    if (uploading().length > 0 || !sendPending()) return
+    if (!active || pending.size > 0 || !requested || failed) return
     dispatch()
   }
   const send = () => {
-    if (uploading().length > 0) {
-      setSendPending(true)
+    if (!canSend() || !ready()) return
+    if (pending.size > 0) {
+      requestSend(true)
       return
     }
     dispatch()
   }
   const removeQuote = (index: number) => {
-    props.onDraft({ text: props.draft.text, attachments: props.draft.attachments, quotes: quotes().filter((_, at) => at !== index) })
+    changeDraft({ text: props.draft.text, attachments: props.draft.attachments, quotes: quotes().filter((_, at) => at !== index) })
   }
   const removeAttachment = (path: string) => {
-    const at = uploaded.indexOf(path)
-    if (at >= 0) uploaded.splice(at, 1)
-    props.onDraft(keepQuotes({ text: props.draft.text, attachments: props.draft.attachments.filter((p) => p !== path) }))
+    changeDraft(keepQuotes({ text: props.draft.text, attachments: props.draft.attachments.filter((p) => p !== path) }))
   }
-  const addAttachment = (name: string) => {
-    if (!uploaded.includes(name)) uploaded.push(name)
-    const current = props.draft.attachments
-    const merged = [...current, ...uploaded.filter((entry) => !current.includes(entry))]
-    props.onDraft({ text: props.draft.text, attachments: merged, quotes: props.draft.quotes })
+  const addAttachment = (path: string) => {
+    if (!active) return
+    const current = currentDraft()
+    if (!current.attachments.includes(path)) props.onDraft({ ...current, attachments: [...current.attachments, path] })
   }
   const attachOne = async (file: File) => {
-    setUploadError(null)
-    setUploading([...uploading(), file.name])
+    const upload = { id: ++nextUpload, name: file.name }
+    const commit = props.onAddAttachment ?? addAttachment
+    pending.set(upload.id, upload)
+    setUploading([...pending.values()])
     setUploadNote(`Uploading ${file.name}.`)
     try {
-      await files.put(file.name, file)
-      if (!props.draft.attachments.includes(file.name)) addAttachment(file.name)
-      setUploadNote(`Uploaded ${file.name}.`)
+      const path = await uploadAttachment(files, file)
+      commit(path)
+      if (active) setUploadNote(`Uploaded ${path}.`)
     } catch {
-      setUploadError(`Couldn't upload ${file.name}`)
+      failed = true
+      if (active) {
+        setUploadError(`Couldn't upload ${file.name}`)
+        requestSend(false)
+      }
     } finally {
-      setUploading(uploading().filter((entry) => entry !== file.name))
-      queueMicrotask(flushUploads)
+      pending.delete(upload.id)
+      if (active) {
+        setUploading([...pending.values()])
+        if (pending.size === 0) {
+          setSelectedFiles([])
+          queueMicrotask(flushUploads)
+        }
+      }
     }
   }
   const attach = (picked: readonly File[]) => {
+    requestSend(false)
+    if (pending.size === 0) {
+      failed = false
+      setUploadError(null)
+    }
     for (const file of picked) void attachOne(file)
   }
   const skill = () => skillIn(props.draft.text, props.commands)
   const useSkill = (command: AvailableCommand) => {
     const rest = skill() ? withoutSkill(props.draft.text) : props.draft.text
-    props.onDraft(keepQuotes({ text: `/${command.name} ${rest}`, attachments: props.draft.attachments }))
+    changeDraft(keepQuotes({ text: `/${command.name} ${rest}`, attachments: props.draft.attachments }))
     textarea()?.focus()
   }
   const useApp = (app: CatalogApp) => {
-    props.onDraft(keepQuotes({ text: withPrompt(props.draft.text, appPrompt(app)), attachments: props.draft.attachments }))
+    changeDraft(keepQuotes({ text: withPrompt(props.draft.text, appPrompt(app)), attachments: props.draft.attachments }))
     textarea()?.focus()
   }
   const model = () => props.config.find((o) => o.category === "model" && o.type === "select")
@@ -894,7 +950,10 @@ export function Composer(props: {
     return next === undefined ? null : { id: option.id, value: next.value }
   }
   return (
-    <FileInput aria-label="Attach files" multiple value={[]} onValueChange={(picked) => attach(picked)}>
+    <FileInput aria-label="Attach files" multiple value={selectedFiles()} onValueChange={(picked, details) => {
+      setSelectedFiles(picked)
+      if (details.added.length > 0) attach(details.added)
+    }}>
       <FileInputDropzone
         pasteTarget={() => textarea()}
         class="group/drop relative block rounded-2xl border border-edge bg-raised shadow-card transition-colors focus-within:border-edge-focus data-dragging:border-accent data-dragging:bg-accent-soft motion-reduce:transition-none"
@@ -913,7 +972,7 @@ export function Composer(props: {
                   icon="close"
                   size="xs"
                   label={`Don't use ${skillTitle(command().name)}`}
-                  onClick={() => props.onDraft(keepQuotes({ text: withoutSkill(props.draft.text), attachments: props.draft.attachments }))}
+                  onClick={() => changeDraft(keepQuotes({ text: withoutSkill(props.draft.text), attachments: props.draft.attachments }))}
                 />
               </span>
               <Show when={command().input?.hint}>{(hint) => <span class="truncate text-xs text-ink-subtle">Add {hint()}</span>}</Show>
@@ -928,10 +987,10 @@ export function Composer(props: {
         <Show when={uploading().length > 0}>
           <ul aria-label="Uploading files" class="flex flex-wrap gap-1.5 px-3 pt-3">
             <For each={uploading()}>
-              {(name) => (
+              {(upload) => (
                 <li class="inline-flex h-7 max-w-full items-center gap-1.5 rounded-lg bg-chip px-2 text-xs text-ink-muted">
                   <Spinner class="size-3.5" />
-                  Uploading {name}
+                  Uploading {upload.name}
                 </li>
               )}
             </For>
@@ -957,7 +1016,7 @@ export function Composer(props: {
           autofocus={props.autofocus}
           rows={1}
           value={props.draft.text}
-          onValueChange={(value) => props.onDraft(keepQuotes({ text: value, attachments: props.draft.attachments }))}
+          onValueChange={(value) => changeDraft(keepQuotes({ text: value, attachments: currentDraft().attachments }))}
           onKeyDown={(event: KeyboardEvent) => {
             if (event.key === "Tab" && event.shiftKey) {
               const next = cycleMode()
@@ -997,7 +1056,7 @@ export function Composer(props: {
           <div class="ms-auto flex min-w-0 items-center gap-1.5">
             <Show when={contextWarning(props.usage)}>{(warning) => <span class="text-xs text-warning">{warning()}</span>}</Show>
             <Show when={uploading().length > 0}>
-              <span class="text-xs text-ink-subtle">Uploading files…</span>
+              <span class="text-xs text-ink-subtle">{sendPending() ? "Sends when uploads finish" : "Uploading files…"}</span>
             </Show>
             <Show when={model()} fallback={props.modelPicker}>
               {(option) => (
@@ -1018,10 +1077,10 @@ export function Composer(props: {
               <IconButton
                 icon="send"
                 label={props.running ? "Queue message" : "Send"}
-                variant={ready() ? "primary" : "subtle"}
+                variant={ready() && canSend() ? "primary" : "subtle"}
                 shape="round"
                 size="md"
-                disabled={!ready()}
+                disabled={!ready() || !canSend()}
                 onClick={send}
               />
             </Show>
@@ -1060,14 +1119,18 @@ export function Conversation(props: {
   agent: string
   running: boolean
   draft: Draft
+  currentDraft?: () => Draft
   onDraft: (draft: Draft) => void
-  onSend: (prompt: Prompt) => void
+  onAddAttachment?: (path: string) => void
+  onSend: (prompt: Prompt) => unknown
+  canSend?: boolean
   onCancel: () => void
   onAnswer: (requestId: string, optionId: string) => void
   onConfigure: (configId: string, value: string) => void
   onUnqueue: (key: string) => void
   onSendQueued: (key: string) => void
   onRetry: () => void
+  onClearActionError?: () => void
   onOpenFile: (path: string) => void
   onWatch: () => void
   awaitingApproval: boolean
@@ -1076,7 +1139,7 @@ export function Conversation(props: {
   takeover: boolean
   onHandBack: () => void
   onTakeControl: () => void
-  onAnswerQuestion?: (text: string) => void
+  onAnswerQuestion?: (text: string) => unknown
   onContinue?: () => void
   composerRef?: (element: HTMLTextAreaElement) => void
 }) {
@@ -1126,8 +1189,9 @@ export function Conversation(props: {
   const segments = createMemo(() => toSegments(toBlocks(props.view.items)))
   const stick = useStickToBottom(scroller, () => JSON.stringify(props.view.items.at(-1) ?? null) + props.view.items.length)
   const answerQuestion = (text: string) => {
-    if (props.onAnswerQuestion) props.onAnswerQuestion(text)
-    else props.onSend({ text, attachments: [] })
+    if (props.running || props.canSend === false) return false
+    if (props.onAnswerQuestion) return props.onAnswerQuestion(text)
+    return props.onSend({ text, attachments: [] })
   }
   const cite = (text: string) => {
     const quote: QuoteRef = { text: text.slice(0, 400).trim() }
@@ -1179,6 +1243,7 @@ export function Conversation(props: {
                         last={index() === segments().length - 1}
                         onAnswer={props.onAnswer}
                         onAnswerQuestion={answerQuestion}
+                        canAnswerQuestion={!props.running && props.canSend !== false && index() === segments().length - 1}
                         onOpenFile={props.onOpenFile}
                         onRetry={props.onRetry}
                         onContinue={props.onContinue}
@@ -1288,8 +1353,11 @@ export function Conversation(props: {
             config={props.view.config}
             usage={props.view.usage}
             draft={props.draft}
+            currentDraft={props.currentDraft}
             onDraft={props.onDraft}
+            onAddAttachment={props.onAddAttachment}
             onSend={props.onSend}
+            canSend={props.canSend}
             onCancel={props.onCancel}
             onConfigure={props.onConfigure}
             placeholder={props.awaitingApproval ? `Or tell ${props.agent} what to do instead…` : undefined}
@@ -1299,6 +1367,15 @@ export function Conversation(props: {
               props.composerRef?.(element)
             }}
           />
+          <Show when={props.view.actionError}>
+            {(message) => (
+              <ErrorNotice
+                class="mt-2"
+                message={message()}
+                actions={props.onClearActionError && <Button size="sm" variant="ghost" onClick={() => props.onClearActionError?.()}>Dismiss</Button>}
+              />
+            )}
+          </Show>
         </div>
       </div>
     </div>
@@ -1326,8 +1403,11 @@ export function Welcome(props: {
   commands: readonly AvailableCommand[]
   apps?: ToolApps
   draft: Draft
+  currentDraft?: () => Draft
   onDraft: (draft: Draft) => void
-  onSend: (prompt: Prompt) => void
+  onAddAttachment?: (path: string) => void
+  onSend: (prompt: Prompt) => unknown
+  canSend?: boolean
   composerRef?: (element: HTMLTextAreaElement) => void
 }) {
   const [offset, setOffset] = createSignal(0)
@@ -1347,8 +1427,12 @@ export function Welcome(props: {
           config={[]}
           usage={null}
           draft={props.draft}
+          currentDraft={props.currentDraft}
           onDraft={props.onDraft}
+          onAddAttachment={props.onAddAttachment}
           onSend={props.onSend}
+          canSend={props.canSend}
+          clearOnSend={false}
           onCancel={() => undefined}
           onConfigure={() => undefined}
           placeholder={preview() ?? undefined}

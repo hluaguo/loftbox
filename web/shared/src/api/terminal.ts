@@ -1,14 +1,17 @@
 import { workspaceSocketUrl } from "./acp-socket.ts"
-import type { TerminalApi, TerminalSession } from "./protocol.ts"
+import type { TerminalApi, TerminalSession, TerminalClose } from "./protocol.ts"
 
 export type TerminalTransport = (url: string) => WebSocket
 
 export type TerminalApiOptions = {
   readonly transport?: TerminalTransport
   readonly url?: string
+  readonly connectTimeoutMs?: number
 }
 
 const DEFAULT_URL = "/terminal/ws"
+const CONNECT_TIMEOUT_MS = 15_000
+const MAX_QUEUED_CHARS = 64 * 1024
 
 function browserTransport(url: string): WebSocket {
   return new WebSocket(url)
@@ -33,22 +36,47 @@ export function createTerminalApi(options?: TerminalApiOptions): TerminalApi {
       let queuedResize: { readonly cols: number; readonly rows: number } | null = null
       let opened = false
       let closed = false
+      let queuedChars = 0
+      let connectTimer: ReturnType<typeof setTimeout> | undefined
       const ready = Promise.withResolvers<void>()
 
-      const finish = () => {
+      const stopTimer = () => {
+        clearTimeout(connectTimer)
+        connectTimer = undefined
+      }
+      const finish = (event?: CloseEvent) => {
         if (closed) return
         closed = true
+        stopTimer()
+        if (!opened) ready.reject(new Error("Couldn't connect to the terminal."))
+        queued.length = 0
+        queuedChars = 0
+        queuedResize = null
         onData(decoder.decode())
-        onClose?.()
+        const info: TerminalClose = { opened, code: event?.code ?? 0, reason: event?.reason ?? "" }
+        onClose?.(info)
+      }
+
+      const send = (data: string | Uint8Array): boolean => {
+        try {
+          socket.send(data)
+          return true
+        } catch {
+          finish()
+          socket.close()
+          return false
+        }
       }
 
       socket.addEventListener("open", () => {
         if (closed) return
+        stopTimer()
         opened = true
         ready.resolve()
-        for (const data of queued.splice(0)) socket.send(encoder.encode(data))
-        if (queuedResize !== null) {
-          socket.send(JSON.stringify({ type: "resize", cols: queuedResize.cols, rows: queuedResize.rows }))
+        queuedChars = 0
+        for (const data of queued.splice(0)) if (!send(encoder.encode(data))) break
+        if (!closed && queuedResize !== null) {
+          send(JSON.stringify({ type: "resize", cols: queuedResize.cols, rows: queuedResize.rows }))
           queuedResize = null
         }
       })
@@ -57,32 +85,46 @@ export function createTerminalApi(options?: TerminalApiOptions): TerminalApi {
         const bytes = bytesOf(event.data)
         if (bytes !== null) onData(decoder.decode(bytes, { stream: true }))
       })
-      socket.addEventListener("close", () => {
-        ready.resolve()
+      socket.addEventListener("close", finish)
+      socket.addEventListener("error", () => {
+        if (closed) return
         finish()
+        socket.close()
       })
+      connectTimer = setTimeout(() => {
+        if (closed || opened) return
+        finish()
+        socket.close()
+      }, options?.connectTimeoutMs ?? CONNECT_TIMEOUT_MS)
 
       const session: TerminalSession = {
         ready: ready.promise,
         write(data) {
-          if (closed) return
+          if (closed || socket.readyState === WebSocket.CLOSING || socket.readyState === WebSocket.CLOSED) return false
           if (!opened) {
+            if (queuedChars + data.length > MAX_QUEUED_CHARS) return false
             queued.push(data)
-            return
+            queuedChars += data.length
+            return true
           }
-          socket.send(encoder.encode(data))
+          return send(encoder.encode(data))
         },
         resize(cols, rows) {
-          if (closed) return
+          if (closed || socket.readyState === WebSocket.CLOSING || socket.readyState === WebSocket.CLOSED) return
           if (!opened) {
             queuedResize = { cols, rows }
             return
           }
-          socket.send(JSON.stringify({ type: "resize", cols, rows }))
+          send(JSON.stringify({ type: "resize", cols, rows }))
         },
         close() {
+          if (closed) return
           closed = true
-          ready.resolve()
+          stopTimer()
+          if (!opened) ready.reject(new Error("Terminal connection was closed."))
+          queued.length = 0
+          queuedChars = 0
+          queuedResize = null
           socket.close()
         },
       }

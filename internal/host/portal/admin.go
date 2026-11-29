@@ -285,12 +285,21 @@ func (s *Server) adminDeleteAgentOverride(w http.ResponseWriter, r *http.Request
 }
 
 func (s *Server) adminEvents(w http.ResponseWriter, r *http.Request, _ Session) {
+	limit := 500
+	if raw := r.URL.Query().Get("limit"); raw != "" {
+		n, err := strconv.Atoi(raw)
+		if err != nil || n <= 0 || n > 5000 {
+			httpx.Error(w, http.StatusBadRequest, "limit must be 1-5000")
+			return
+		}
+		limit = n
+	}
 	since, _, err := querySince(r)
 	if err != nil {
 		httpx.Error(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	events, err := s.store.events(r.Context(), since, 500)
+	events, err := s.store.events(r.Context(), since, limit)
 	if err != nil {
 		httpx.Error(w, http.StatusInternalServerError, "list failed")
 		return

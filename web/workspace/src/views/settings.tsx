@@ -1,5 +1,6 @@
 import type { JSX } from "@solidjs/web"
 import type { Account, AgentInfo, ElicitationAction } from "@loftbox/shared/api"
+import { Button as BaseButton } from "@ui-sdk/solid/button"
 import { For, onSettled, Show } from "solid-js"
 import type { SignInPrompt, SignInState, VaultView } from "../state/workspace.ts"
 import { SignInCardBody } from "./sign-in.tsx"
@@ -26,6 +27,7 @@ export function Settings(props: {
   onSignInAgain: (agent: string) => void
   onMethod: (agent: string, methodId: string) => void
   onTerminal: (agent: string) => void
+  onTerminalFailed?: (agent: string) => void
   onAnswer: (requestId: string, action: ElicitationAction) => void
 }) {
   const accounts = () => props.agents.filter((agent) => agent.signIn === "user")
@@ -55,8 +57,8 @@ export function Settings(props: {
               <h2 class="text-sm font-medium text-ink">Account</h2>
               <div class="mt-3 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-line px-4 py-3">
                 <div class="flex min-w-0 flex-col gap-0.5">
-                  <span class="truncate text-[13px] text-ink">{account().name || account().email}</span>
-                  <span class="truncate text-xs text-ink-muted">{account().email}</span>
+                  <span class="truncate text-[13px] text-ink">{account().name || account().email || "Your account"}</span>
+                  <Show when={account().email}><span class="truncate text-xs text-ink-muted">{account().email}</span></Show>
                 </div>
                 <div class="flex items-center gap-2">
                   <Show when={account().role === "admin" && account().portal.length > 0}>
@@ -68,12 +70,12 @@ export function Settings(props: {
                     </a>
                   </Show>
                   <form method="post" action="/_loftbox/logout">
-                    <button
+                    <BaseButton
                       type="submit"
                       class="ui-button-frame ui-btn-ghost inline-flex h-7 items-center rounded-lg px-3 text-[13px] font-medium"
                     >
                       Sign out
-                    </button>
+                    </BaseButton>
                   </form>
                 </div>
               </div>
@@ -104,6 +106,7 @@ export function Settings(props: {
                       onSignInAgain={() => props.onSignInAgain(agent.name)}
                       onMethod={(methodId) => props.onMethod(agent.name, methodId)}
                       onTerminal={() => props.onTerminal(agent.name)}
+                      onTerminalFailed={() => props.onTerminalFailed?.(agent.name)}
                       onAnswer={props.onAnswer}
                     />
                   </section>

@@ -41,6 +41,14 @@ func (r *Root) Create(name string, perm fs.FileMode) (*os.File, error) {
 	return r.root.OpenFile(clean, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, perm)
 }
 
+func (r *Root) CreateExclusive(name string, perm fs.FileMode) (*os.File, error) {
+	clean, err := r.clean(name)
+	if err != nil {
+		return nil, err
+	}
+	return r.root.OpenFile(clean, os.O_WRONLY|os.O_CREATE|os.O_EXCL, perm)
+}
+
 func (r *Root) OpenAppend(name string, perm fs.FileMode) (*os.File, error) {
 	clean, err := r.clean(name)
 	if err != nil {
@@ -115,4 +123,22 @@ func (r *Root) Rename(from, to string) error {
 		return &fs.PathError{Op: "rename", Path: from, Err: fs.ErrPermission}
 	}
 	return r.root.Rename(src, dst)
+}
+
+func (r *Root) RenameNew(from, to string) error {
+	src, err := r.clean(from)
+	if err != nil {
+		return err
+	}
+	dst, err := r.clean(to)
+	if err != nil {
+		return err
+	}
+	if src == "." || dst == "." {
+		return &fs.PathError{Op: "rename", Path: from, Err: fs.ErrPermission}
+	}
+	if err := r.root.Link(src, dst); err != nil {
+		return err
+	}
+	return r.root.Remove(src)
 }

@@ -2,6 +2,7 @@ package loftd
 
 import (
 	"context"
+	"crypto/rand"
 	"errors"
 	"fmt"
 	"io"
@@ -95,8 +96,10 @@ func (s *Server) Handler() http.Handler {
 		mux.HandleFunc("GET /terminal/ws", s.cfg.Terminal.ServeWS)
 	}
 	mux.HandleFunc("GET /desktop/ws", s.cfg.Desktop.ServeWS)
+	mux.HandleFunc("POST /desktop/wake", s.wakeDesktop)
 	mux.Handle("GET /desktop/", s.desktopApp())
 	mux.HandleFunc("GET /files/{path...}", s.getFile)
+	mux.HandleFunc("GET /preview/{path...}", s.previewFile)
 	mux.HandleFunc("PUT /files/{path...}", s.putFile)
 	mux.HandleFunc("DELETE /files/{path...}", s.deleteFile)
 	mux.Handle("GET /", s.workspaceApp())
@@ -248,12 +251,21 @@ func (s *Server) getFile(w http.ResponseWriter, r *http.Request) {
 		httpx.WriteJSON(w, http.StatusOK, out)
 		return
 	}
+	if !info.Mode().IsRegular() {
+		httpx.Error(w, http.StatusBadRequest, "not a regular file")
+		return
+	}
 	f, err := s.cfg.Workspace.Open(name)
 	if err != nil {
 		s.fileError(w, err)
 		return
 	}
 	defer f.Close()
+	info, err = f.Stat()
+	if err != nil || !info.Mode().IsRegular() {
+		httpx.Error(w, http.StatusBadRequest, "not a regular file")
+		return
+	}
 	attachment(w, path.Base(name))
 	w.Header().Set("Content-Type", "application/octet-stream")
 	http.ServeContent(w, r, "", info.ModTime(), f)
@@ -284,8 +296,8 @@ func (s *Server) putFile(w http.ResponseWriter, r *http.Request) {
 		s.fileError(w, err)
 		return
 	}
-	tmp := path.Join(path.Dir(name), ".loftd-upload-"+path.Base(name))
-	f, err := s.cfg.Workspace.Create(tmp, 0o660)
+	tmp := path.Join(path.Dir(name), ".loftd-upload-"+rand.Text())
+	f, err := s.cfg.Workspace.CreateExclusive(tmp, 0o660)
 	if err != nil {
 		s.fileError(w, err)
 		return
@@ -297,8 +309,17 @@ func (s *Server) putFile(w http.ResponseWriter, r *http.Request) {
 		httpx.Error(w, http.StatusRequestEntityTooLarge, "upload failed or too large")
 		return
 	}
-	if err := s.cfg.Workspace.Rename(tmp, name); err != nil {
+	if r.Header.Get("If-None-Match") == "*" {
+		err = s.cfg.Workspace.RenameNew(tmp, name)
+	} else {
+		err = s.cfg.Workspace.Rename(tmp, name)
+	}
+	if err != nil {
 		_ = s.cfg.Workspace.Remove(tmp)
+		if errors.Is(err, fs.ErrExist) {
+			httpx.Error(w, http.StatusPreconditionFailed, "a file with this name already exists")
+			return
+		}
 		s.fileError(w, err)
 		return
 	}

@@ -11,6 +11,7 @@ export type WorkspaceView = {
   readonly state: WorkspaceState
   readonly enterUrl?: string
   readonly reason?: string
+  readonly queuePosition?: number
 }
 
 export type PortalApi = {

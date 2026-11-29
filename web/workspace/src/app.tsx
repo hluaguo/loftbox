@@ -1,8 +1,9 @@
 import type { AvailableCommand } from "@agentclientprotocol/sdk"
-import type { DesktopControlPhase, WorkspaceStatus } from "@loftbox/shared/api"
-import { useDelayedValue, useDocumentEvent, useInterval, useTimeout, useTrackedEffect } from "@loftbox/shared/effects"
+import { HttpError, type DesktopControlPhase, type WorkspaceStatus } from "@loftbox/shared/api"
+import { useDelayedValue, useDocumentEvent, useInterval, useSubscription, useTimeout, useTrackedEffect } from "@loftbox/shared/effects"
 import { Badge } from "@loftbox/shared/ui/badge"
 import { Button, IconButton } from "@loftbox/shared/ui/button"
+import { ErrorNotice } from "@loftbox/shared/ui/error-notice"
 import { Icon, Spinner } from "@loftbox/shared/ui/icon"
 import { useWorkspaceLayout } from "@loftbox/shared/ui/layout"
 import { Panel } from "@loftbox/shared/ui/panel"
@@ -17,6 +18,7 @@ import { useLoftd } from "./loftd-context.ts"
 import { needsYouReason, statusOf, vaultNeedsYou } from "./state/workspace.ts"
 import { createWorkspace, pendingPermission, type Prompt, type TimelineItem } from "./state/workspace.ts"
 import { appPrompt, marketplaceApps, type CatalogApp, readAddedApps, withPrompt, writeAddedApps } from "./state/apps.ts"
+import { readWorkspaceStorage, writeWorkspaceStorage } from "./state/storage.ts"
 import { savedFiles, type WorkItem } from "./views/activity.tsx"
 import { Conversation, type Draft, emptyDraft, Welcome } from "./views/conversation.tsx"
 import type { CiteSelection } from "./views/file-preview.tsx"
@@ -31,14 +33,6 @@ const NEW_TASK = "new"
 const DRAFTS_KEY = "loftbox:drafts:v1"
 const PLACE_KEY = "loftbox:place:v1"
 const DEFAULT_AGENT_KEY = "loftbox:default-agent:v1"
-
-function readDefaultAgent() {
-  try {
-    return localStorage.getItem(DEFAULT_AGENT_KEY)
-  } catch {
-    return null
-  }
-}
 
 const LOGOUT_PATH = "/_loftbox/logout"
 
@@ -65,10 +59,9 @@ function parseDraft(value: unknown): Draft | null {
   return { text, attachments: paths, quotes }
 }
 
-function readDrafts(): Record<string, Draft> {
-  if (typeof localStorage === "undefined") return {}
+function readDrafts(tenant: string | null): Record<string, Draft> {
   try {
-    const raw = localStorage.getItem(DRAFTS_KEY)
+    const raw = readWorkspaceStorage(tenant, DRAFTS_KEY)
     if (raw === null) return {}
     const parsed: unknown = JSON.parse(raw)
     if (typeof parsed !== "object" || parsed === null) return {}
@@ -84,13 +77,8 @@ function readDrafts(): Record<string, Draft> {
   }
 }
 
-function writeDrafts(drafts: Record<string, Draft>): void {
-  if (typeof localStorage === "undefined") return
-  try {
-    localStorage.setItem(DRAFTS_KEY, JSON.stringify(drafts))
-  } catch (error) {
-    void error
-  }
+function writeDrafts(tenant: string | null, drafts: Record<string, Draft>): void {
+  writeWorkspaceStorage(tenant, DRAFTS_KEY, JSON.stringify(drafts))
 }
 
 function workItems(items: readonly TimelineItem[]): WorkItem[] {
@@ -110,10 +98,9 @@ function parsePlace(value: unknown): Place | null {
   return { task: id, agent: id === null ? null : owner, view: destination }
 }
 
-function readPlace(): Place | null {
-  if (typeof localStorage === "undefined") return null
+function readPlace(tenant: string | null): Place | null {
   try {
-    const raw = localStorage.getItem(PLACE_KEY)
+    const raw = readWorkspaceStorage(tenant, PLACE_KEY)
     if (raw === null) return null
     return parsePlace(JSON.parse(raw))
   } catch (error) {
@@ -122,14 +109,8 @@ function readPlace(): Place | null {
   }
 }
 
-function writePlace(place: Place | null): void {
-  if (typeof localStorage === "undefined") return
-  try {
-    if (place === null) localStorage.removeItem(PLACE_KEY)
-    else localStorage.setItem(PLACE_KEY, JSON.stringify(place))
-  } catch (error) {
-    void error
-  }
+function writePlace(tenant: string | null, place: Place | null): void {
+  writeWorkspaceStorage(tenant, PLACE_KEY, place === null ? null : JSON.stringify(place))
 }
 
 export function App() {
@@ -144,24 +125,106 @@ export function App() {
   const [desktopWanted, setDesktopWanted] = createSignal(false)
   const [desktopAttempt, setDesktopAttempt] = createSignal(0)
   const [desktopControl, setDesktopControl] = createSignal<DesktopControlPhase>("watching")
+  const [desktopWaking, setDesktopWaking] = createSignal(false)
+  const [desktopError, setDesktopError] = createSignal<string | null>(null)
+  let previousSideMode: "inline" | "sheet" | undefined
+  useTrackedEffect(() => layout().sideMode, (mode) => {
+    if (previousSideMode !== undefined && previousSideMode !== mode) {
+      setDesktopControl("watching")
+      setDesktopAttempt((attempt) => attempt + 1)
+    }
+    previousSideMode = mode
+  })
   const afterMotion = useTimeout()
   const [sideTab, setSideTab] = createSignal<SideTab>("desktop")
   const [highlightFile, setHighlightFile] = createSignal<string | null>(null)
+  const [highlightAttempt, setHighlightAttempt] = createSignal(0)
   const [status, setStatus] = createSignal<WorkspaceStatus | null>(null)
+  const [statusError, setStatusError] = createSignal(false)
+  const [identityLoaded, setIdentityLoaded] = createSignal(false)
+  const [identityInvalid, setIdentityInvalid] = createSignal(false)
+  const [storageTenant, setStorageTenant] = createSignal<string | null>(null)
+  let verifiedTenant: string | null = null
   const [draftAgent, setDraftAgent] = createSignal<string | null>(null)
-  const [drafts, setDrafts] = createSignal<Record<string, Draft>>(readDrafts())
+  const [preferredAgent, setPreferredAgent] = createSignal<string | null>(null)
+  let draftValues: Record<string, Draft> = {}
+  const [drafts, setDrafts] = createSignal(draftValues)
   const [view, setView] = createSignal<WorkspaceDestination | null>(null)
   const [viewShown, setViewShown] = createSignal(false)
-  const [addedApps, setAddedApps] = createSignal<readonly string[]>(readAddedApps())
+  const [addedApps, setAddedApps] = createSignal<readonly string[]>([])
   const [viewAgent, setViewAgent] = createSignal<string | null>(null)
+  let storedPlace: Place | null = null
+  let placeRestored = false
+  let placeTouched = false
+  let storageEpoch = 0
+  let mounted = true
+  let pollingStatus = false
+  let signingOut = false
   let tasksButton: HTMLButtonElement | undefined
   let viewOpener: HTMLElement | undefined
   let composerElement: HTMLTextAreaElement | undefined
-  const pollStatus = async () => {
-    const next = await loftd.status.get()
-    setStatus(next)
+  useSubscription(() => () => {
+    mounted = false
+    storageEpoch += 1
+  })
+  const clearBrowserState = () => {
+    storageEpoch += 1
+    draftValues = {}
+    setDrafts(draftValues)
+    setDraftAgent(null)
+    setPreferredAgent(null)
+    setAddedApps([])
+    verifiedTenant = null
+    setStorageTenant(null)
+    workspace.setStorageTenant(null)
+    workspace.clear()
   }
-  void pollStatus()
+  const invalidateIdentity = () => {
+    clearBrowserState()
+    setIdentityInvalid(true)
+    loftd.sessions.close()
+  }
+  const loadBrowserState = (tenant: string | null) => {
+    if (identityLoaded() && verifiedTenant === tenant) return
+    if (verifiedTenant !== null && verifiedTenant !== tenant) {
+      invalidateIdentity()
+      return
+    }
+    if (tenant !== null) placeRestored = false
+    verifiedTenant = tenant
+    setStorageTenant(tenant)
+    workspace.setStorageTenant(tenant)
+    draftValues = { ...readDrafts(tenant), ...draftValues }
+    setDrafts(draftValues)
+    writeDrafts(tenant, draftValues)
+    setPreferredAgent(preferredAgent() ?? readWorkspaceStorage(tenant, DEFAULT_AGENT_KEY))
+    if (preferredAgent() !== null) writeWorkspaceStorage(tenant, DEFAULT_AGENT_KEY, preferredAgent())
+    const pinned = [...new Set([...readAddedApps(tenant), ...addedApps()])]
+    setAddedApps(pinned)
+    writeAddedApps(tenant, pinned)
+    storedPlace = readPlace(tenant)
+    setIdentityLoaded(true)
+  }
+  const pollStatus = async () => {
+    if (!mounted || pollingStatus || signingOut || untrack(identityInvalid)) return
+    pollingStatus = true
+    try {
+      const next = await loftd.status.get()
+      if (!mounted || signingOut) return
+      loadBrowserState(next.account?.tenant || null)
+      setStatus(next)
+      setStatusError(false)
+    } catch (error) {
+      if (!mounted || signingOut) return
+      if (error instanceof HttpError && (error.status === 401 || error.status === 403)) invalidateIdentity()
+      else setStatusError(true)
+    } finally {
+      pollingStatus = false
+    }
+  }
+  useTrackedEffect(() => identityInvalid(), (invalid) => {
+    if (!invalid) void pollStatus()
+  })
   useInterval(pollStatus, 15_000)
 
   const delayedPhase = useDelayedValue(() => state.phase, (phase) => phase === "live" || phase === "connecting", 3000, 400)
@@ -186,6 +249,7 @@ export function App() {
     queueMicrotask(() => target?.focus())
   }
   const openView = (destination: WorkspaceDestination, agent: string | null, opener?: HTMLElement) => {
+    if (opener) placeTouched = true
     if (opener) viewOpener = opener
     setViewAgent(agent)
     setView(destination)
@@ -193,6 +257,7 @@ export function App() {
     if (drawerOpen()) setDrawerOpen(false)
   }
   const openTask = (id: string) => {
+    placeTouched = true
     hideView()
     workspace.open(id)
   }
@@ -206,21 +271,14 @@ export function App() {
     })
   })
 
-  const [preferredAgent, setPreferredAgent] = createSignal(readDefaultAgent())
   const saveDefaultAgent = (name: string) => {
     setPreferredAgent(name)
-    try {
-      localStorage.setItem(DEFAULT_AGENT_KEY, name)
-    } catch {
-      return
-    }
+    writeWorkspaceStorage(verifiedTenant, DEFAULT_AGENT_KEY, name)
   }
   const agentChoices = () => state.agents.map((agent) => ({ value: agent.name, label: agent.label }))
   const defaultAgent = () => state.agents.find((a) => a.name === preferredAgent()) ?? state.agents.find((a) => a.default) ?? state.agents[0]
   const active = createMemo(() => state.sessions.find((s) => s.id === state.activeId) ?? null)
 
-  const storedPlace = readPlace()
-  let placeRestored = false
   const place = (): Place | null => {
     const destination = shownView()
     const session = active()
@@ -228,24 +286,34 @@ export function App() {
     return { task: session.id, agent: session.agent, view: destination }
   }
   useTrackedEffect(
-    () => ({ loaded: state.sessionsLoaded, sessions: state.sessions, place: place() }),
+    () => ({ loaded: state.sessionsLoaded, identified: identityLoaded(), invalid: identityInvalid(), tenant: storageTenant(), sessions: state.sessions, place: place() }),
     (next) => {
+      if (!next.identified || signingOut || next.invalid) return
       if (!placeRestored) {
         if (!next.loaded) return
         placeRestored = true
-        const found = storedPlace === null ? undefined : next.sessions.find((s) => s.id === storedPlace.task && s.agent === storedPlace.agent)
-        if (found) workspace.open(found.id)
-        if (storedPlace?.view) openView(storedPlace.view, null)
-        writePlace(untrack(place))
+        if (!placeTouched && next.place === null) {
+          const saved = storedPlace
+          const found = saved === null ? undefined : untrack(() => next.sessions.find((s) => s.id === saved.task && s.agent === saved.agent)?.id)
+          if (found) workspace.open(found)
+          if (saved?.view) openView(saved.view, null)
+        }
+        writePlace(next.tenant, untrack(place))
         return
       }
-      writePlace(next.place)
+      writePlace(next.tenant, next.place)
     },
   )
 
   useDocumentEvent("submit", (event) => {
     const form = event.target
-    if (form instanceof HTMLFormElement && form.action.endsWith(LOGOUT_PATH)) writePlace(null)
+    if (form instanceof HTMLFormElement && form.action.endsWith(LOGOUT_PATH)) {
+      signingOut = true
+      writePlace(verifiedTenant, null)
+      clearBrowserState()
+      setIdentityInvalid(true)
+      loftd.sessions.close()
+    }
   })
 
   const activeAgent = () => {
@@ -261,15 +329,22 @@ export function App() {
   const running = () => Boolean(activeView()?.running || active()?.busy)
   const anyBusy = () => state.sessions.some((s) => s.busy)
   const draftKey = () => state.activeId ?? NEW_TASK
-  const draft = () => drafts()[draftKey()] ?? emptyDraft
-  const setDraft = (value: Draft) => {
-    const key = draftKey()
-    const next: Record<string, Draft> = {
-      ...drafts(),
+  const draftFor = (key: string) => drafts()[key] ?? emptyDraft
+  const currentDraftFor = (key: string) => draftValues[key] ?? emptyDraft
+  const draft = () => draftFor(draftKey())
+  const setDraftFor = (key: string, value: Draft, epoch = storageEpoch) => {
+    if (epoch !== storageEpoch || !mounted || signingOut || identityInvalid()) return
+    draftValues = {
+      ...draftValues,
       [key]: { text: value.text, attachments: [...value.attachments], quotes: [...(value.quotes ?? [])] },
     }
-    setDrafts(next)
-    writeDrafts(next)
+    setDrafts(draftValues)
+    writeDrafts(verifiedTenant, draftValues)
+  }
+  const setDraft = (value: Draft) => setDraftFor(draftKey(), value)
+  const addDraftAttachment = (key: string, path: string, epoch = storageEpoch) => {
+    const current = currentDraftFor(key)
+    if (!current.attachments.includes(path)) setDraftFor(key, { ...current, attachments: [...current.attachments, path] }, epoch)
   }
   const taskFiles = () => {
     const session = activeView()
@@ -287,14 +362,26 @@ export function App() {
     setSideTab(tab)
     toggleSide(true)
   }
-  const takeDesktop = () => {
-    setDesktopAttempt((attempt) => attempt + 1)
-    setDesktopWanted(true)
+  const takeDesktop = async () => {
+    if (desktopWaking()) return
     openSide("desktop")
+    setDesktopWaking(true)
+    setDesktopError(null)
+    try {
+      await loftd.desktop.wake()
+      if (!mounted) return
+      setDesktopAttempt((attempt) => attempt + 1)
+      setDesktopWanted(true)
+    } catch {
+      if (mounted) setDesktopError("Couldn't start the desktop. Try again.")
+    } finally {
+      if (mounted) setDesktopWaking(false)
+    }
   }
   const handBackDesktop = () => {
     setDesktopWanted(false)
     setDesktopControl("watching")
+    setDesktopAttempt((attempt) => attempt + 1)
   }
   const taskTabs = () => tabs[draftKey()] ?? { files: [], active: TASK_TAB }
   const updateTabs = (change: (current: { files: string[]; active: string }) => void) => {
@@ -318,6 +405,7 @@ export function App() {
     })
   const showInFiles = (path: string) => {
     setHighlightFile(path)
+    setHighlightAttempt((attempt) => attempt + 1)
     openSide("files")
   }
   const showTaskTab = () =>
@@ -362,7 +450,7 @@ export function App() {
   const setAppAdded = (app: CatalogApp, added: boolean) => {
     const next = added ? [...addedApps(), app.id] : addedApps().filter((id) => id !== app.id)
     setAddedApps(next)
-    writeAddedApps(next)
+    writeAddedApps(verifiedTenant, next)
   }
   const toolApps = {
     get added() {
@@ -370,19 +458,26 @@ export function App() {
     },
     onBrowse: (opener: HTMLElement | undefined) => openView("connectors", null, opener),
   }
-  const send = (prompt: Prompt) => {
-    const id = state.activeId
-    if (!id) return
-    if (pendingPermission(state.views[id])) workspace.redirect(id, prompt)
-    else workspace.prompt(id, prompt)
+  const send = (id: string, prompt: Prompt) => {
+    if (pendingPermission(state.views[id])) return workspace.redirect(id, prompt)
+    return workspace.prompt(id, prompt)
   }
-  const withActive = (run: (id: string) => void) => () => {
-    const id = state.activeId
-    if (id) run(id)
+  const startTask = (prompt: Prompt) => {
+    const agent = activeAgent()
+    if (!agent || state.phase !== "live") return false
+    const original = draftValues[NEW_TASK] ?? emptyDraft
+    const epoch = storageEpoch
+    placeTouched = true
+    return workspace.start(agent.name, prompt, () => untrack(() => {
+      if (epoch === storageEpoch && (draftValues[NEW_TASK] ?? emptyDraft) === original) setDraftFor(NEW_TASK, emptyDraft, epoch)
+    }))
   }
 
   const taskContent = (
     <>
+      <Show when={state.newTaskError}>
+        {(message) => <ErrorNotice class="mx-6 mt-2" message={message()} />}
+      </Show>
       <Show when={signInAgent()}>
         {(agent) => (
           <div class="mx-auto flex w-full max-w-3xl shrink-0 items-center gap-2 px-6 pt-2 text-xs text-ink-muted">
@@ -398,7 +493,8 @@ export function App() {
         )}
       </Show>
       <Show
-        when={state.activeId ? activeView() : undefined}
+        when={state.activeId}
+        keyed
         fallback={
           <Show
             when={state.pendingNew === null}
@@ -419,12 +515,12 @@ export function App() {
               agent={agentLabel()}
               commands={commands()}
               apps={toolApps}
-              draft={draft()}
-              onDraft={setDraft}
-              onSend={(prompt) => {
-                const agent = activeAgent()
-                if (agent) workspace.start(agent.name, prompt)
-              }}
+              draft={draftFor(NEW_TASK)}
+              currentDraft={() => currentDraftFor(NEW_TASK)}
+              onDraft={(value) => setDraftFor(NEW_TASK, value)}
+              onAddAttachment={(path) => addDraftAttachment(NEW_TASK, path)}
+              onSend={startTask}
+              canSend={state.phase === "live" && activeAgent() !== undefined}
               composerRef={(element) => {
                 composerElement = element
               }}
@@ -432,43 +528,59 @@ export function App() {
           </Show>
         }
       >
-        {(session) => (
-          <Show when={state.activeId} keyed>
-            <Conversation
-              view={session()}
-              agent={agentLabel()}
-              running={running()}
-              draft={draft()}
-              onDraft={setDraft}
-              awaitingApproval={pendingPermission(session()) !== null}
-              onSend={send}
-              onCancel={withActive((id) => workspace.cancel(id))}
-              onAnswer={(requestId, optionId) => withActive((id) => workspace.answer(id, requestId, optionId))()}
-              onConfigure={(configId, value) => withActive((id) => workspace.configure(id, configId, value))()}
-              onUnqueue={(key) => withActive((id) => workspace.unqueue(id, key))()}
-              onSendQueued={(key) => withActive((id) => workspace.sendQueued(id, key))()}
-              onRetry={withActive((id) => workspace.retry(id))}
-              onOpenFile={openFile}
-              onWatch={() => openSide("desktop")}
-              commands={commands()}
-              apps={toolApps}
-              takeover={desktopControl() === "held"}
-              onHandBack={handBackDesktop}
-              onTakeControl={takeDesktop}
-              onAnswerQuestion={(text) => withActive((id) => workspace.prompt(id, { text, attachments: [] }))()}
-              onContinue={withActive((id) => workspace.continueTask(id))}
-              composerRef={(element) => {
-                composerElement = element
-              }}
-            />
-          </Show>
-        )}
+        {(id) => {
+          const epoch = storageEpoch
+          return (
+            <Show when={state.views[id]}>
+              {(open) => (
+                    <Conversation
+                      view={open()}
+                      agent={agentLabel()}
+                      running={running()}
+                      draft={draftFor(id)}
+                      currentDraft={() => currentDraftFor(id)}
+                      onDraft={(value) => setDraftFor(id, value, epoch)}
+                      onAddAttachment={(path) => addDraftAttachment(id, path, epoch)}
+                      awaitingApproval={pendingPermission(open()) !== null}
+                      canSend={state.phase === "live"}
+                      onSend={(prompt) => epoch === storageEpoch && send(id, prompt)}
+                      onCancel={() => workspace.cancel(id)}
+                      onAnswer={(requestId, optionId) => workspace.answer(id, requestId, optionId)}
+                      onConfigure={(configId, value) => workspace.configure(id, configId, value)}
+                      onUnqueue={(key) => workspace.unqueue(id, key)}
+                      onSendQueued={(key) => workspace.sendQueued(id, key)}
+                      onRetry={() => workspace.retry(id)}
+                      onClearActionError={() => workspace.clearActionError(id)}
+                      onOpenFile={openFile}
+                      onWatch={() => openSide("desktop")}
+                      commands={commands()}
+                      apps={toolApps}
+                      takeover={desktopControl() === "held"}
+                      onHandBack={handBackDesktop}
+                      onTakeControl={() => void takeDesktop()}
+                      onAnswerQuestion={(text) => workspace.prompt(id, { text, attachments: [] })}
+                      onContinue={() => workspace.continueTask(id)}
+                      composerRef={(element) => {
+                        composerElement = element
+                      }}
+                    />
+              )}
+            </Show>
+          )
+        }}
       </Show>
     </>
   )
 
   const banner = (
-    <Show when={delayedPhase() === "reconnecting" || delayedPhase() === "offline"}>
+    <Show when={delayedPhase() === "reconnecting" || delayedPhase() === "offline"} fallback={
+      <Show when={statusError()}>
+        <output class="flex shrink-0 items-center gap-3 border-b border-line px-4 py-2 text-xs text-ink-muted">
+          <span class="min-w-0 flex-1">Couldn't check workspace status.</span>
+          <Button size="xs" variant="secondary" onClick={() => void pollStatus()}>Try again</Button>
+        </output>
+      </Show>
+    }>
       <output class="flex shrink-0 items-center gap-3 border-b border-line px-4 py-2 text-xs text-ink-muted">
         <Show
           when={delayedPhase() === "offline"}
@@ -519,6 +631,7 @@ export function App() {
               onSignInAgain={(agent) => void workspace.signInAgain(agent)}
               onMethod={(agent, methodId) => workspace.signIn(agent, methodId)}
               onTerminal={(agent) => workspace.signInTerminalStarted(agent)}
+              onTerminalFailed={(agent) => workspace.signInTerminalFailed(agent)}
               onAnswer={(requestId, action) => workspace.answerSignIn(requestId, action)}
             />
           )
@@ -537,7 +650,7 @@ export function App() {
               onAdded={setAppAdded}
               onUseApp={(app, idea) => fillDraft(withPrompt(draft().text, appPrompt(app, idea)))}
               onUseSkill={useSkill}
-              onSignIn={takeDesktop}
+              onSignIn={() => void takeDesktop()}
             />
           )
         },
@@ -605,6 +718,7 @@ export function App() {
       onOpenView={(destination, opener) => openView(destination, null, opener)}
       onReconnect={() => workspace.reconnect()}
       onNew={() => {
+        placeTouched = true
         hideView()
         setDraftAgent(null)
         workspace.clear()
@@ -612,19 +726,23 @@ export function App() {
     />
   )
 
-  const sidePane = () => (
+  const sidePane = (
     <SidePane
+      open={sideOpen()}
       tab={sideTab()}
       onTab={setSideTab}
       onClose={() => toggleSide(false)}
       agent={agentLabel()}
       agentBusy={anyBusy()}
       highlightFile={highlightFile()}
+      highlightAttempt={highlightAttempt()}
       onOpenFile={openFile}
       desktopWanted={desktopWanted()}
       desktopAttempt={desktopAttempt()}
       desktopControl={desktopControl()}
-      onTakeDesktop={takeDesktop}
+      desktopWaking={desktopWaking()}
+      desktopError={desktopError()}
+      onTakeDesktop={() => void takeDesktop()}
       onHandBackDesktop={handBackDesktop}
       onViewerControl={setDesktopControl}
       taskFiles={taskFiles()}
@@ -639,7 +757,7 @@ export function App() {
         class="ui-sheet-end fixed inset-y-0 end-0 start-auto z-40 m-0 flex w-[min(92vw,28rem)] flex-col border-s border-line bg-surface"
       >
         <DialogTitle class="sr-only">Workspace panel</DialogTitle>
-        {sidePane()}
+        {sidePane}
       </DialogContent>
     </Dialog>
   )
@@ -658,6 +776,11 @@ export function App() {
   )
 
   return (
+    <Show when={!identityInvalid()} fallback={
+      <main class="grid min-h-dvh place-items-center bg-canvas px-6">
+        <ErrorNotice message="Your workspace connection needs a new sign-in." actions={<Button variant="secondary" onClick={() => window.location.reload()}>Reload workspace</Button>} />
+      </main>
+    }>
     <div class="flex h-full bg-canvas">
       <Show when={layout().railMode === "inline"}>{sidebar(openTask)}</Show>
       <Show when={layout().railMode === "drawer"}>{tasksDrawer}</Show>
@@ -677,10 +800,11 @@ export function App() {
             onSideOpenChange={setSideOpen}
             sideLabel="workspace panel"
             main={main}
-            side={<Panel>{sidePane()}</Panel>}
+            side={<Panel>{sidePane}</Panel>}
           />
         </Show>
       </div>
     </div>
+    </Show>
   )
 }

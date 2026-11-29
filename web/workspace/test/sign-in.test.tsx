@@ -188,6 +188,29 @@ test("a terminal method opens the sign-in terminal with one heading and no secon
   expect(screen.getByRole("textbox", { name: "Sign-in input" })).toBeTruthy()
 })
 
+function failedTerminal(): TerminalApi {
+  return {
+    open(_onData, onClose) {
+      const ready = Promise.withResolvers<void>()
+      queueMicrotask(() => {
+        onClose?.({ opened: false, code: 1006, reason: "" })
+        ready.reject(new Error("Couldn't connect"))
+      })
+      return { ready: ready.promise, write: () => false, resize: () => undefined, close: () => undefined }
+    },
+  }
+}
+
+test("a failed terminal connection returns to the available sign-in method", async () => {
+  const { api, emit } = channel()
+  renderWith(api, { signIn: { terminal: failedTerminal } })
+  emit({ type: "agents", defaultAgent: "claude", agents: [claude] })
+  await openSettings()
+  fireEvent.click(await screen.findByRole("button", { name: "Claude Subscription" }))
+  expect(await screen.findByRole("button", { name: "Claude Subscription" })).toBeTruthy()
+  expect(await screen.findByText(/Sign-in didn.t finish/i)).toBeTruthy()
+})
+
 test("a method that is neither terminal nor device code is one button", async () => {
   const { api, sent, emit } = channel()
   renderWith(api)
@@ -208,12 +231,16 @@ test("a task started before sign-in starts again once sign-in succeeds", () => {
   const { workspace, stop } = createRoot((dispose) => ({ workspace: createWorkspace(api), stop: dispose }))
   emit({ type: "agents", defaultAgent: "codex", agents: [codex] })
   workspace.start("codex", { text: "Draft the launch email", attachments: [] })
-  emit({ type: "error", message: "session/new codex: acp rpc -32000: Authentication required" })
+  const first = sent.find((message) => message.type === "session.new")
+  if (first?.type !== "session.new") throw new Error("missing session creation")
+  emit({ type: "error", agent: "codex", operation: "session.new", requestId: first.requestId, code: "auth-required", message: "Authentication required" })
   emit({ type: "authenticated", agent: "codex", methodId: "chat-gpt-device-code", ok: true })
   flush()
-  expect(sent.filter((m) => m.type === "session.new")).toEqual([
+  const requests = sent.filter((m) => m.type === "session.new")
+  expect(requests).toMatchObject([
     { type: "session.new", agent: "codex", title: "Draft the launch email" },
     { type: "session.new", agent: "codex", title: "Draft the launch email" },
   ])
+  expect(requests[0]?.requestId).not.toBe(requests[1]?.requestId)
   stop()
 })

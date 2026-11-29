@@ -16,7 +16,7 @@ const proxied: ProxyOptions = {
   },
 }
 
-const proxyPaths = ["/acp/ws", "/terminal/ws", "/desktop/", "/desktop/ws", "/files/", "/status", "/auth/"]
+const proxyPaths = ["/acp/ws", "/terminal/ws", "/desktop/", "/desktop/ws", "/files/", "/preview/", "/status", "/auth/"]
 
 export default defineConfig({
   plugins: [solid(), tailwindcss()],

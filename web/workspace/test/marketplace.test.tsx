@@ -5,6 +5,8 @@ import { App } from "../src/app.tsx"
 import { LoftdContext } from "../src/loftd-context.ts"
 import { APP_MARKS } from "../src/state/app-marks.ts"
 import { APPS } from "../src/state/apps.ts"
+import { workspaceStorageKey } from "../src/state/storage.ts"
+import { TEST_TENANT } from "./fixtures/fake-status.ts"
 import { createTestLoftd } from "./fixtures/test-loftd.ts"
 
 async function openMarketplace(loftd = createTestLoftd({ delayScale: 0 })) {
@@ -88,7 +90,7 @@ test("an added app is kept, listed under Added and offered in the composer menu"
   await openMarketplace()
   fireEvent.click(screen.getByRole("button", { name: "Add Trello" }))
   expect(await screen.findByRole("button", { name: "Remove Trello" })).toBeTruthy()
-  expect(localStorage.getItem("loftbox:apps:v1")).toBe('["trello"]')
+  expect(localStorage.getItem(workspaceStorageKey("loftbox:apps:v1", TEST_TENANT))).toBe('["trello"]')
   fireEvent.click(screen.getByRole("radio", { name: "Added" }))
   await waitFor(() => expect(screen.queryByRole("button", { name: /^Gmail/ })).toBeNull())
   expect(screen.getByRole("button", { name: /^Trello/ })).toBeTruthy()
