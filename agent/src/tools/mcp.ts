@@ -63,6 +63,12 @@ export class McpClient {
       PATH: process.env["PATH"],
       TMPDIR: process.env["TMPDIR"],
       HOME: process.env["HOME"],
+      HTTP_PROXY: process.env["HTTP_PROXY"],
+      HTTPS_PROXY: process.env["HTTPS_PROXY"],
+      http_proxy: process.env["http_proxy"],
+      https_proxy: process.env["https_proxy"],
+      NO_PROXY: process.env["NO_PROXY"],
+      no_proxy: process.env["no_proxy"],
     };
     for (const pair of server.env) {
       env[pair.name] = pair.value;

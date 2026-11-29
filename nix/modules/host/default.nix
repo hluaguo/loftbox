@@ -245,7 +245,7 @@ let
       self.nixosModules.guest
       {
         services.loftbox.guest = {
-          inherit (cfg.guest) packages agents defaultAgent;
+          inherit (cfg.guest) packages agents defaultAgent connectors;
           computer.allow = cfg.guest.computer.allow;
         };
         microvm = {
@@ -373,6 +373,7 @@ in
         type = types.str;
         default = "loft";
       };
+      connectors = import ../connectors.nix { inherit lib; };
       agents = mkOption {
         type = types.attrsOf agentType;
         default = { };

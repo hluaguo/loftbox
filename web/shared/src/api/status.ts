@@ -27,6 +27,7 @@ type ServerAccount = {
 }
 
 type ServerStatus = {
+  readonly connectors?: WorkspaceStatus["connectors"]
   readonly ready: boolean
   readonly account?: ServerAccount
   readonly busy: boolean
@@ -65,6 +66,7 @@ export function mapStatus(body: ServerStatus): WorkspaceStatus {
   const running = body.desktop?.running === true
   return {
     ready: body.ready,
+    connectors: body.connectors,
     account: accountOf(body.account),
     busy: body.busy,
     lastInput: body.lastInput ?? 0,

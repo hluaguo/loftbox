@@ -164,6 +164,7 @@ export type Account = {
 }
 
 export type WorkspaceStatus = {
+  readonly connectors?: readonly { readonly name: string; readonly loginUrl?: string }[]
   readonly ready: boolean
   readonly account?: Account
   readonly busy: boolean
