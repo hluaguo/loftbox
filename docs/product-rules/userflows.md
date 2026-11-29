@@ -31,7 +31,7 @@ Tenant content never loads on the portal origin.
    - The workspace shell renders immediately; the user can browse history or start typing right away.
    - If the tenant VM wakes within ~1 s, connection is completely silent.
    - If slot allocation or VM boot takes longer (`queued` or `starting`), the footer keeps its fixed height and swaps its label to *"Starting workspace…"* (or *"Waiting for a free workspace slot…"*) after a short delay, so nothing flashes or shifts. Any prompt submitted while starting queues and dispatches automatically once `loftd` is ready.
-   - Drafts are kept per task (text, attachments and quotes) in `localStorage`, so a reload, a task switch or a closed tab returns exactly what was typed.
+   - Drafts are kept per task (text, attachments and quotes) in `localStorage`, so a reload, a task switch or a closed tab returns exactly what was typed. The open task — and an open center view such as Settings — is kept beside them, so a reload returns you to the task you were on: drafts and place both survive. A stored task that no longer exists, or that belongs to another agent, falls back to a New task without a notice, and the restore never sends a prompt.
    - If the connection drops, one calm status bar says *"Reconnecting to your workspace… Your draft is safe."*, or *"You're offline. Your draft is safe and work will resume once you're back."* with a secondary **Reconnect**. Reconnecting re-lists sessions and re-attaches the open task so missed updates replay.
    - If boot times out (`failed` after 120 s), an inline error names the boot timeout and automatically recovers on window focus or next send if a slot becomes healthy.
 4. **Idle sleep and tab return:** After `idleTimeout` (default `30m` with no user activity and `busy=false`), the VM stops. Returning to an existing tab stays inside `web/workspace`, silently wakes the VM on focus or input, and restores all sessions and `/var/lib/loft/workspace` files.
@@ -71,7 +71,7 @@ Tenant content never loads on the portal origin.
    4. **Settled (N)** — a collapsed section of filed tasks; settling never stops running work, stays searchable, and any new activity, approval or error moves the task straight back out.
    - A row's trailing ghost `more` menu settles the task or moves it back to *Recent*; it stays reachable by hover, focus and touch.
 4. **Partial replies:** If a turn ends with an error after some prose, the reply says *"This reply stopped early"* above the notice. The last turn offers **Continue task** (sends *"Continue from where you stopped without repeating completed steps."*) when there is work to resume, otherwise **Send again**.
-5. **Reload and non-resumable agents:** Reloading replays `/var/lib/loft/sessions/<id>.jsonl` for all agents. If an agent lacks `loadSession`, past history remains readable with an explicit read-only banner and a one-click **Continue in a new task** action.
+5. **Reload and non-resumable agents:** Reloading replays `/var/lib/loft/sessions/<id>.jsonl` for all agents, and returns you to the task you were on without raising a new-result dot on it; a settled task stays settled. If an agent lacks `loadSession`, past history remains readable with an explicit read-only banner and a one-click **Continue in a new task** action.
 
 ---
 

@@ -82,6 +82,7 @@ export type WorkspaceState = {
   signIn: Record<string, SignInState>
   vaults: Record<string, VaultView>
   sessions: SessionSummary[]
+  sessionsLoaded: boolean
   views: Record<string, SessionView>
   unread: Record<string, boolean>
   settled: Record<string, boolean>
@@ -447,6 +448,7 @@ export function createWorkspace(channel: AcpChannel, keys: VaultKeys = createVau
     signIn: {},
     vaults: {},
     sessions: [],
+    sessionsLoaded: false,
     views: {},
     unread: {},
     settled: readSettled(),
@@ -563,6 +565,7 @@ export function createWorkspace(channel: AcpChannel, keys: VaultKeys = createVau
           return
         }
         case "sessions": {
+          draft.sessionsLoaded = true
           const wasBusy = new Set(draft.sessions.filter((s) => s.busy).map((s) => s.id))
           for (const s of message.sessions) {
             const decision = admitUnread({
