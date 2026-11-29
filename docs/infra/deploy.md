@@ -43,11 +43,13 @@ Backups are the operator's responsibility: the data disk holds `portal.db`, `gat
 
 ```bash
 loftdev up        # boot the qemu-vm from examples/dev.nix
-loftdev status    # dev VM pid, host units, microvm@* slots
+loftdev status    # dev VM pid, URLs, host units, microvm@* slots, /healthz
 loftdev ssh <cmd> # run a command in the VM
 loftdev down      # power off, then kill if it lingers
 ```
 
-`up` needs `/dev/kvm` and keeps its pid in `.lab/`. The dev VM runs Dex with `admin`, `alice`, `bob` and `carol` at `@loftbox.test` (plus `outsider@outside.test` to test refusal) and a stub provider, so the whole product is exercisable without a provider key.
+`up` needs `/dev/kvm` and keeps its pid in `.lab/`. It returns with the portal at `http://portal.loftbox.localhost:8080`, the admin UI at `http://portal.loftbox.localhost:8080/admin/` and the workspace at `http://ws.loftbox.localhost:8080`, and `status` repeats the same block with the six host units and the `microvm@slot-*` slots. Both print the same sign-in line and, when the host itself cannot resolve `portal.loftbox.localhost` or `ws.loftbox.localhost`, the two `/etc/hosts` lines to add: Chromium maps `*.localhost` on its own, curl and `getent` go through the resolver. Resolution is a `net.LookupHost` check that never fails the command, so on a host with systemd-resolved (which answers `*.localhost` with `127.0.0.1`) the advice does not appear.
+
+The dev VM runs Dex with `admin`, `alice`, `bob` and `carol` at `@loftbox.test` (plus `outsider@outside.test` to test refusal) and a stub provider, so the whole product is exercisable without a provider key.
 
 `.lab/` and `.lab-ssh/` are ignored, generated, and never committed. Neither is anything under `deploy/` with a secret in it.

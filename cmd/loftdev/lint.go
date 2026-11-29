@@ -87,12 +87,25 @@ func jsPackages(e *env) []string {
 
 const oxlintDir = "lint/oxlint"
 
-func pnpmInstalled(ctx context.Context, e *env, pkg string) error {
-	dir := filepath.Join(e.root, pkg)
-	if _, err := os.Stat(filepath.Join(dir, "node_modules")); errors.Is(err, os.ErrNotExist) {
-		return e.run(ctx, dir, "pnpm", "install", "--frozen-lockfile")
+func pnpmInstallFor(pkg string) (string, string) {
+	if pkg == "web" || strings.HasPrefix(pkg, "web/") {
+		return "web", filepath.Join("web", "node_modules")
 	}
-	return nil
+	return pkg, filepath.Join(pkg, "node_modules")
+}
+
+func pnpmNeedsInstall(root string, pkg string) bool {
+	_, marker := pnpmInstallFor(pkg)
+	_, err := os.Stat(filepath.Join(root, marker))
+	return errors.Is(err, os.ErrNotExist)
+}
+
+func pnpmInstalled(ctx context.Context, e *env, pkg string) error {
+	if !pnpmNeedsInstall(e.root, pkg) {
+		return nil
+	}
+	dir, _ := pnpmInstallFor(pkg)
+	return e.run(ctx, filepath.Join(e.root, dir), "pnpm", "install", "--frozen-lockfile")
 }
 
 func pnpm(ctx context.Context, e *env, pkg string, script string) error {
