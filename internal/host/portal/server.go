@@ -160,6 +160,7 @@ func New(ctx context.Context, cfg Config, deps Deps) (*Server, error) {
 		readyTimeout:    cfg.ReadyTimeout.Duration,
 		pollEvery:       deps.PollEvery,
 		egressIdentity:  egressKey,
+		portalURL:       cfg.PublicURL,
 		defaultAgent:    cfg.DefaultAgent,
 		agents:          cfg.Agents,
 		slotGauge:       reg.Gauge("loftbox_portal_slots", "Slots by state.", "state"),

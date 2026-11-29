@@ -302,7 +302,15 @@ func newEnvWith(t *testing.T, ui, viewer fs.FS, deskClock clock.Clock) *env {
 		t.Fatal(err)
 	}
 	s, err := loftd.New(loftd.Config{
-		Tenant:      alice,
+		Tenant: alice,
+		Account: loftd.Account{
+			Tenant: alice,
+			Email:  "alice@corp.test",
+			Name:   "Alice",
+			Role:   "admin",
+			Portal: "http://loft.test",
+			Slot:   0,
+		},
 		Key:         secret.New([]byte("loftd-key")),
 		Cua:         cua.URL,
 		Workspace:   root,
@@ -380,13 +388,16 @@ func TestStatusAndInputs(t *testing.T) {
 	if err := json.Unmarshal([]byte(body), &st); err != nil {
 		t.Fatal(err)
 	}
-	for _, k := range []string{"ready", "busy", "lastInput", "agents", "desktop", "cua", "disk"} {
+	for _, k := range []string{"ready", "account", "busy", "lastInput", "agents", "desktop", "cua", "disk"} {
 		if _, ok := st[k]; !ok {
 			t.Fatalf("status missing %s: %s", k, body)
 		}
 	}
 	if string(st["ready"]) != "true" || string(st["busy"]) != "false" || !strings.Contains(string(st["agents"]), `"name":"loft"`) || !strings.Contains(string(st["desktop"]), `"running":true`) || string(st["disk"]) != `{"usedBytes":10,"totalBytes":100}` || string(st["cua"]) != `{"ok":true}` {
 		t.Fatalf("status %s", body)
+	}
+	if string(st["account"]) != `{"tenant":"`+string(alice)+`","email":"alice@corp.test","name":"Alice","role":"admin","portal":"http://loft.test","slot":0}` {
+		t.Fatalf("account %s", st["account"])
 	}
 
 	hdr := http.Header{"X-Loftbox-Tenant": {string(alice)}, "X-Loftbox-Key": {e.key}}

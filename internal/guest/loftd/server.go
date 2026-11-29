@@ -28,8 +28,18 @@ type Disk interface {
 	Usage() (used, total uint64, err error)
 }
 
+type Account struct {
+	Tenant tenant.ID `json:"tenant"`
+	Email  string    `json:"email"`
+	Name   string    `json:"name"`
+	Role   string    `json:"role"`
+	Portal string    `json:"portal"`
+	Slot   int       `json:"slot"`
+}
+
 type Config struct {
 	Tenant      tenant.ID
+	Account     Account
 	Key         secret.Value
 	Cua         string
 	Workspace   *confined.Root
@@ -118,6 +128,7 @@ type diskStatus struct {
 
 type statusBody struct {
 	Ready     bool              `json:"ready"`
+	Account   Account           `json:"account"`
 	Busy      bool              `json:"busy"`
 	LastInput int64             `json:"lastInput"`
 	Agents    []acp.AgentStatus `json:"agents"`
@@ -159,10 +170,11 @@ func (s *Server) status(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	st := statusBody{
-		Ready:  ready,
-		Busy:   busy,
-		Agents: agents,
-		Cua:    healthOf(s.probe(r.Context(), s.cfg.Cua+"/status")),
+		Ready:   ready,
+		Account: s.cfg.Account,
+		Busy:    busy,
+		Agents:  agents,
+		Cua:     healthOf(s.probe(r.Context(), s.cfg.Cua+"/status")),
 		Desktop: desktopStatus{
 			Running: s.cfg.Desktop.Running(r.Context()),
 			Control: s.cfg.Desktop.Control.Held(),

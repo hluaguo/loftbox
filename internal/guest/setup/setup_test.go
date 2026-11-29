@@ -48,7 +48,7 @@ func fixture(t *testing.T, slot int, nicSlot int) setup.Paths {
 		}
 	}
 	files := map[string]string{
-		filepath.Join(p.Config, "identity.json"):     `{"tenant":"` + string(alice) + `","email":"a@corp.test","name":"Alice","slot":` + string(rune('0'+slot)) + `}`,
+		filepath.Join(p.Config, "identity.json"):     `{"tenant":"` + string(alice) + `","email":"a@corp.test","name":"Alice","role":"admin","portal":"http://loft.test","slot":` + string(rune('0'+slot)) + `}`,
 		filepath.Join(p.Config, "gateway.env"):       "LOFT_GATEWAY_KEY=gw-key-123\n",
 		filepath.Join(p.Config, "loftd.key"):         "loftd-key-456\n",
 		filepath.Join(p.Config, "models.json"):       `[{"id":"m-default","api":"openai-completions","baseUrl":"http://gateway.internal/v1"}]`,
@@ -198,7 +198,7 @@ func TestRunWritesGuestRuntime(t *testing.T) {
 		t.Fatalf("xauthority: %v %v", info, err)
 	}
 	l, err := setup.LoadLoftd(p.Run)
-	if err != nil || l.Identity.Tenant != alice || !l.Key.EqualString("loftd-key-456") || l.Agents.DefaultAgent != "loft" || len(l.Agents.Agents) != 2 {
+	if err != nil || l.Identity.Tenant != alice || l.Identity.Role != "admin" || l.Identity.Portal != "http://loft.test" || !l.Key.EqualString("loftd-key-456") || l.Agents.DefaultAgent != "loft" || len(l.Agents.Agents) != 2 {
 		t.Fatalf("LoadLoftd: %+v %v", l.Identity, err)
 	}
 }

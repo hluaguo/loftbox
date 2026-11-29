@@ -113,6 +113,7 @@ type manager struct {
 	readyTimeout    time.Duration
 	pollEvery       time.Duration
 	egressIdentity  secret.Value
+	portalURL       string
 	defaultAgent    string
 	agents          map[string]AgentConfig
 
@@ -382,7 +383,7 @@ func (m *manager) bindLocked(ctx context.Context, t Tenant, s addr.Slot, v *vm) 
 	if err != nil {
 		return err
 	}
-	if err := m.layout.writeConfig(t, s, gatewayKey, loftdKey, terminalToken, models, defaultAgent, agents); err != nil {
+	if err := m.layout.writeConfig(t, s, m.portalURL, gatewayKey, loftdKey, terminalToken, models, defaultAgent, agents); err != nil {
 		return err
 	}
 	if err := m.layout.checkShareFiles(s, gid); err != nil {

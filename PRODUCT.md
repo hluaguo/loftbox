@@ -304,7 +304,7 @@ Each agent runs as its own user, `agent-<name>`, so no agent can read another's 
 | `/terminal/ws` | a shell as `loft` in the workspace, through `loft-terminal.socket` (`Accept=yes`); `loftd pty` frames data and resize messages over the socket. Its environment (`/run/loft/terminal.env`) has the gateway variables and proxy credentials for identity `terminal`, so CLI agents without ACP also work there. |
 | `/desktop/` | noVNC viewer; `/desktop/ws` ↔ `/run/loft/vnc.sock`. `?control=1` takes control of the desktop. |
 | `/files/*` | `GET` (always `Content-Disposition: attachment`), `PUT`, `DELETE`, confined to the workspace with `openat2` + `RESOLVE_BENEATH`. A `PUT` writes a temporary file and renames it into place, creating any missing parent directories inside the workspace first |
-| `/status` | `{"ready","busy","agents","desktop","cua","disk"}` |
+| `/status` | `{"ready","account","busy","agents","desktop","cua","disk"}`; `account` is the guest's `identity.json` (`tenant`, `email`, `name`, `role`, `portal`, `slot`) so the UI can show who is signed in without reaching the portal origin |
 
 ### 7.3 Computer use
 

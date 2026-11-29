@@ -650,6 +650,40 @@ func TestSlotsQueueIdleAndPersist(t *testing.T) {
 	}
 }
 
+func TestSlotConfigTellsTheGuestItsAccount(t *testing.T) {
+	e := newEnv(t, 2)
+	alice, bob := e.browser(), e.browser()
+	alice.enterWorkspace("alice")
+	bob.enterWorkspace("bob")
+	e.running(alice, "alice")
+	e.running(bob, "bob")
+	roles := map[string]string{}
+	for slot := range 2 {
+		data, err := os.ReadFile(filepath.Join(e.stateDir, "slots", fmt.Sprint(slot), "config", "identity.json"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		var id struct {
+			Tenant string `json:"tenant"`
+			Email  string `json:"email"`
+			Name   string `json:"name"`
+			Role   string `json:"role"`
+			Portal string `json:"portal"`
+			Slot   int    `json:"slot"`
+		}
+		if err := json.Unmarshal(data, &id); err != nil {
+			t.Fatal(err)
+		}
+		if id.Email == "" || id.Name == "" || id.Tenant == "" || id.Portal != "http://loft.test" || id.Slot != slot {
+			t.Fatalf("slot %d identity %+v", slot, id)
+		}
+		roles[id.Email] = id.Role
+	}
+	if roles["alice@corp.test"] != "admin" || roles["bob@corp.test"] != "user" {
+		t.Fatalf("roles %v", roles)
+	}
+}
+
 func TestReadyTimeoutFailsAndReleases(t *testing.T) {
 	e := newEnv(t, 1)
 	b := e.browser()

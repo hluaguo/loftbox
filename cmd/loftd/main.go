@@ -192,7 +192,15 @@ func serve(ctx context.Context, log *slog.Logger, args []string) error {
 	}
 	client := httpx.Client(30 * time.Second)
 	srv, err := loftd.New(loftd.Config{
-		Tenant:      cfg.Identity.Tenant,
+		Tenant: cfg.Identity.Tenant,
+		Account: loftd.Account{
+			Tenant: cfg.Identity.Tenant,
+			Email:  cfg.Identity.Email,
+			Name:   cfg.Identity.Name,
+			Role:   cfg.Identity.Role,
+			Portal: cfg.Identity.Portal,
+			Slot:   cfg.Identity.Slot,
+		},
 		Key:         cfg.Key,
 		Cua:         *cua,
 		Workspace:   root,
