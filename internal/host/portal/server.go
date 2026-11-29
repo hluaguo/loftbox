@@ -5,6 +5,7 @@ import (
 	"crypto/rand"
 	"encoding/base64"
 	"fmt"
+	"html"
 	"io"
 	"io/fs"
 	"log/slog"
@@ -493,14 +494,9 @@ func (s *Server) redirectToWorkspace(w http.ResponseWriter, r *http.Request, ses
 		return
 	}
 	now := s.clock.Now()
-	if err := s.store.putEnterCode(r.Context(), hashToken(code), sess.Tenant, sess.Expires, now.Add(enterCodeTTL)); err != nil {
+	if err := s.store.putEnterCode(r.Context(), hashToken(code), portalHash, sess.Tenant, sess.Expires, now.Add(enterCodeTTL)); err != nil {
 		http.Error(w, "could not open your workspace", http.StatusInternalServerError)
 		return
-	}
-	if portalHash != "" {
-		if err := s.store.linkSessions(r.Context(), portalHash, hashToken(code)); err != nil {
-			s.log.Warn("link enter code", "err", err)
-		}
 	}
 	http.Redirect(w, r, s.cfg.WorkspaceURL+"/_loftbox/enter?code="+url.QueryEscape(code), http.StatusFound)
 }
@@ -511,26 +507,16 @@ func (s *Server) enter(w http.ResponseWriter, r *http.Request) {
 		http.Redirect(w, r, s.cfg.PublicURL+"/", http.StatusFound)
 		return
 	}
-	id, expires, err := s.store.redeemEnterCode(r.Context(), hashToken(code), s.clock.Now())
-	if err != nil {
-		http.Redirect(w, r, s.cfg.PublicURL+"/", http.StatusFound)
-		return
-	}
 	tok, err := newToken(rand.Reader)
 	if err != nil {
 		s.log.Error("workspace session token", "err", err)
 		http.Error(w, "could not start a session", http.StatusInternalServerError)
 		return
 	}
-	if err := s.store.putSession(r.Context(), hashToken(tok), Session{Kind: kindWorkspace, Tenant: id, Role: RoleUser, Expires: expires}); err != nil {
-		http.Error(w, "could not start a session", http.StatusInternalServerError)
+	expires, err := s.store.redeemEnterCode(r.Context(), hashToken(code), hashToken(tok), s.clock.Now())
+	if err != nil {
+		http.Redirect(w, r, s.cfg.PublicURL+"/", http.StatusFound)
 		return
-	}
-	if parents, err := s.store.linkedSessionsParents(r.Context(), hashToken(code)); err == nil {
-		for _, parent := range parents {
-			_ = s.store.linkSessions(r.Context(), parent, hashToken(tok))
-		}
-		_ = s.store.unlinkChild(r.Context(), hashToken(code))
 	}
 	http.SetCookie(w, s.cookie(workspaceCook, tok, expires, "/"))
 	w.Header().Set("Referrer-Policy", "no-referrer")
@@ -542,21 +528,32 @@ func (s *Server) workspaceLogout(w http.ResponseWriter, r *http.Request) {
 		httpx.Error(w, http.StatusForbidden, "cross-origin request refused")
 		return
 	}
-	if sess, _, ok := s.session(r, workspaceCook, kindWorkspace); ok {
-		_ = s.store.deleteSessions(r.Context(), sess.Tenant)
+	if _, hash, ok := s.session(r, workspaceCook, kindWorkspace); ok {
+		if err := s.store.endBrowserSessions(r.Context(), hash); err != nil {
+			s.log.Error("end browser sessions", "err", err)
+			http.Error(w, "could not sign out", http.StatusInternalServerError)
+			return
+		}
 	}
 	http.SetCookie(w, s.cookie(workspaceCook, "", time.Time{}, "/"))
-	http.Redirect(w, r, s.cfg.PublicURL+"/?signedout=1", http.StatusSeeOther)
+	destination := s.cfg.PublicURL + "/?signedout=1"
+	if strings.Contains(r.Header.Get("Accept"), "text/html") {
+		w.Header().Set("Cache-Control", "no-store")
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		w.Header().Set("Refresh", "0; url="+destination)
+		fmt.Fprintf(w, `<!doctype html><title>Signed out</title><a href="%s">Continue to sign in</a>`, html.EscapeString(destination))
+		return
+	}
+	http.Redirect(w, r, destination, http.StatusSeeOther)
 }
 
 func (s *Server) logout(w http.ResponseWriter, r *http.Request) {
 	if _, hash, ok := s.session(r, portalCookie, kindPortal); ok {
-		children, _ := s.store.linkedSessions(r.Context(), hash)
-		_ = s.store.deleteSession(r.Context(), hash)
-		for _, child := range children {
-			_ = s.store.deleteSession(r.Context(), child)
+		if err := s.store.endBrowserSessions(r.Context(), hash); err != nil {
+			s.log.Error("end browser sessions", "err", err)
+			http.Error(w, "could not sign out", http.StatusInternalServerError)
+			return
 		}
-		_ = s.store.unlinkSessions(r.Context(), hash)
 	}
 	http.SetCookie(w, s.cookie(portalCookie, "", time.Time{}, "/"))
 	http.Redirect(w, r, "/?signedout=1", http.StatusFound)
@@ -644,8 +641,8 @@ func (s *Server) wake(w http.ResponseWriter, r *http.Request, sess Session) {
 }
 
 func (s *Server) home(w http.ResponseWriter, r *http.Request) {
-	if sess, _, ok := s.session(r, portalCookie, kindPortal); ok && r.URL.Query().Get("signedout") == "" {
-		s.redirectToWorkspace(w, r, sess, "")
+	if sess, hash, ok := s.session(r, portalCookie, kindPortal); ok && r.URL.Query().Get("signedout") == "" {
+		s.redirectToWorkspace(w, r, sess, hash)
 		return
 	}
 	s.app("portal")(w, r)
