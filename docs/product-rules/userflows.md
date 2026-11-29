@@ -48,7 +48,7 @@ Tenant content never loads on the portal origin.
    - Click a general-work starter suggestion: it fills the composer (hover previews it) so the user can edit before sending; *Show other ideas* rotates the set.
    - Drag, drop, paste, or pick files directly in the composer (`PUT /files/*`, creating attachment chips with zero redundant upload confirmation), or type `@` to reference existing workspace files.
 3. **Agent selection and user sign-in:**
-   - Defaults silently to `defaultAgent`. Other admin-enabled agents live in the sidebar `+ New task` split menu.
+   - New task opens a draft. The composer’s model picker offers the enabled ACP agents. Settings lets the user choose a default agent for this browser, falling back to the workspace default.
    - If an agent configured for `signIn: "user"` is unauthenticated, an inline **Sign in to \<Agent\>** card renders its ACP `authMethods` (automatically opening the **Terminal** tab when `auth.terminal` is required) and resumes the task once sign-in finishes.
 
 ---
