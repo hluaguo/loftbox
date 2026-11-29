@@ -11,6 +11,7 @@ import (
 	"net"
 	"net/http"
 	"strconv"
+	"sync"
 	"time"
 
 	"github.com/coder/websocket"
@@ -261,6 +262,11 @@ type Desktop struct {
 	Socket  string
 	Control *Control
 	Clock   clock.Clock
+
+	mu       sync.Mutex
+	viewer   *websocket.Conn
+	watching bool
+	done     chan struct{}
 }
 
 const (
@@ -296,6 +302,10 @@ func (d *Desktop) ServeWS(w http.ResponseWriter, r *http.Request) {
 		defer release()
 		go d.watch(ctx, cancel, ws)
 	}
+	if !d.takeOver(ctx, ws) {
+		ws.Close(websocket.StatusTryAgainLater, "the previous viewer is still closing")
+		return
+	}
 	var dialer net.Dialer
 	vnc, err := dialer.DialContext(ctx, "unix", d.Socket)
 	if err != nil {
@@ -317,6 +327,33 @@ func (d *Desktop) ServeWS(w http.ResponseWriter, r *http.Request) {
 		cancel()
 	}()
 	_ = f.messages(clientR, vnc)
+}
+
+func (d *Desktop) takeOver(ctx context.Context, ws *websocket.Conn) bool {
+	done := make(chan struct{})
+	d.mu.Lock()
+	previous, previousDone := d.viewer, d.done
+	d.viewer, d.done = ws, done
+	d.mu.Unlock()
+	go func() {
+		<-ctx.Done()
+		d.mu.Lock()
+		if d.viewer == ws {
+			d.viewer, d.done = nil, nil
+		}
+		d.mu.Unlock()
+		close(done)
+	}()
+	if previous == nil {
+		return true
+	}
+	_ = previous.Close(websocket.StatusGoingAway, "replaced by a newer viewer")
+	select {
+	case <-previousDone:
+		return true
+	case <-ctx.Done():
+		return false
+	}
 }
 
 func reason(err error) string {

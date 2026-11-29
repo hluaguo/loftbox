@@ -104,7 +104,7 @@ func TestDesktopControlIsExclusive(t *testing.T) {
 	waitFor(t, "the third controller's input to reach the desktop", func() bool { return bytes.Contains(e.vnc.bytes(), pointer()) })
 }
 
-func TestDesktopReadOnlyIsUnaffectedByAHeldLock(t *testing.T) {
+func TestDesktopNewViewerReplacesTheOlder(t *testing.T) {
 	e := newEnv(t)
 	controller, closeController := rfbClient(t, e, "?control=1")
 	defer closeController()
@@ -112,21 +112,27 @@ func TestDesktopReadOnlyIsUnaffectedByAHeldLock(t *testing.T) {
 
 	viewer, closeViewer := rfbClient(t, e, "")
 	defer closeViewer()
+	waitFor(t, "the lock to be released when the controller's socket is replaced", func() bool { return !e.control.Held() })
+	if desktopControl(t, e) {
+		t.Fatal("/status still reports a controller after its socket was replaced")
+	}
+	controller.SetReadDeadline(time.Now().Add(3 * time.Second))
+	if _, err := controller.Read(make([]byte, 1)); err == nil {
+		t.Fatal("the replaced controller's socket stayed open")
+	}
+
 	if _, err := viewer.Write(append(key(1), pointer()...)); err != nil {
 		t.Fatalf("read-only input: %v", err)
 	}
-	if _, err := controller.Write(fbur()); err != nil {
-		t.Fatalf("controller update request: %v", err)
+	if _, err := viewer.Write(fbur()); err != nil {
+		t.Fatalf("viewer update request: %v", err)
 	}
-	waitFor(t, "the controller's update request", func() bool { return bytes.Contains(e.vnc.bytes(), fbur()) })
+	waitFor(t, "the viewer's update request", func() bool { return bytes.Contains(e.vnc.bytes(), fbur()) })
 	if bytes.Contains(e.vnc.bytes(), pointer()) {
-		t.Fatalf("read-only input reached the desktop while someone else held control: %v", e.vnc.bytes())
+		t.Fatalf("the read-only viewer's input reached the desktop: %v", e.vnc.bytes())
 	}
-	if !e.control.Held() {
+	if e.control.Held() {
 		t.Fatal("the read-only viewer took the lock")
-	}
-	if !desktopControl(t, e) {
-		t.Fatal("/status lost the lock while the controller is connected")
 	}
 }
 
