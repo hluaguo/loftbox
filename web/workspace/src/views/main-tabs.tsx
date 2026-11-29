@@ -8,6 +8,10 @@ import { createSignal, For, Show } from "solid-js"
 import { type CiteSelection, FilePreview } from "./file-preview.tsx"
 import { fileFormat, fileName } from "./format.ts"
 
+function scrollTab(element: HTMLElement): void {
+  element.scrollIntoView({ block: "nearest", inline: "nearest" })
+}
+
 export const TASK_TAB = "task"
 export const VIEW_TAB = "view"
 
@@ -27,17 +31,16 @@ export function MainTabs(props: {
 }) {
   const [tabIds, setTabIds] = createSignal<Record<string, string>>({})
   const elements = new Map<string, HTMLElement>()
-  const scroll = (value: string) => {
-    const element = elements.get(value)
-    if (element?.isConnected === true) element.scrollIntoView({ block: "nearest", inline: "nearest" })
-  }
-  const scrollTo = (value: string) => queueMicrotask(() => scroll(value))
+  const scrollSelected = () =>
+    queueMicrotask(() => {
+      for (const element of elements.values()) if (element.isConnected && element.hasAttribute("data-selected")) scrollTab(element)
+    })
   const remember = (value: string) => (element: HTMLElement) => {
     elements.set(value, element)
     queueMicrotask(() => {
       const id = element.id
       if (id.length !== 0) setTabIds((current) => (current[value] === id ? current : { ...current, [value]: id }))
-      if (value === props.active) scroll(value)
+      if (element.hasAttribute("data-selected")) scrollTab(element)
     })
   }
   const namedBy = () => tabIds()[props.active]
@@ -48,7 +51,7 @@ export function MainTabs(props: {
         onValueChange={(value) => {
           if (typeof value !== "string") return
           props.onActive(value)
-          scrollTo(value)
+          scrollSelected()
         }}
         class="flex min-h-0 flex-1 flex-col"
       >
@@ -69,12 +72,12 @@ export function MainTabs(props: {
                     onKeyDown={(event: KeyboardEvent) => {
                       if (event.key !== "Delete" && event.key !== "Backspace") return
                       props.onClose(path)
-                      scrollTo(props.active)
+                      scrollSelected()
                     }}
                     onAuxClick={(event: MouseEvent) => {
                       if (event.button !== 1) return
                       props.onClose(path)
-                      scrollTo(props.active)
+                      scrollSelected()
                     }}
                   >
                     <span aria-hidden="true" class="rounded-lg bg-sunken px-1 text-[10px] font-semibold tracking-wide text-ink-muted">{fileFormat(path).tag}</span>
@@ -84,7 +87,7 @@ export function MainTabs(props: {
                     aria-label={`Close ${fileName(path)}`}
                     onClick={() => {
                       props.onClose(path)
-                      scrollTo(props.active)
+                      scrollSelected()
                     }}
                     class="ms-1 me-1 grid size-6 place-items-center rounded-full text-ink-muted opacity-0 transition hover:bg-hover hover:text-ink group-hover/tab:opacity-100 group-has-data-selected/tab:opacity-100 focus-visible:opacity-100 [@media(hover:none)]:opacity-100 motion-reduce:transition-none"
                   >
