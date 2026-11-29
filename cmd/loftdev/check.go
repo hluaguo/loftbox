@@ -43,7 +43,7 @@ func runCheck(ctx context.Context, e *env, args []string) error {
 		}
 		if nix {
 			if err := e.timed("nix: build loftbox-vet", func() error {
-				return e.nixRun(ctx, "build", "--no-link", ".#loftbox-vet")
+				return e.nixRun(ctx, "build", "--max-jobs", "1", "--no-link", ".#loftbox-vet")
 			}); err != nil {
 				return err
 			}
@@ -370,7 +370,7 @@ func nixChecks(ctx context.Context, e *env) error {
 		}
 		for _, n := range names {
 			fmt.Fprintf(e.stdout, "check %s\n", n)
-			if err := e.nixRun(ctx, "build", "--no-link", ".#checks."+system+"."+n); err != nil {
+			if err := e.nixRun(ctx, "build", "--max-jobs", "1", "--no-link", ".#checks."+system+"."+n); err != nil {
 				return err
 			}
 		}

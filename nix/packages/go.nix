@@ -50,7 +50,7 @@ in
   checkPhase = ''
     runHook preCheck
     loftbox-vet -sandbox -C .
-    go test ${lib.concatStringsSep " " testPackages}
+    go test -p 1 ${lib.concatStringsSep " " testPackages}
     runHook postCheck
   '';
 

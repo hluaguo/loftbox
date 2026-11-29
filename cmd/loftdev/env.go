@@ -17,11 +17,12 @@ import (
 const vetMemLimit = "2GiB"
 
 type env struct {
-	root    string
-	rootErr error
-	nix     []string
-	stdout  io.Writer
-	stderr  io.Writer
+	installed map[string]bool
+	root      string
+	rootErr   error
+	nix       []string
+	stdout    io.Writer
+	stderr    io.Writer
 }
 
 func newEnv() (*env, error) {

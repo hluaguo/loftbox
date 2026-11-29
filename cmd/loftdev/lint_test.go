@@ -3,8 +3,6 @@ package main
 import (
 	"bytes"
 	"errors"
-	"os"
-	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -55,59 +53,27 @@ func TestMemLimited(t *testing.T) {
 	}
 }
 
-func TestPnpmInstallIsKeyedOnTheWorkspaceRoot(t *testing.T) {
-	for _, pkg := range []string{"web/portal", "web/admin", "web/workspace", "web/desktop", "web"} {
-		dir, marker := pnpmInstallFor(pkg)
-		if dir != "web" || marker != "web/node_modules" {
-			t.Fatalf("pnpmInstallFor(%q) = %q, %q, want the web workspace root", pkg, dir, marker)
+func TestPnpmVerifiesEachWorkspaceOnce(t *testing.T) {
+	e := &env{}
+	var calls []string
+	fail := errors.New("install failed")
+	install := func(dir string) error {
+		calls = append(calls, dir)
+		if len(calls) == 1 {
+			return fail
 		}
+		return nil
 	}
-	for _, pkg := range []string{"agent", oxlintDir} {
-		dir, marker := pnpmInstallFor(pkg)
-		if dir != pkg || marker != pkg+"/node_modules" {
-			t.Fatalf("pnpmInstallFor(%q) = %q, %q, want its own node_modules", pkg, dir, marker)
-		}
+	if err := e.ensureInstall("web/portal", install); !errors.Is(err, fail) {
+		t.Fatalf("install error = %v", err)
 	}
-}
-
-func TestPnpmNeedsInstallProbesOnceForEveryWebApp(t *testing.T) {
-	root := t.TempDir()
-	for _, pkg := range []string{"web/portal", "web/admin", "web/workspace", "web/desktop"} {
-		if !pnpmNeedsInstall(root, pkg) {
-			t.Fatalf("fresh checkout: %s did not need an install", pkg)
-		}
-		if err := os.MkdirAll(filepath.Join(root, pkg, "node_modules"), 0o755); err != nil {
+	for _, pkg := range []string{"web/portal", "web/admin", "web/workspace", "agent", oxlintDir} {
+		if err := e.ensureInstall(pkg, install); err != nil {
 			t.Fatal(err)
 		}
-		if !pnpmNeedsInstall(root, pkg) {
-			t.Fatalf("%s/node_modules without the workspace root counted as installed", pkg)
-		}
 	}
-	if err := os.MkdirAll(filepath.Join(root, "web", "node_modules"), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	for _, pkg := range []string{"web/portal", "web/admin", "web/workspace", "web/desktop"} {
-		if pnpmNeedsInstall(root, pkg) {
-			t.Fatalf("web/node_modules present but %s still wants an install", pkg)
-		}
-	}
-}
-
-func TestPnpmNeedsInstallKeepsAgentAndOxlint(t *testing.T) {
-	root := t.TempDir()
-	if err := os.MkdirAll(filepath.Join(root, "web", "node_modules"), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	for _, pkg := range []string{"agent", oxlintDir} {
-		if !pnpmNeedsInstall(root, pkg) {
-			t.Fatalf("%s was served by web/node_modules", pkg)
-		}
-		if err := os.MkdirAll(filepath.Join(root, pkg, "node_modules"), 0o755); err != nil {
-			t.Fatal(err)
-		}
-		if pnpmNeedsInstall(root, pkg) {
-			t.Fatalf("%s still wants an install with its own node_modules", pkg)
-		}
+	if got := strings.Join(calls, ","); got != "web,web,agent,lint/oxlint" {
+		t.Fatalf("install roots: %s", got)
 	}
 }
 

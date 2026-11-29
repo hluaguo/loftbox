@@ -35,7 +35,7 @@ in
 
   checkPhase = ''
     runHook preCheck
-    go test ./...
+    go test -p 1 ./...
     runHook postCheck
   '';
 

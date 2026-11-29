@@ -6,9 +6,13 @@ import (
 	"fmt"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"sort"
 	"strings"
 	"syscall"
+	"time"
+
+	"loftbox/internal/shared/clock"
 )
 
 type command struct {
@@ -49,6 +53,40 @@ func helpFor(c command) string {
 	return fmt.Sprintf("usage: loftdev %s\n\n%s", c.usage, c.purpose)
 }
 
+func runCommand(ctx context.Context, e *env, cmd command, args []string) error {
+	if args[0] != "lint" && (args[0] != "check" || len(args) > 1 && args[1] == "host") {
+		return cmd.run(ctx, e, args[1:])
+	}
+	dir, err := os.UserCacheDir()
+	if err != nil {
+		return fmt.Errorf("locate check lock: %w", err)
+	}
+	dir = filepath.Join(dir, "loftdev")
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return fmt.Errorf("create lock directory: %w", err)
+	}
+	lock, err := os.OpenFile(filepath.Join(dir, "check.lock"), os.O_CREATE|os.O_RDWR, 0o600)
+	if err != nil {
+		return fmt.Errorf("open check lock: %w", err)
+	}
+	defer lock.Close()
+	for waiting := false; ; waiting = true {
+		err := syscall.Flock(int(lock.Fd()), syscall.LOCK_EX|syscall.LOCK_NB)
+		if err == nil {
+			return cmd.run(ctx, e, args[1:])
+		}
+		if !errors.Is(err, syscall.EWOULDBLOCK) {
+			return fmt.Errorf("lock checks: %w", err)
+		}
+		if !waiting {
+			fmt.Fprintln(e.stderr, "waiting for another loftdev lint or check to finish")
+		}
+		if err := clock.Wait(ctx, clock.Real{}, time.Second); err != nil {
+			return err
+		}
+	}
+}
+
 func main() {
 	args := os.Args[1:]
 	if len(args) == 0 {
@@ -87,7 +125,7 @@ func main() {
 	defer stop()
 	e, err := newEnv()
 	if err == nil {
-		err = cmd.run(ctx, e, args[1:])
+		err = runCommand(ctx, e, cmd, args)
 	}
 	if err != nil {
 		if !errors.Is(err, context.Canceled) {
