@@ -205,12 +205,22 @@ func (g *Gate) cmd(w http.ResponseWriter, r *http.Request) {
 	g.forward(w, r, body)
 }
 
+func requestDesktopWake(dir *confined.Root) error {
+	marker, err := dir.OpenAppend("request", 0600)
+	if err != nil {
+		return fmt.Errorf("request desktop wake: %w", err)
+	}
+	if err := marker.Close(); err != nil {
+		return fmt.Errorf("close desktop wake request: %w", err)
+	}
+	return nil
+}
+
 func (g *Gate) ready(ctx context.Context) bool {
 	if g.WakeDir == nil {
 		return true
 	}
-	marker, err := g.WakeDir.OpenAppend("request", 0600)
-	if err != nil || marker.Close() != nil {
+	if err := requestDesktopWake(g.WakeDir); err != nil {
 		return false
 	}
 	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)

@@ -39,6 +39,7 @@ stdenvNoCC.mkDerivation (finalAttrs: {
     pnpmConfigHook
   ];
   nativeCheckInputs = [ bash ];
+  env.LOFTBOX_TEST_PRICES_FILE = "${../../gateway/prices.json}";
 
   buildPhase = ''
     runHook preBuild

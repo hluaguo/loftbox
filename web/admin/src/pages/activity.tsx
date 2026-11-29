@@ -3,12 +3,17 @@ import type { AdminApi, EgressAuditLine, GatewayRequest, VmEvent } from "../http
 import { Empty, LoadFailure, Page } from "../page.tsx"
 import { DataTable, TableSkeleton, type Column } from "../table.tsx"
 import { ChoiceSelect, type Choice } from "@loftbox/shared/ui/select"
+import { Button } from "@loftbox/shared/ui/button"
 import { Segmented, type Segment } from "@loftbox/shared/ui/segmented"
 import { Icon } from "@loftbox/shared/ui/icon"
 import { Drawer, DrawerBackdrop, DrawerClose, DrawerContent, DrawerTitle } from "@ui-sdk/solid/drawer"
 import { createSignal, Show, untrack } from "solid-js"
 
 type Kind = "requests" | "egress" | "events"
+type LoadStatus = "loading" | "loaded" | "error"
+
+const initialLimits: Record<Kind, number> = { requests: 100, egress: 200, events: 500 }
+const maximumLimits: Record<Kind, number> = { requests: 1000, egress: 5000, events: 5000 }
 
 type Entry =
   | { readonly kind: "requests"; readonly record: GatewayRequest }
@@ -56,39 +61,67 @@ export function ActivityPage(props: { api: AdminApi }) {
   const [requests, setRequests] = createSignal<readonly GatewayRequest[]>([])
   const [audit, setAudit] = createSignal<readonly EgressAuditLine[]>([])
   const [events, setEvents] = createSignal<readonly VmEvent[]>([])
-  const [loaded, setLoaded] = createSignal(false)
-  const [loadError, setLoadError] = createSignal(false)
+  const [status, setStatus] = createSignal<Record<Kind, LoadStatus>>({ requests: "loading", egress: "loading", events: "loading" })
+  const [limits, setLimits] = createSignal(initialLimits)
   const [kind, setKind] = createSignal<Kind>("requests")
   const [range, setRange] = createSignal("24h")
   const [selected, setSelected] = createSignal<Entry | null>(null)
 
   let generation = 0
+  let since = sinceFor("24h")
 
-  const load = async (value: string) => {
-    const current = ++generation
-    const since = sinceFor(value)
+  const loadKind = async (which: Kind, current: number, start: number | undefined, limit: number, markLoading = true) => {
+    if (markLoading) setStatus((previous) => ({ ...previous, [which]: "loading" }))
+    const requested = limit === initialLimits[which] ? undefined : limit
     try {
-      const [requestList, auditList, eventList] = await Promise.all([
-        api.requests(since),
-        api.egressAudit(since),
-        api.events(since),
-      ])
+      if (which === "requests") {
+        const list = await api.requests(start, requested)
+        if (current === generation) setRequests(list)
+      } else if (which === "egress") {
+        const list = await api.egressAudit(start, requested)
+        if (current === generation) setAudit(list)
+      } else {
+        const list = await api.events(start, requested)
+        if (current === generation) setEvents(list)
+      }
       if (current !== generation) return
-      setRequests(requestList)
-      setAudit(auditList)
-      setEvents(eventList)
-      setLoaded(true)
-      setLoadError(false)
+      setStatus((previous) => ({ ...previous, [which]: "loaded" }))
     } catch {
       if (current !== generation) return
-      setLoadError(true)
+      setStatus((previous) => ({ ...previous, [which]: "error" }))
     }
   }
-  void load(untrack(range))
+
+  const load = (value: string) => {
+    const current = ++generation
+    since = sinceFor(value)
+    setLimits(initialLimits)
+    setRequests([])
+    setAudit([])
+    setEvents([])
+    void loadKind("requests", current, since, initialLimits.requests)
+    void loadKind("egress", current, since, initialLimits.egress)
+    void loadKind("events", current, since, initialLimits.events)
+  }
+  void loadKind("requests", generation, since, initialLimits.requests, false)
+  void loadKind("egress", generation, since, initialLimits.egress, false)
+  void loadKind("events", generation, since, initialLimits.events, false)
+
+  const count = () => kind() === "requests" ? requests().length : kind() === "egress" ? audit().length : events().length
+  const limit = () => limits()[kind()]
+  const possiblyMore = () => count() >= limit() || kind() === "egress"
+  const loadOlder = () => {
+    const which = kind()
+    if (status()[which] !== "loaded") return
+    const next = Math.min(limit() * 2, maximumLimits[which])
+    setLimits((previous) => ({ ...previous, [which]: next }))
+    void loadKind(which, generation, since, next)
+  }
 
   const chooseRange = (value: string) => {
     setRange(value)
-    void load(value)
+    setSelected(null)
+    load(value)
   }
 
   const emptyMessage = () => {
@@ -142,8 +175,6 @@ export function ActivityPage(props: { api: AdminApi }) {
 
   return (
     <Page title="Activity">
-      <Show when={!loadError()} fallback={<LoadFailure message="Couldn't load activity." onRetry={() => void load(range())} />}>
-        <Show when={loaded()} fallback={<TableSkeleton label="Loading activity…" columns={5} />}>
           <div class="mb-4 flex flex-wrap items-center gap-2">
             <Segmented
               label="Activity kind"
@@ -155,6 +186,19 @@ export function ActivityPage(props: { api: AdminApi }) {
               }}
             />
             <ChoiceSelect label="Time range" items={ranges} value={range()} onValueChange={chooseRange} />
+          </div>
+      <Show when={status()[kind()] !== "error"} fallback={<LoadFailure message="Couldn't load activity." onRetry={() => void loadKind(kind(), generation, since, limit())} />}>
+        <Show when={status()[kind()] === "loaded"} fallback={<TableSkeleton label="Loading activity…" columns={5} />}>
+          <div class="mb-3 flex flex-wrap items-center justify-between gap-2 text-xs text-ink-muted">
+            <p>
+              Showing the latest {count().toLocaleString("en-US")} available records in the selected range.
+              <Show when={possiblyMore()}> {limit() === maximumLimits[kind()] ? `Limited to ${limit().toLocaleString("en-US")} records.` : "Older records may be available."}</Show>
+              <Show when={kind() === "egress"}> Egress history includes only the last 4 MiB of the audit log.</Show>
+              <Show when={range() === "all" && kind() !== "egress"}> Only retained records are available.</Show>
+            </p>
+            <Show when={possiblyMore() && limit() < maximumLimits[kind()]}>
+              <Button size="sm" variant="secondary" onClick={loadOlder}>Load older records</Button>
+            </Show>
           </div>
           <Show
             when={

@@ -1,9 +1,10 @@
-import { requestJson, requestText, type ApiOptions } from "./http.ts"
+import { request, requestJson, requestText, type ApiOptions } from "./http.ts"
 import type { FilesApi, WorkspaceEntry } from "./protocol.ts"
 
 const DEFAULT_ENTRY_LIMIT = 400
 const DEFAULT_MAX_DEPTH = 5
 const DEFAULT_POLL_MS = 5000
+const MAX_TEXT_PREVIEW_BYTES = 2 * 1024 * 1024
 
 type ServerEntry = {
   readonly name: string
@@ -32,6 +33,12 @@ export function filesUrl(path: string): string {
   return `/files/${segments.map((segment) => encodeURIComponent(segment)).join("/")}`
 }
 
+function previewUrl(path: string, revision: number): string {
+  const segments = segmentsOf(path)
+  if (segments.length === 0) throw new Error("A directory cannot be previewed")
+  return `/preview/${segments.map((segment) => encodeURIComponent(segment)).join("/")}?revision=${revision}`
+}
+
 function joinPath(directory: string, name: string): string {
   return directory.length === 0 ? name : `${directory}/${name}`
 }
@@ -53,19 +60,23 @@ function byDirectory(entries: readonly WorkspaceEntry[]): readonly WorkspaceEntr
   })
 }
 
-function fingerprintOf(entries: readonly WorkspaceEntry[]): string {
-  return entries.map((entry) => `${entry.path}\u0000${entry.kind}\u0000${entry.size}\u0000${entry.modified}`).join("\n")
+function fingerprintOf(entries: readonly ServerEntry[]): string {
+  return entries.toSorted((a, b) => a.name.localeCompare(b.name)).map((entry) => `${entry.name}\u0000${entry.dir}\u0000${entry.size}\u0000${entry.mtime}`).join("\n")
+}
+
+type Watch = {
+  readonly listeners: Set<() => void>
+  seen: string | null
+  refreshing: boolean
+  failed: boolean
 }
 
 export function createFilesApi(options?: FilesApiOptions): FilesApi {
   const entryLimit = options?.entryLimit ?? DEFAULT_ENTRY_LIMIT
   const maxDepth = options?.maxDepth ?? DEFAULT_MAX_DEPTH
   const pollMs = options?.pollMs ?? DEFAULT_POLL_MS
-  const listeners = new Set<() => void>()
+  const watchers = new Map<string, Watch>()
   let timer: ReturnType<typeof setInterval> | undefined
-  let refreshing = false
-  let watched = ""
-  let seen: string | null = null
 
   const readDirectory = (path: string) => requestJson<readonly ServerEntry[]>(filesUrl(path), {}, options)
 
@@ -97,31 +108,45 @@ export function createFilesApi(options?: FilesApiOptions): FilesApi {
   }
 
   const listDir = async (path: string): Promise<readonly WorkspaceEntry[]> => {
-    watched = path
-    const listing = await readDirectory(path)
-    return byDirectory(listing.map((item) => entryOf(joinPath(path, item.name), item)))
+    const directory = segmentsOf(path).join("/")
+    const watch = watchers.get(directory)
+    const listing = await readDirectory(directory)
+    if (watch && watchers.get(directory) === watch && watch.seen === null && !watch.failed) watch.seen = fingerprintOf(listing)
+    return byDirectory(listing.map((item) => entryOf(joinPath(directory, item.name), item)))
   }
 
-  const notify = () => {
+  const notify = (watch: Watch) => {
+    const listeners = Array.from(watch.listeners)
     for (const listener of listeners) listener()
   }
 
-  const refresh = async () => {
-    if (refreshing) return
-    refreshing = true
+  const notifyAll = () => {
+    const active = Array.from(watchers.values())
+    for (const watch of active) notify(watch)
+  }
+
+  const refresh = async (directory: string, watch: Watch) => {
+    if (watch.refreshing) return
+    watch.refreshing = true
     try {
-      const next = fingerprintOf(await listDir(watched))
-      if (seen !== null && next !== seen) notify()
-      seen = next
+      const next = fingerprintOf(await readDirectory(directory))
+      if (watchers.get(directory) !== watch) return
+      const changed = watch.failed || watch.seen !== next
+      watch.seen = next
+      watch.failed = false
+      if (changed) notify(watch)
     } catch (error) {
       void error
+      if (watchers.get(directory) !== watch || watch.failed) return
+      watch.failed = true
+      notify(watch)
     } finally {
-      refreshing = false
+      watch.refreshing = false
     }
   }
 
   const onFocus = () => {
-    void refresh()
+    for (const [directory, watch] of watchers) void refresh(directory, watch)
   }
 
   const stop = () => {
@@ -134,36 +159,47 @@ export function createFilesApi(options?: FilesApiOptions): FilesApi {
 
   const start = () => {
     if (timer !== undefined) return
-    timer = setInterval(() => {
-      void refresh()
-    }, pollMs)
+    timer = setInterval(onFocus, pollMs)
     if (typeof window !== "undefined") window.addEventListener("focus", onFocus)
   }
 
   return {
     list,
     listDir,
-    subscribe(listener) {
-      listeners.add(listener)
+    subscribe(listener, directory = "") {
+      const path = segmentsOf(directory).join("/")
+      let watch = watchers.get(path)
+      if (!watch) {
+        watch = { listeners: new Set(), seen: null, refreshing: false, failed: false }
+        watchers.set(path, watch)
+      }
+      const current = watch
+      current.listeners.add(listener)
       start()
       return () => {
-        listeners.delete(listener)
-        if (listeners.size === 0) stop()
+        current.listeners.delete(listener)
+        if (current.listeners.size === 0 && watchers.get(path) === current) watchers.delete(path)
+        if (watchers.size === 0) stop()
       }
     },
     downloadUrl(path) {
       return filesUrl(path)
     },
-    read(path) {
-      return requestText(filesUrl(path), {}, options)
+    async preview(path, revision) {
+      const url = previewUrl(path, revision)
+      await request(url, { method: "HEAD" }, options)
+      return url
     },
-    async put(path, content) {
-      await requestText(filesUrl(path), { method: "PUT", body: content }, options)
-      notify()
+    read(path) {
+      return requestText(filesUrl(path), { maxBytes: MAX_TEXT_PREVIEW_BYTES }, options)
+    },
+    async put(path, content, overwrite = false) {
+      await requestText(filesUrl(path), { method: "PUT", body: content, headers: overwrite ? undefined : { "If-None-Match": "*" } }, options)
+      notifyAll()
     },
     async remove(path) {
       await requestText(filesUrl(path), { method: "DELETE" }, options)
-      notify()
+      notifyAll()
     },
   }
 }

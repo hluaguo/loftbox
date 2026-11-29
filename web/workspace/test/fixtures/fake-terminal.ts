@@ -36,7 +36,7 @@ export function createFakeTerminal(fs: MemoryFs): TerminalApi {
           return undefined
         },
         write(data) {
-          if (!open) return
+          if (!open) return false
           for (const char of data) {
             if (char === "\r") {
               onData(`\n${run(line)}${PROMPT}`)
@@ -46,6 +46,7 @@ export function createFakeTerminal(fs: MemoryFs): TerminalApi {
               onData(char)
             }
           }
+          return true
         },
         close() {
           open = false

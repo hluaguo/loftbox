@@ -67,6 +67,7 @@ type SessionSnapshot struct {
 	Models        json.RawMessage
 	Busy          bool
 	Updates       []json.RawMessage
+	Events        []SessionEvent
 	PendingPerms  []PermissionPrompt
 	Pending       *PendingPermission
 }
@@ -246,12 +247,16 @@ func (m *Manager) Busy() bool {
 }
 
 func (m *Manager) ListSessions() ([]SessionSummary, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.listSessionsLocked()
+}
+
+func (m *Manager) listSessionsLocked() ([]SessionSummary, error) {
 	metas, err := m.cfg.Sessions.List()
 	if err != nil {
 		return nil, err
 	}
-	m.mu.Lock()
-	defer m.mu.Unlock()
 	out := make([]SessionSummary, 0, len(metas))
 	for _, meta := range metas {
 		busy := false
@@ -275,6 +280,11 @@ func (m *Manager) ListSessions() ([]SessionSummary, error) {
 		})
 	}
 	return out, nil
+}
+
+func (m *Manager) summaryLocked(ls *liveSession) SessionSummary {
+	meta := ls.meta
+	return SessionSummary{ID: meta.ID, Agent: meta.Agent, Title: meta.Title, Created: meta.Created, Updated: meta.Updated, Busy: ls.busy, PendingPermission: m.pendingPermissionLocked(meta.ID)}
 }
 
 func (m *Manager) pendingPermissionLocked(sessionID string) *PendingPermission {
@@ -359,7 +369,10 @@ func (m *Manager) NewSession(ctx context.Context, agentName, title string) (Sess
 func (m *Manager) AttachSession(id string, sub *wsSubscriber) (SessionSnapshot, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	return m.attachSessionLocked(id, sub)
+}
 
+func (m *Manager) attachSessionLocked(id string, sub *wsSubscriber) (SessionSnapshot, error) {
 	sl, err := m.cfg.Sessions.Read(id)
 	if err != nil {
 		return SessionSnapshot{}, err
@@ -405,6 +418,7 @@ func (m *Manager) AttachSession(id string, sub *wsSubscriber) (SessionSnapshot, 
 		Models:        sl.Models,
 		Busy:          ls.busy,
 		Updates:       sl.Updates,
+		Events:        sl.Events,
 		PendingPerms:  pending,
 		Pending:       m.pendingPermissionLocked(id),
 	}, nil
@@ -441,6 +455,10 @@ func (m *Manager) logWrite(sessionID, op string, err error) {
 }
 
 func (m *Manager) StartPrompt(sessionID string, blocks []json.RawMessage) error {
+	return m.startPrompt(sessionID, blocks, "")
+}
+
+func (m *Manager) startPrompt(sessionID string, blocks []json.RawMessage, requestID string) error {
 	if len(blocks) == 0 {
 		return errors.New("empty prompt")
 	}
@@ -472,6 +490,11 @@ func (m *Manager) StartPrompt(sessionID string, blocks []json.RawMessage) error 
 		}
 	}
 
+	ls.meta.Updated = now
+	if werr := m.cfg.Sessions.AppendTurnStarted(sessionID, now); werr != nil {
+		m.logWrite(sessionID, "turn start", werr)
+	}
+	m.broadcastTurnLocked(ls, wsServerMsg{Status: "started", Busy: boolPtr(true), RequestID: requestID, At: now.Format(time.RFC3339Nano)})
 	for _, block := range blocks {
 		upd, merr := json.Marshal(struct {
 			SessionUpdate string          `json:"sessionUpdate"`
@@ -491,14 +514,9 @@ func (m *Manager) StartPrompt(sessionID string, blocks []json.RawMessage) error 
 			Type:   "update",
 			ID:     sessionID,
 			Update: upd,
+			At:     now.Format(time.RFC3339Nano),
 		})
 	}
-	m.broadcastLocked(sessionID, wsServerMsg{
-		Type:   "turn",
-		ID:     sessionID,
-		Status: "started",
-		Busy:   boolPtr(true),
-	})
 	m.mu.Unlock()
 
 	go m.runPrompt(ls, blocks)
@@ -528,30 +546,25 @@ func (m *Manager) runPrompt(ls *liveSession, blocks []json.RawMessage) {
 		if werr := m.cfg.Sessions.AppendTurn(id, now, "", msg); werr != nil {
 			m.logWrite(id, "turn", werr)
 		}
-		m.broadcastLocked(id, wsServerMsg{
-			Type:   "turn",
-			ID:     id,
+		m.broadcastTurnLocked(ls, wsServerMsg{
 			Status: "error",
 			Error:  msg,
 			Busy:   boolPtr(false),
+			At:     now.Format(time.RFC3339Nano),
 		})
 		m.mu.Unlock()
 		return
 	}
 
-	status := "finished"
-	if res.StopReason == "cancelled" {
-		status = "cancelled"
-	}
+	status := turnStatus(res.StopReason, "")
 	if werr := m.cfg.Sessions.AppendTurn(id, now, res.StopReason, ""); werr != nil {
 		m.logWrite(id, "turn", werr)
 	}
-	m.broadcastLocked(id, wsServerMsg{
-		Type:       "turn",
-		ID:         id,
+	m.broadcastTurnLocked(ls, wsServerMsg{
 		Status:     status,
 		StopReason: res.StopReason,
 		Busy:       boolPtr(false),
+		At:         now.Format(time.RFC3339Nano),
 	})
 	m.mu.Unlock()
 }
@@ -570,8 +583,7 @@ func (m *Manager) Cancel(ctx context.Context, sessionID string) error {
 	}
 	for reqID, pp := range m.pendingPerms {
 		if pp.prompt.ID == sessionID {
-			delete(m.pendingPerms, reqID)
-			pp.resolve(PermissionOutcome{Outcome: "cancelled"})
+			m.resolvePermissionLocked(reqID, pp, PermissionOutcome{Outcome: "cancelled"})
 		}
 	}
 	m.mu.Unlock()
@@ -593,14 +605,28 @@ func (m *Manager) ResolvePermission(sessionID, requestID string, outcome Permiss
 		ok = false
 	}
 	if ok {
-		delete(m.pendingPerms, requestID)
+		m.resolvePermissionLocked(requestID, pp, outcome)
 	}
 	m.mu.Unlock()
 	if !ok {
 		return fmt.Errorf("unknown permission request %q", requestID)
 	}
-	pp.resolve(outcome)
 	return nil
+}
+
+func (m *Manager) resolvePermissionLocked(requestID string, pp *pendingPerm, outcome PermissionOutcome) {
+	delete(m.pendingPerms, requestID)
+	now := m.cfg.Clock.Now()
+	if werr := m.cfg.Sessions.AppendPermissionOutcome(pp.prompt.ID, now, requestID, outcome); werr != nil {
+		m.logWrite(pp.prompt.ID, "permission resolution", werr)
+	}
+	msg := wsServerMsg{Type: "permission.resolved", ID: pp.prompt.ID, RequestID: requestID, Outcome: &outcome, At: now.Format(time.RFC3339Nano)}
+	if ls := m.sessions[pp.prompt.ID]; ls != nil {
+		summary := m.summaryLocked(ls)
+		msg.Summary = &summary
+	}
+	m.broadcastAllLocked(msg)
+	pp.resolve(outcome)
 }
 
 func (m *Manager) SetConfigOption(ctx context.Context, sessionID, configID, value string) ([]json.RawMessage, error) {
@@ -703,7 +729,7 @@ func (m *Manager) Authenticate(ctx context.Context, agentName, methodID string) 
 		}
 	}
 	if err := conn.Call(ctx, "authenticate", AuthenticateParams{MethodID: methodID}, nil); err != nil {
-		return "", fmt.Errorf("authenticate %s: %w", agentName, err)
+		return methodID, fmt.Errorf("authenticate %s: %w", agentName, err)
 	}
 	return methodID, nil
 }
@@ -900,6 +926,7 @@ func (m *Manager) handleNotify(agentName string, conn *Conn, method string, para
 		Type:   "update",
 		ID:     ls.meta.ID,
 		Update: note.Update,
+		At:     now.Format(time.RFC3339Nano),
 	})
 }
 
@@ -936,13 +963,20 @@ func (m *Manager) handleRequest(ctx context.Context, agentName, method string, p
 		ch: make(chan PermissionOutcome, 1),
 	}
 	m.pendingPerms[reqID] = pp
+	now := m.cfg.Clock.Now()
+	if werr := m.cfg.Sessions.AppendPermission(ls.meta.ID, now, pp.prompt); werr != nil {
+		m.logWrite(ls.meta.ID, "permission", werr)
+	}
 	m.broadcastLocked(ls.meta.ID, wsServerMsg{
 		Type:      "permission",
 		ID:        ls.meta.ID,
 		RequestID: reqID,
 		ToolCall:  req.ToolCall,
 		Options:   req.Options,
+		At:        now.Format(time.RFC3339Nano),
 	})
+	summary := m.summaryLocked(ls)
+	m.broadcastDetachedLocked(ls.meta.ID, wsServerMsg{Type: "session.summary", ID: ls.meta.ID, Summary: &summary})
 	m.mu.Unlock()
 
 	select {
@@ -950,7 +984,9 @@ func (m *Manager) handleRequest(ctx context.Context, agentName, method string, p
 		return RequestPermissionResult{Outcome: outcome}, nil
 	case <-ctx.Done():
 		m.mu.Lock()
-		delete(m.pendingPerms, reqID)
+		if current := m.pendingPerms[reqID]; current == pp {
+			m.resolvePermissionLocked(reqID, pp, PermissionOutcome{Outcome: "cancelled"})
+		}
 		m.mu.Unlock()
 		return RequestPermissionResult{Outcome: PermissionOutcome{Outcome: "cancelled"}}, nil
 	}
@@ -976,8 +1012,7 @@ func (m *Manager) handleConnClose(agentName string, conn *Conn, err error) {
 	}
 	for reqID, pp := range m.pendingPerms {
 		if ls := m.sessions[pp.prompt.ID]; ls != nil && ls.meta.Agent == agentName {
-			delete(m.pendingPerms, reqID)
-			pp.resolve(PermissionOutcome{Outcome: "cancelled"})
+			m.resolvePermissionLocked(reqID, pp, PermissionOutcome{Outcome: "cancelled"})
 		}
 	}
 	for reqID, pe := range m.elicitations {
@@ -992,6 +1027,22 @@ func (m *Manager) broadcastLocked(sessionID string, msg wsServerMsg) {
 	for sub := range subs {
 		sub.enqueue(msg)
 	}
+}
+
+func (m *Manager) broadcastDetachedLocked(sessionID string, msg wsServerMsg) {
+	for sub := range m.clients {
+		if sub.attachedSession != sessionID {
+			sub.enqueue(msg)
+		}
+	}
+}
+
+func (m *Manager) broadcastTurnLocked(ls *liveSession, msg wsServerMsg) {
+	summary := m.summaryLocked(ls)
+	msg.Type = "turn"
+	msg.ID = summary.ID
+	msg.Summary = &summary
+	m.broadcastAllLocked(msg)
 }
 
 func (m *Manager) notifyBusyLocked() {

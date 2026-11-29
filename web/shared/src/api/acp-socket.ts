@@ -1,4 +1,4 @@
-import type { AcpChannel, ClientMessage, ConnectionPhase, ServerMessage } from "./protocol.ts"
+import type { AcpChannel, ConnectionPhase, ServerMessage } from "./protocol.ts"
 
 export type AcpSocketTransport = (url: string) => WebSocket
 
@@ -32,7 +32,6 @@ function isOnline(): boolean {
 export function connectAcpSocket(url: string, transport: AcpSocketTransport = browserTransport): AcpChannel {
   const listeners = new Set<(message: ServerMessage) => void>()
   const phaseListeners = new Set<(phase: ConnectionPhase) => void>()
-  const outbox: ClientMessage[] = []
   let socket: WebSocket | null = null
   let phase: ConnectionPhase = "connecting"
   let closed = false
@@ -80,9 +79,8 @@ export function connectAcpSocket(url: string, transport: AcpSocketTransport = br
     const next = transport(url)
     socket = next
     next.addEventListener("open", () => {
-      if (closed) return
+      if (closed || socket !== next) return
       publish("live")
-      for (const message of outbox.splice(0)) next.send(JSON.stringify(message))
       clearHealth()
       healthTimer = setTimeout(() => {
         healthTimer = undefined
@@ -90,12 +88,16 @@ export function connectAcpSocket(url: string, transport: AcpSocketTransport = br
       }, HEALTHY_MS)
     })
     next.addEventListener("message", (event) => {
+      if (closed || socket !== next) return
       const message = parseServerMessage(event.data)
       if (message === null) return
       for (const listener of listeners) listener(message)
     })
     next.addEventListener("error", () => {
       if (socket !== next || closed) return
+      socket = null
+      clearHealth()
+      next.close()
       scheduleRetry()
     })
     next.addEventListener("close", () => {
@@ -145,8 +147,13 @@ export function connectAcpSocket(url: string, transport: AcpSocketTransport = br
 
   return {
     send(message) {
-      if (socket !== null && socket.readyState === WebSocket.OPEN) socket.send(JSON.stringify(message))
-      else outbox.push(message)
+      if (phase !== "live" || socket === null || socket.readyState !== WebSocket.OPEN) return false
+      try {
+        socket.send(JSON.stringify(message))
+        return true
+      } catch {
+        return false
+      }
     },
     subscribe(listener) {
       listeners.add(listener)

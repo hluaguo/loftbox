@@ -191,4 +191,11 @@ describe("control message", () => {
       expect(desktopControlPhase(data)).toBeNull()
     }
   })
+
+  test("a viewer report names the control attempt that produced it", () => {
+    const message = desktopControlMessage("held", 2)
+    expect(desktopControlPhase(message, 2)).toBe("held")
+    expect(desktopControlPhase(message, 3)).toBeNull()
+    expect(desktopControlPhase(desktopControlMessage("held"), 3)).toBeNull()
+  })
 })

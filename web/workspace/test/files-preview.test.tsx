@@ -105,6 +105,7 @@ test("markdown opens rendered and can switch to its source and back", async () =
 
 test("copy puts the file text on the clipboard and says Copied", async () => {
   preview({ path: "q3-sales-summary.md" })
+  await screen.findByRole("heading", { name: "Q3 sales summary" })
   fireEvent.click(await screen.findByRole("button", { name: "Copy" }))
   expect(await screen.findByRole("button", { name: "Copied" })).toBeTruthy()
   expect(await navigator.clipboard.readText()).toContain("Revenue grew 6.4% quarter over quarter")
@@ -140,7 +141,9 @@ test("selecting preview text offers a cite pill that hands the excerpt to the co
 })
 
 test("an image that fails to load shows an honest unavailable state", async () => {
-  preview({ path: "diagram.png" })
+  const loftd = createTestLoftd({ delayScale: 0 })
+  await loftd.files.put("diagram.png", "diagram")
+  preview({ path: "diagram.png" }, loftd)
   const image = await screen.findByRole("img", { name: "diagram.png" })
   fireEvent.error(image)
   expect(await screen.findByText("Couldn't open this file")).toBeTruthy()
@@ -148,7 +151,9 @@ test("an image that fails to load shows an honest unavailable state", async () =
 })
 
 test("a web page preview loads in a sandbox and says so", async () => {
-  preview({ path: "report.html" })
+  const loftd = createTestLoftd({ delayScale: 0 })
+  await loftd.files.put("report.html", "<h1>Report</h1>")
+  preview({ path: "report.html" }, loftd)
   const frame = (await screen.findByTitle("Preview of report.html")) as HTMLIFrameElement
   expect(frame.getAttribute("sandbox")).toBe("allow-scripts")
   fireEvent.load(frame)

@@ -51,10 +51,10 @@ function agentOf(agent: ServerAgent): AgentInfo {
 }
 
 function accountOf(account: ServerAccount | undefined): Account | undefined {
-  if (!account || !account.email) return undefined
+  if (!account?.tenant) return undefined
   return {
     tenant: account.tenant ?? "",
-    email: account.email,
+    email: account.email ?? "",
     name: account.name ?? "",
     role: account.role ?? "user",
     portal: account.portal ?? "",

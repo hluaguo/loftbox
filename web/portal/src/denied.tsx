@@ -1,4 +1,5 @@
 import { ProductMark } from "./mark.tsx"
+import { Button } from "@loftbox/shared/ui/button"
 
 export function Denied(props: { onOpenWorkspace: () => void }) {
   return (
@@ -9,13 +10,13 @@ export function Denied(props: { onOpenWorkspace: () => void }) {
           <p class="text-center text-sm text-ink">This page is for workspace admins.</p>
           <p class="text-center text-sm text-ink-muted">Please reach out to your admin if you need access.</p>
         </div>
-        <button
-          type="button"
-          class="ui-button-frame ui-btn-secondary inline-flex h-9 items-center justify-center rounded-lg px-4 text-[13px] font-medium"
+        <Button
+          variant="secondary"
+          size="lg"
           onClick={() => props.onOpenWorkspace()}
         >
           Open your workspace
-        </button>
+        </Button>
       </div>
     </main>
   )

@@ -16,12 +16,14 @@ export function ChoiceSelect(props: {
   label: string
   items: readonly Choice[]
   value: string
+  disabled?: boolean
   onValueChange: (value: string) => void
 }) {
   return (
     <Select
       items={props.items.map((item) => ({ value: item.value, label: item.label }))}
       value={props.value}
+      disabled={props.disabled}
       onValueChange={(value) => {
         if (typeof value === "string") props.onValueChange(value)
       }}

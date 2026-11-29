@@ -2,7 +2,7 @@ import { render, screen, waitFor, within } from "@solidjs/testing-library"
 import { beforeEach, expect, test } from "vitest"
 import { App } from "../src/app.tsx"
 import { agentsView, agent, createServer, tenant, type Reply, type RequestRecord } from "./fixtures.ts"
-import type { AgentRow } from "../src/http.ts"
+import type { AgentRow, OverrideBody } from "../src/http.ts"
 
 beforeEach(() => {
   window.history.replaceState({}, "", "/admin/agents")
@@ -101,7 +101,9 @@ test("a tenant override is listed, added and removed from the agent sheet", asyn
   if (!add) throw new Error("no override request")
   expect(JSON.parse(add.body ?? "null")).toEqual({ enabled: true, signIn: "gateway" })
   expect(await within(sheet).findByRole("button", { name: "Remove override for globex" })).toBeTruthy()
-  within(sheet).getByRole("button", { name: "Remove override for acme" }).click()
+  const remove = within(sheet).getByRole("button", { name: "Remove override for acme" }) as HTMLButtonElement
+  await waitFor(() => expect(remove.disabled).toBe(false))
+  remove.click()
   await waitFor(() => {
     expect(server.calls.some((call) => call.method === "DELETE" && call.url === "/api/admin/agents/loft/tenants/acme")).toBe(true)
   })
@@ -109,4 +111,60 @@ test("a tenant override is listed, added and removed from the agent sheet", asyn
     expect(within(sheet).queryByRole("button", { name: "Remove override for acme" })).toBeNull()
   })
   expect(within(sheet).getByRole("button", { name: "Remove override for globex" })).toBeTruthy()
+})
+
+test("agent default tenant access and individual overrides can both be edited", async () => {
+  let current = agent({ overrides: [{ tenant: "acme", signIn: "user" }] })
+  const server = agentsServer(
+    () => current,
+    (request) => {
+      if (request.method === "PUT" && request.url === "/api/admin/agents/loft") {
+        current = { ...current, policy: JSON.parse(request.body ?? "null") as AgentRow["policy"] }
+        return { body: current }
+      }
+      if (request.method === "PUT" && request.url === "/api/admin/agents/loft/tenants/acme") {
+        const override = JSON.parse(request.body ?? "null") as OverrideBody
+        current = { ...current, overrides: [{ tenant: "acme", ...override }] }
+        return { body: current }
+      }
+      if (request.method === "DELETE" && request.url === "/api/admin/agents/loft/tenants/acme") {
+        current = { ...current, overrides: [] }
+        return { status: 204 }
+      }
+      return undefined
+    },
+  )
+  render(() => <App api={server.api} />)
+  await screen.findByRole("table", { name: "Agents" })
+  screen.getByRole("button", { name: "Open Loft" }).click()
+  const sheet = await screen.findByRole("dialog", { name: "Loft" })
+  within(sheet).getByRole("combobox", { name: "Tenant access for Loft" }).click()
+  const selected = await screen.findByRole("option", { name: "Selected tenants" })
+  selected.click()
+  const globex = await within(sheet).findByRole("checkbox", { name: "Allow globex to use Loft by default" })
+  globex.click()
+  const save = within(sheet).getByRole("button", { name: "Save tenant access" }) as HTMLButtonElement
+  await waitFor(() => expect(save.disabled).toBe(false))
+  save.click()
+  await waitFor(() => expect(current.policy).toEqual({ tenants: ["globex"], signIn: "gateway" }))
+  const access = within(sheet).getByRole("combobox", { name: "Access override for acme" }) as HTMLButtonElement
+  await waitFor(() => expect(access.disabled).toBe(false))
+  access.click()
+  const disabled = await screen.findByRole("option", { name: "Disabled" })
+  disabled.click()
+  await waitFor(() => expect(current.overrides).toEqual([{ tenant: "acme", enabled: false, signIn: "user" }]))
+  await waitFor(() => expect(within(sheet).getByRole("combobox", { name: "Access override for acme" }).textContent).toContain("Disabled"))
+  const signIn = within(sheet).getByRole("combobox", { name: "Sign-in override for acme" }) as HTMLButtonElement
+  await waitFor(() => expect(signIn.disabled).toBe(false))
+  signIn.click()
+  const inherit = await screen.findByRole("option", { name: "Inherit sign-in" })
+  inherit.click()
+  await waitFor(() => expect(current.overrides).toEqual([{ tenant: "acme", enabled: false }]))
+  await waitFor(() => expect(within(sheet).getByRole("combobox", { name: "Sign-in override for acme" }).textContent).toContain("Inherit sign-in"))
+  await waitFor(() => expect((within(sheet).getByRole("combobox", { name: "Access override for acme" }) as HTMLButtonElement).disabled).toBe(false))
+  within(sheet).getByRole("combobox", { name: "Access override for acme" }).click()
+  const inheritAccess = await screen.findByRole("option", { name: "Inherit access" })
+  inheritAccess.click()
+  await waitFor(() => expect(current.overrides).toEqual([]))
+  await waitFor(() => expect(within(sheet).queryByRole("button", { name: "Remove override for acme" })).toBeNull())
 })

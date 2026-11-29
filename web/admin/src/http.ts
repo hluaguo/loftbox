@@ -64,16 +64,20 @@ export type AdminMe = {
 export type TenantAction = "suspend" | "resume" | "stop"
 
 export type OverrideBody = {
-  enabled: boolean
-  signIn: SignInMode
+  enabled?: boolean
+  signIn?: SignInMode
 }
 
-export type ModelPrice = {
+export type PriceRates = {
   input: number
   output: number
   cacheRead: number
   cacheWrite: number
 }
+
+export type PriceTier = PriceRates & { inputTokensAbove: number }
+
+export type ModelPrice = PriceRates & { tiers?: PriceTier[] }
 
 export type GatewayModel = {
   id: string
@@ -172,8 +176,11 @@ function encoded(value: string): string {
   return encodeURIComponent(value)
 }
 
-function sinceQuery(since?: number): string {
-  return since === undefined ? "" : `?since=${since}`
+function activityQuery(since?: number, limit?: number): string {
+  const query = new URLSearchParams()
+  if (since !== undefined) query.set("since", String(since))
+  if (limit !== undefined) query.set("limit", String(limit))
+  return query.size === 0 ? "" : `?${query}`
 }
 
 export function createAdminApi(options?: ApiOptions) {
@@ -236,11 +243,11 @@ export function createAdminApi(options?: ApiOptions) {
         { method: "PUT", body: JSON.stringify(policy) },
         options,
       ),
-    requests: (since?: number) =>
-      requestJson<GatewayRequest[]>(`/api/admin/gateway/requests${sinceQuery(since)}`, {}, options),
-    egressAudit: (since?: number) =>
-      requestJson<EgressAuditLine[]>(`/api/admin/egress-audit${sinceQuery(since)}`, {}, options),
-    events: (since?: number) => requestJson<VmEvent[]>(`/api/admin/events${sinceQuery(since)}`, {}, options),
+    requests: (since?: number, limit?: number) =>
+      requestJson<GatewayRequest[]>(`/api/admin/gateway/requests${activityQuery(since, limit)}`, {}, options),
+    egressAudit: (since?: number, limit?: number) =>
+      requestJson<EgressAuditLine[]>(`/api/admin/egress-audit${activityQuery(since, limit)}`, {}, options),
+    events: (since?: number, limit?: number) => requestJson<VmEvent[]>(`/api/admin/events${activityQuery(since, limit)}`, {}, options),
     deletePrice: async (model: string) => {
       await request(`/api/admin/gateway/prices/${encoded(model)}`, { method: "DELETE" }, options)
     },

@@ -1,4 +1,5 @@
 import type { WorkspaceStatus } from "@loftbox/shared/api"
+import { readWorkspaceStorage, writeWorkspaceStorage } from "./storage.ts"
 
 export type AppCategory = "Connectors" | "Messages and meetings" | "Files and documents" | "Planning" | "Customers and payments" | "Design and development"
 
@@ -62,10 +63,9 @@ export function marketplaceApps(connectors: WorkspaceStatus["connectors"]): read
 
 const ADDED_KEY = "loftbox:apps:v1"
 
-export function readAddedApps(): readonly string[] {
-  if (typeof localStorage === "undefined") return []
+export function readAddedApps(tenant: string | null): readonly string[] {
   try {
-    const parsed: unknown = JSON.parse(localStorage.getItem(ADDED_KEY) ?? "[]")
+    const parsed: unknown = JSON.parse(readWorkspaceStorage(tenant, ADDED_KEY) ?? "[]")
     return Array.isArray(parsed) ? parsed.filter((id): id is string => typeof id === "string") : []
   } catch (error) {
     void error
@@ -73,13 +73,8 @@ export function readAddedApps(): readonly string[] {
   }
 }
 
-export function writeAddedApps(ids: readonly string[]): void {
-  if (typeof localStorage === "undefined") return
-  try {
-    localStorage.setItem(ADDED_KEY, JSON.stringify(ids))
-  } catch (error) {
-    void error
-  }
+export function writeAddedApps(tenant: string | null, ids: readonly string[]): void {
+  writeWorkspaceStorage(tenant, ADDED_KEY, JSON.stringify(ids))
 }
 
 export function appPrompt(app: CatalogApp, idea = ""): string {

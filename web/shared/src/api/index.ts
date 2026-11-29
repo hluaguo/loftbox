@@ -17,6 +17,7 @@ export type {
   SignInApi,
   StatusApi,
   TerminalApi,
+  TerminalClose,
   TerminalSession,
   TurnStatus,
   VaultOp,

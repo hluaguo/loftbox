@@ -2,6 +2,7 @@ package acp_test
 
 import (
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
@@ -17,6 +18,67 @@ import (
 	"loftbox/internal/shared/addr"
 	"loftbox/internal/shared/httpx"
 )
+
+func TestFailedSignInNotifiesAReconnectedTab(t *testing.T) {
+	sock := filepath.Join(shortSockDir(t), "agent.sock")
+	mock := startFakeAgent(t, sock, true)
+	accepted, finish := make(chan struct{}, 1), make(chan struct{}, 1)
+	mock.mu.Lock()
+	mock.authHook = func(call func(string, any, any) error, notify func(string, any)) error {
+		var res acp.CreateElicitationResult
+		if err := call("elicitation/create", map[string]any{
+			"mode": "url", "message": "Finish signing in", "elicitationId": "login-error", "url": "https://auth.openai.com/codex/device",
+		}, &res); err != nil {
+			return err
+		}
+		accepted <- struct{}{}
+		select {
+		case <-finish:
+		case <-t.Context().Done():
+			return t.Context().Err()
+		}
+		notify("elicitation/complete", map[string]any{"elicitationId": "login-error"})
+		return errors.New("sign-in did not finish")
+	}
+	mock.mu.Unlock()
+	mgr, _ := newTestManager(t, []setup.RuntimeAgent{{Name: "codex", Label: "Codex", SignIn: "user", Socket: sock, SignInHosts: []string{"auth.openai.com"}}}, nil, nil)
+	url := startWSServer(t, mgr)
+	original := dialWS(t, url)
+	_ = readWS(t, original)
+	writeWS(t, original, map[string]any{"type": "authenticate", "agent": "codex", "methodId": "oauth"})
+	elicitation := readWS(t, original)
+	writeWS(t, original, map[string]any{"type": "elicitation", "requestId": elicitation["requestId"], "action": "accept"})
+	select {
+	case <-accepted:
+	case <-time.After(5 * time.Second):
+		t.Fatal("agent never got the answer")
+	}
+	reconnected := dialWS(t, url)
+	_ = readWS(t, reconnected)
+	if m := readWS(t, reconnected); m["type"] != "elicitation" || m["accepted"] != true {
+		t.Fatalf("expected accepted pending sign-in: %+v", m)
+	}
+	finish <- struct{}{}
+	for range 5 {
+		if readWS(t, original)["type"] == "error" {
+			break
+		}
+	}
+	writeWS(t, reconnected, map[string]any{"type": "sessions.list"})
+	sawFailure := false
+	for range 5 {
+		m := readWS(t, reconnected)
+		if m["type"] == "sessions" {
+			break
+		}
+		if m["type"] == "authenticated" && m["agent"] == "codex" && m["ok"] == false {
+			sawFailure = true
+		}
+	}
+	if !sawFailure {
+		t.Fatal("reconnected tab never learned the pending sign-in failed")
+	}
+}
 
 func startExecPTY(t *testing.T, sock string) {
 	t.Helper()
@@ -273,6 +335,7 @@ func TestURLElicitationDuringAuthenticate(t *testing.T) {
 	gwMock := startFakeAgent(t, gwSock, true)
 
 	answers := make(chan string, 4)
+	finishSignIn := make(chan struct{}, 1)
 	mock.mu.Lock()
 	mock.authHook = func(call func(string, any, any) error, notify func(string, any)) error {
 		for _, u := range []string{"https://evil.example/phish", "http://auth.openai.com/codex/device"} {
@@ -290,6 +353,11 @@ func TestURLElicitationDuringAuthenticate(t *testing.T) {
 			return err
 		}
 		answers <- res.Action
+		select {
+		case <-finishSignIn:
+		case <-t.Context().Done():
+			return t.Context().Err()
+		}
 		notify("elicitation/complete", map[string]any{"elicitationId": "login-1"})
 		return nil
 	}
@@ -337,6 +405,15 @@ func TestURLElicitationDuringAuthenticate(t *testing.T) {
 	case <-time.After(5 * time.Second):
 		t.Fatal("agent never got the answer")
 	}
+	reconnected := dialWS(t, wsURL)
+	if m := readWS(t, reconnected); m["type"] != "agents" {
+		t.Fatalf("reconnected first frame %v", m)
+	}
+	writeWS(t, reconnected, map[string]any{"type": "sessions.list"})
+	if m := readWS(t, reconnected); m["type"] != "elicitation" || m["requestId"] != reqID || m["accepted"] != true {
+		t.Fatalf("reconnecting tab lost the sign-in still waiting for browser completion: %+v", m)
+	}
+	finishSignIn <- struct{}{}
 	writeWS(t, tab1, map[string]any{"type": "elicitation", "requestId": reqID, "action": "decline"})
 
 	seen := map[string]bool{}

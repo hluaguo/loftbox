@@ -35,6 +35,12 @@ func TestAdminEventsSince(t *testing.T) {
 	if _, all := admin.get("http://loft.test/api/admin/events"); !strings.Contains(all, `"suspended"`) || !strings.Contains(all, `"resumed"`) {
 		t.Fatalf("events without since: %s", all)
 	}
+	if resp, body := admin.get("http://loft.test/api/admin/events?limit=1"); resp.StatusCode != http.StatusOK || strings.Contains(body, `"suspended"`) || !strings.Contains(body, `"resumed"`) {
+		t.Fatalf("latest event limit: %d %s", resp.StatusCode, body)
+	}
+	if resp, body := admin.get("http://loft.test/api/admin/events?limit=5001"); resp.StatusCode != http.StatusBadRequest {
+		t.Fatalf("event limit beyond maximum: %d %s", resp.StatusCode, body)
+	}
 	if resp, body := admin.get("http://loft.test/api/admin/events?since=abc"); resp.StatusCode != http.StatusBadRequest || !strings.Contains(body, "since must be unix seconds") {
 		t.Fatalf("events since=abc: %d %s", resp.StatusCode, body)
 	}

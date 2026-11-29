@@ -2,6 +2,7 @@ import { cls } from "@loftbox/shared/ui/cls"
 import { Icon, type IconName } from "@loftbox/shared/ui/icon"
 import { Mark } from "@loftbox/shared/ui/mark"
 import { Panel } from "@loftbox/shared/ui/panel"
+import { Button } from "@ui-sdk/solid/button"
 import type { JSX } from "@solidjs/web"
 import { For, Show } from "solid-js"
 
@@ -77,12 +78,12 @@ export function Shell(props: {
             <div class="mt-1.5 truncate px-2 text-xs text-ink-subtle">{props.email}</div>
           </Show>
           <form method="post" action="/logout" class="mt-1 px-2">
-            <button
+            <Button
               type="submit"
               class="ui-button-frame ui-btn-ghost inline-flex h-7 items-center rounded-lg px-2.5 text-xs font-medium"
             >
               Sign out
-            </button>
+            </Button>
           </form>
         </div>
       </aside>

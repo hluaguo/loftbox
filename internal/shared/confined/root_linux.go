@@ -56,11 +56,15 @@ func (r *Root) openat(name string, flags int, perm uint32) (*os.File, error) {
 }
 
 func (r *Root) Open(name string) (*os.File, error) {
-	return r.openat(name, unix.O_RDONLY, 0)
+	return r.openat(name, unix.O_RDONLY|unix.O_NONBLOCK, 0)
 }
 
 func (r *Root) Create(name string, perm fs.FileMode) (*os.File, error) {
 	return r.openat(name, unix.O_WRONLY|unix.O_CREAT|unix.O_TRUNC, uint32(perm.Perm()))
+}
+
+func (r *Root) CreateExclusive(name string, perm fs.FileMode) (*os.File, error) {
+	return r.openat(name, unix.O_WRONLY|unix.O_CREAT|unix.O_EXCL, uint32(perm.Perm()))
 }
 
 func (r *Root) OpenAppend(name string, perm fs.FileMode) (*os.File, error) {
@@ -149,6 +153,14 @@ func (r *Root) ReadDir(name string) ([]Entry, error) {
 }
 
 func (r *Root) Rename(from, to string) error {
+	return r.rename(from, to, 0)
+}
+
+func (r *Root) RenameNew(from, to string) error {
+	return r.rename(from, to, unix.RENAME_NOREPLACE)
+}
+
+func (r *Root) rename(from, to string, flags uint) error {
 	srcDir, srcBase, err := r.parent(from)
 	if err != nil {
 		return err
@@ -159,7 +171,7 @@ func (r *Root) Rename(from, to string) error {
 		return err
 	}
 	defer dstDir.Close()
-	if err := unix.Renameat2(int(srcDir.Fd()), srcBase, int(dstDir.Fd()), dstBase, 0); err != nil {
+	if err := unix.Renameat2(int(srcDir.Fd()), srcBase, int(dstDir.Fd()), dstBase, flags); err != nil {
 		return &fs.PathError{Op: "rename", Path: from, Err: err}
 	}
 	return nil

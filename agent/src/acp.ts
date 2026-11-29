@@ -1,4 +1,5 @@
 import { Writable, Readable } from "node:stream";
+import path from "node:path";
 import {
   agent as createSdkAgent,
   ndJsonStream,
@@ -6,6 +7,7 @@ import {
   RequestError,
   type AgentApp,
   type ContentBlock,
+  type RequestPermissionRequest,
   type SessionConfigOption,
   type SessionUpdate,
   type ToolCallContent,
@@ -124,6 +126,7 @@ export function createAcpApp(opts: AcpServerOptions): { app: AgentApp; mcp: McpR
                   toolCallId: tc.id,
                   title: toolCallTitle(tc.name, tc.arguments),
                   status: replayStatus(recordedCalls.get(tc.id)),
+                  ...fsLocation(tc.name, tc.arguments, opts.workspaceDir),
                   rawInput: tc.arguments,
                 },
               });
@@ -232,21 +235,23 @@ export function createAcpApp(opts: AcpServerOptions): { app: AgentApp; mcp: McpR
             title,
             kind: ev.kind,
             status: "pending",
+            ...fsLocation(ev.name, ev.args, opts.workspaceDir),
             rawInput: ev.args,
           });
           const task = (async () => {
             try {
               await notifyChain;
-              const res = await client.request("session/request_permission", {
+              const permission: RequestPermissionRequest = {
                 sessionId: session.id,
-                toolCall: { toolCallId: ev.callId, title, kind: ev.kind, rawInput: ev.args },
+                toolCall: { toolCallId: ev.callId, title, kind: ev.kind, ...fsLocation(ev.name, ev.args, opts.workspaceDir), rawInput: ev.args },
                 options: [
                   { optionId: "allow_once", name: "Allow once", kind: "allow_once" },
                   { optionId: "allow_always", name: "Always allow", kind: "allow_always" },
                   { optionId: "reject_once", name: "Deny", kind: "reject_once" },
                   { optionId: "reject_always", name: "Always deny", kind: "reject_always" },
                 ],
-              });
+              };
+              const res = await client.request("session/request_permission", permission);
               if (res.outcome.outcome === "cancelled") {
                 cancelled = true;
                 opts.agent.approve(session.id, ev.callId, false);
@@ -273,6 +278,7 @@ export function createAcpApp(opts: AcpServerOptions): { app: AgentApp; mcp: McpR
                 title,
                 kind: ev.kind,
                 status: "in_progress",
+                ...fsLocation(ev.name, ev.args, opts.workspaceDir),
                 rawInput: ev.args,
               });
             } else {
@@ -292,6 +298,7 @@ export function createAcpApp(opts: AcpServerOptions): { app: AgentApp; mcp: McpR
                 title,
                 kind: ev.kind,
                 status: "pending",
+                ...fsLocation(ev.name, ev.args, opts.workspaceDir),
                 rawInput: ev.args,
               });
             }
@@ -397,6 +404,18 @@ function argsRecord(args: unknown): Record<string, unknown> | undefined {
 function stringArg(args: unknown, key: string): string | undefined {
   const value = argsRecord(args)?.[key];
   return typeof value === "string" && value.trim() !== "" ? value : undefined;
+}
+
+function fsLocation(name: string, args: unknown, workspace: string): { kind?: "edit" | "delete" | "search" | "read"; locations?: { path: string }[] } {
+  if (name !== "fs") return {};
+  const action = stringArg(args, "action");
+  const target = stringArg(args, "path");
+  const kind = action === "write" || action === "edit" ? "edit" : action === "delete" ? "delete" : action === "search" || action === "list" ? "search" : "read";
+  if (!target || path.isAbsolute(target)) return { kind };
+  const root = path.resolve(workspace);
+  const absolute = path.resolve(root, target);
+  const relative = path.relative(root, absolute);
+  return relative === ".." || relative.startsWith(`..${path.sep}`) || path.isAbsolute(relative) ? { kind } : { kind, locations: [{ path: absolute }] };
 }
 
 function humanise(name: string): string | undefined {

@@ -6,16 +6,16 @@ import {
   HttpError,
   type FetchLike,
 } from "@loftbox/shared/api"
-import { expect, test } from "vitest"
+import { expect, test, vi } from "vitest"
 
-type Call = { readonly url: string; readonly method: string; readonly body: BodyInit | null | undefined }
+type Call = { readonly url: string; readonly method: string; readonly body: BodyInit | null | undefined; readonly headers: Headers }
 
 type Recorder = FetchLike & { readonly calls: readonly Call[] }
 
 function recorder(handler: (call: Call) => Response): Recorder {
   const calls: Call[] = []
   const fetch: FetchLike = async (url, init) => {
-    const call = { url, method: init?.method ?? "GET", body: init?.body }
+    const call = { url, method: init?.method ?? "GET", body: init?.body, headers: new Headers(init?.headers) }
     calls.push(call)
     return handler(call)
   }
@@ -58,9 +58,15 @@ test("maps /status onto the workspace status the views read", async () => {
 })
 
 test("a guest that names nobody leaves the account absent instead of half-filled", async () => {
-  const fetch = recorder(() => json(200, { ready: true, busy: false, account: { tenant: "t_aaaaaaaaaaaaaaaa" } }))
+  const fetch = recorder(() => json(200, { ready: true, busy: false, account: { tenant: "" } }))
   const status = await createStatusApi({ fetch }).get()
   expect(status.account).toBeUndefined()
+})
+
+test("an authenticated account without an email retains its workspace identity", async () => {
+  const account = { tenant: "t_aaaaaaaaaaaaaaaa", email: "", name: "Ada", role: "admin", portal: "http://portal.loft.test", slot: 1 }
+  const fetch = recorder(() => json(200, { ready: true, busy: false, account }))
+  expect((await createStatusApi({ fetch }).get()).account).toEqual(account)
 })
 
 test("maps a pending desktop as unavailable without inventing fields", async () => {
@@ -165,6 +171,51 @@ test("notifies subscribers after a local put and a local remove", async () => {
   unsubscribe()
 })
 
+test("a file created after the initial listing is observed on the very first poll", async () => {
+  vi.useFakeTimers()
+  let name = "first.md"
+  const files = createFilesApi({ fetch: async () => json(200, [{ name, dir: false, size: 12, mtime: FILE_TIME }]), pollMs: 100 })
+  const listener = vi.fn()
+  const stop = files.subscribe(listener)
+  try {
+    expect(await files.listDir("")).toMatchObject([{ path: "first.md" }])
+    name = "second.md"
+    await vi.advanceTimersByTimeAsync(100)
+    expect(listener).toHaveBeenCalledTimes(1)
+    await vi.advanceTimersByTimeAsync(200)
+    expect(listener).toHaveBeenCalledTimes(1)
+  } finally {
+    stop()
+    vi.useRealTimers()
+  }
+})
+
+test("previews are checked separately from downloads and versioned across updates", async () => {
+  const fetch = recorder(() => new Response(null, { status: 200 }))
+  const files = createFilesApi({ fetch })
+  expect(await files.preview("reports/q3 report.html", 4)).toBe("/preview/reports/q3%20report.html?revision=4")
+  expect(await files.preview("reports/q3 report.html", 5)).toBe("/preview/reports/q3%20report.html?revision=5")
+  expect(fetch.calls.map(({ method, url }) => ({ method, url }))).toEqual([
+    { method: "HEAD", url: "/preview/reports/q3%20report.html?revision=4" },
+    { method: "HEAD", url: "/preview/reports/q3%20report.html?revision=5" },
+  ])
+  expect(files.downloadUrl("reports/q3 report.html")).toBe("/files/reports/q3%20report.html")
+})
+
+test("text preview rejects a file above its byte limit before reading it", async () => {
+  const files = createFilesApi({ fetch: async () => new Response("small fixture", { headers: { "content-length": String(2 * 1024 * 1024 + 1) } }) })
+  await expect(files.read("large.txt")).rejects.toMatchObject({ status: 413 })
+})
+
+test("uploads are conditional by default and require an explicit overwrite", async () => {
+  const fetch = recorder((call) => call.headers.has("If-None-Match") ? json(412, { error: "a file with this name already exists" }) : json(201, {}))
+  const files = createFilesApi({ fetch })
+  await expect(files.put("report.md", "new report")).rejects.toMatchObject({ status: 412 })
+  expect(fetch.calls[0]?.headers.get("If-None-Match")).toBe("*")
+  await files.put("report.md", "new report", true)
+  expect(fetch.calls[1]?.headers.has("If-None-Match")).toBe(false)
+})
+
 test("carries the server's status and error message in an HttpError", async () => {
   const fetch = recorder(() => json(404, { error: "not found" }))
 
@@ -184,6 +235,15 @@ test("builds the desktop viewer URL with control only when asked, and a new atte
   expect(desktop.viewerUrl(true, 1)).toBe("/desktop/?control=1&attempt=1")
   expect(desktop.viewerUrl(true, 2)).toBe("/desktop/?control=1&attempt=2")
   expect(createDesktopApi({ basePath: "/viewer/" }).viewerUrl(true, 1)).toBe("/viewer/?control=1&attempt=1")
+})
+
+test("opening the viewer is passive, but a manual desktop wake sends an explicit request", async () => {
+  const fetch = recorder(() => new Response(null, { status: 202 }))
+  const desktop = createDesktopApi({ fetch })
+  expect(desktop.viewerUrl(false, 0)).toBe("/desktop/")
+  expect(fetch.calls).toEqual([])
+  await desktop.wake()
+  expect(fetch.calls).toMatchObject([{ method: "POST", url: "/desktop/wake" }])
 })
 
 type SocketHandler = (event: Event) => void
@@ -287,5 +347,35 @@ test("the terminal sends input as binary frames, resize as text control and repo
 
   socket?.serverClose()
   expect(closes).toBe(1)
+  expect(session.write("not delivered\r")).toBe(false)
   await session.ready
+})
+
+test("the terminal never reports a failed handshake as ready", async () => {
+  const socket = new FakeSocket("ws://workspace.test/terminal/ws")
+  const api = createTerminalApi({ url: socket.url, transport: () => socket as unknown as WebSocket })
+  const onClose = vi.fn()
+  const session = api.open(() => undefined, onClose)
+  socket.serverClose()
+  await expect(session.ready).rejects.toThrow("Couldn't connect to the terminal.")
+  expect(onClose).toHaveBeenCalledWith(expect.objectContaining({ opened: false }))
+  expect(session.write("echo unsent\r")).toBe(false)
+})
+
+test("a terminal handshake that never finishes times out and can be retried", async () => {
+  vi.useFakeTimers()
+  const socket = new FakeSocket("ws://workspace.test/terminal/ws")
+  const api = createTerminalApi({ url: socket.url, transport: () => socket as unknown as WebSocket, connectTimeoutMs: 20 })
+  const onClose = vi.fn()
+  const session = api.open(() => undefined, onClose)
+  const rejected = expect(session.ready).rejects.toThrow("Couldn't connect to the terminal.")
+  try {
+    await vi.advanceTimersByTimeAsync(20)
+    await rejected
+    expect(onClose).toHaveBeenCalledWith(expect.objectContaining({ opened: false }))
+    expect(socket.readyState).toBe(FakeSocket.CLOSED)
+  } finally {
+    session.close()
+    vi.useRealTimers()
+  }
 })
