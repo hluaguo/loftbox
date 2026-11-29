@@ -14,6 +14,7 @@ import (
 	"github.com/coder/websocket"
 
 	"loftbox/internal/shared/clock"
+	"loftbox/internal/shared/confined"
 )
 
 type Kind string
@@ -110,6 +111,7 @@ func (c *Control) LastInput() time.Time {
 }
 
 type Gate struct {
+	WakeDir  *confined.Root
 	Allow    []Kind
 	Control  *Control
 	Upstream string
@@ -131,7 +133,11 @@ type command struct {
 	Params  json.RawMessage `json:"params,omitempty"`
 }
 
-func (g *Gate) decide(cmd string) (string, Kind, string) {
+func (g *Gate) blockedByControl(kind Kind) bool {
+	return (kind == Input || kind == Exec) && g.Control.Held()
+}
+
+func (g *Gate) decide(ctx context.Context, cmd string, wake bool) (string, Kind, string) {
 	canonical, kind, known := Classify(cmd)
 	reason := ""
 	switch {
@@ -139,7 +145,11 @@ func (g *Gate) decide(cmd string) (string, Kind, string) {
 		reason = "unknown_command"
 	case !slices.Contains(g.Allow, kind):
 		reason = "kind_not_allowed"
-	case (kind == Input || kind == Exec) && g.Control.Held():
+	case g.blockedByControl(kind):
+		reason = "human_has_control"
+	case wake && !g.ready(ctx):
+		reason = "computer_server_unavailable"
+	case wake && g.blockedByControl(kind):
 		reason = "human_has_control"
 	}
 	decision := "allow"
@@ -184,7 +194,7 @@ func (g *Gate) cmd(w http.ResponseWriter, r *http.Request) {
 		_, _ = w.Write(denial("invalid_command"))
 		return
 	}
-	canonical, _, reason := g.decide(c.Command)
+	canonical, _, reason := g.decide(r.Context(), c.Command, true)
 	if reason != "" {
 		w.Header().Set("Content-Type", "text/plain")
 		fmt.Fprintf(w, "data: %s\n\n", denial(reason))
@@ -193,6 +203,24 @@ func (g *Gate) cmd(w http.ResponseWriter, r *http.Request) {
 	c.Command = canonical
 	body, _ := json.Marshal(c)
 	g.forward(w, r, body)
+}
+
+func (g *Gate) ready(ctx context.Context) bool {
+	if g.WakeDir == nil {
+		return true
+	}
+	marker, err := g.WakeDir.OpenAppend("request", 0600)
+	if err != nil || marker.Close() != nil {
+		return false
+	}
+	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	defer cancel()
+	for probe(ctx, g.Client, g.Upstream+"/status") != nil {
+		if err := clock.Wait(ctx, g.Clock, 200*time.Millisecond); err != nil {
+			return false
+		}
+	}
+	return true
 }
 
 func (g *Gate) forward(w http.ResponseWriter, r *http.Request, body []byte) {
@@ -225,13 +253,7 @@ func (g *Gate) ws(w http.ResponseWriter, r *http.Request) {
 	defer client.CloseNow()
 	ctx := r.Context()
 	upURL := "ws" + g.Upstream[len("http"):] + "/ws"
-	upstream, _, err := websocket.Dial(ctx, upURL, &websocket.DialOptions{HTTPClient: g.Client})
-	if err != nil {
-		_ = client.Write(ctx, websocket.MessageText, denial("computer_server_unavailable"))
-		return
-	}
-	upstream.SetReadLimit(64 << 20)
-	defer upstream.CloseNow()
+	var upstream *websocket.Conn
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	var writeMu sync.Mutex
@@ -240,15 +262,7 @@ func (g *Gate) ws(w http.ResponseWriter, r *http.Request) {
 		defer writeMu.Unlock()
 		return client.Write(ctx, typ, data)
 	}
-	go func() {
-		defer cancel()
-		for {
-			typ, data, err := upstream.Read(ctx)
-			if err != nil || send(typ, data) != nil {
-				return
-			}
-		}
-	}()
+
 	for {
 		_, data, err := client.Read(ctx)
 		if err != nil {
@@ -261,7 +275,7 @@ func (g *Gate) ws(w http.ResponseWriter, r *http.Request) {
 			}
 			continue
 		}
-		canonical, _, reason := g.decide(c.Command)
+		canonical, _, reason := g.decide(ctx, c.Command, upstream == nil)
 		if reason != "" {
 			if send(websocket.MessageText, denial(reason)) != nil {
 				return
@@ -270,6 +284,24 @@ func (g *Gate) ws(w http.ResponseWriter, r *http.Request) {
 		}
 		c.Command = canonical
 		out, _ := json.Marshal(c)
+		if upstream == nil {
+			upstream, _, err = websocket.Dial(ctx, upURL, &websocket.DialOptions{HTTPClient: g.Client})
+			if err != nil {
+				_ = send(websocket.MessageText, denial("computer_server_unavailable"))
+				return
+			}
+			upstream.SetReadLimit(64 << 20)
+			defer upstream.CloseNow()
+			go func() {
+				defer cancel()
+				for {
+					typ, data, err := upstream.Read(ctx)
+					if err != nil || send(typ, data) != nil {
+						return
+					}
+				}
+			}()
+		}
 		if upstream.Write(ctx, websocket.MessageText, out) != nil {
 			return
 		}

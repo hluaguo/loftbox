@@ -401,7 +401,7 @@ type acpAgentInfo struct {
 }
 
 func (h *hostCheck) checkAgentsAndLoopback(ctx context.Context) error {
-	if err := h.alice.waitCuaReady(ctx); err != nil {
+	if err := h.alice.checkDesktopRunning(ctx, false); err != nil {
 		return err
 	}
 	ws, agents, err := h.alice.acpDial(ctx)
@@ -443,6 +443,10 @@ func (h *hostCheck) verifyAgentACPLifecycle(ctx context.Context, agentName strin
 	}
 	if shotRes.status != "finished" || !strings.Contains(shotRes.text, "stub saw the tool result") || !strings.Contains(shotRes.joined, "computer_screenshot") || !strings.Contains(shotRes.joined, `"type":"image"`) {
 		return fmt.Errorf("screenshot turn status=%q text=%q joined=%q", shotRes.status, shotRes.text, shotRes.joined)
+	}
+
+	if err := h.alice.checkDesktopRunning(ctx, true); err != nil {
+		return err
 	}
 
 	clickRes, err := acpPrompt(ctx, ws, sessID, `Click [stub-tool:computer_click] [stub-args:{"x":10,"y":10}]`)
@@ -1841,26 +1845,22 @@ func (s *devSession) waitReady(ctx context.Context) error {
 	}
 }
 
-func (s *devSession) waitCuaReady(ctx context.Context) error {
-	deadline := time.Now().Add(45 * time.Second)
-	for {
-		var st struct {
-			Cua struct {
-				OK    bool   `json:"ok"`
-				Error string `json:"error"`
-			} `json:"cua"`
-		}
-		err := s.getJSON(ctx, devWSURL+"/status", &st)
-		if err == nil && st.Cua.OK {
-			return nil
-		}
-		if !time.Now().Before(deadline) {
-			return fmt.Errorf("cua not ready: %q err=%w", st.Cua.Error, err)
-		}
-		if err := clock.Wait(ctx, clock.Real{}, time.Second); err != nil {
-			return err
-		}
+func (s *devSession) checkDesktopRunning(ctx context.Context, want bool) error {
+	var st struct {
+		Desktop struct {
+			Running bool `json:"running"`
+		} `json:"desktop"`
+		Cua struct {
+			OK bool `json:"ok"`
+		} `json:"cua"`
 	}
+	if err := s.getJSON(ctx, devWSURL+"/status", &st); err != nil {
+		return err
+	}
+	if st.Desktop.Running != want || st.Cua.OK != want {
+		return fmt.Errorf("desktop running=%v, cua ready=%v, want both %v", st.Desktop.Running, st.Cua.OK, want)
+	}
+	return nil
 }
 
 func (s *devSession) waitDesktopControl(ctx context.Context, want bool) error {

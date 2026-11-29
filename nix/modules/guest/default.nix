@@ -156,7 +156,6 @@ let
     }:
     {
       inherit description;
-      wantedBy = [ "multi-user.target" ];
       after = [ "loft-desktop.service" ];
       bindsTo = [ "loft-desktop.service" ];
       environment = desktopEnv;
@@ -503,6 +502,20 @@ in
       };
     };
 
+    systemd.paths.loft-computer = {
+      wantedBy = [ "multi-user.target" ];
+      pathConfig = {
+        PathExists = "${run}/computer-wake/request";
+        Unit = "loft-computer.target";
+      };
+    };
+
+    systemd.targets.loft-computer.requires = [
+      "loft-desktop-wm.service"
+      "loft-desktop-browser.service"
+      "loft-computer-cua.service"
+    ];
+
     systemd.sockets =
       {
         loft-terminal = {
@@ -603,6 +616,8 @@ in
           ++ agentSockets
           ++ authSockets;
           serviceConfig = confined // {
+            RuntimeDirectory = "loft/computer-wake";
+            RuntimeDirectoryMode = "0700";
             RestrictSUIDSGID = false;
             User = "loftd";
             Group = "loftd";
@@ -610,6 +625,8 @@ in
             ExecStart = lib.escapeShellArgs [
               (lib.getExe' loftPkgs.loftd "loftd")
               "serve"
+              "-computer-wake-dir"
+              "${run}/computer-wake"
               "-connectors"
               (pkgs.writeText "loft-connectors.json" (builtins.toJSON (lib.mapAttrsToList (
                 name: connector: connector // { inherit name; }
@@ -633,7 +650,6 @@ in
 
         loft-desktop = {
           description = "Loftbox desktop (Xvnc on a unix socket)";
-          wantedBy = [ "multi-user.target" ];
           requires = [ "loft-setup.service" ];
           after = [ "loft-setup.service" ];
           serviceConfig = {
