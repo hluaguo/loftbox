@@ -59,6 +59,21 @@ func TestCleanRepoPasses(t *testing.T) {
 	}
 }
 
+func TestCachedVetRechecksEditedSource(t *testing.T) {
+	root := repoWith(t, `{"budget":0,"exemptions":[]}`)
+	for _, body := range []string{"package a\n\nfunc F() {}\n", "package a\n\n// changed\nfunc F() {}\n", "package a\n\nfunc F() {}\n"} {
+		write(t, root, map[string]string{"internal/host/a/a.go": body})
+		code, out := runVet(t, root)
+		want := 0
+		if strings.Contains(body, "// changed") {
+			want = 1
+		}
+		if code != want || strings.Contains(out, "a.go:3:1: nocomments") != (want == 1) {
+			t.Fatalf("code %d, want %d: %s", code, want, out)
+		}
+	}
+}
+
 func TestFindingsFailAndExemptionsSilence(t *testing.T) {
 	root := repoWith(t, `{"budget":0,"exemptions":[]}`)
 	write(t, root, map[string]string{

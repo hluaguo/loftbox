@@ -29,7 +29,7 @@ Operator commands are documented in [deploy.md](deploy.md). Set `LOFTBOX_NIX` to
 ## Environment
 
 - `LOFTDEV_NIX` wraps every `nix` call, e.g. `LOFTDEV_NIX="podman exec -w /src <container> nix"` when Nix runs in a container.
-- `loftdev lint`, `check` and `web` run `pnpm install --frozen-lockfile` in `agent/`, `lint/oxlint/` or the app's `web/` package when its `node_modules` is missing.
+- `loftdev lint`, `check`, `test` and `web` run `pnpm install --frozen-lockfile` once per workspace they use. The install roots are `agent/`, `lint/oxlint/` and `web/`.
 - `loftdev lint` runs `loftbox-vet` with `GOMEMLIMIT=2GiB` and batches of 4 packages; set `LOFTDEV_VET_MEMLIMIT` (for example `512MiB`, or `off`) and `LOFTDEV_VET_BATCH` to change them. The limit is soft: see the memory section in [devex.md](devex.md).
 - `loftdev help`, `loftdev --help` and `loftdev help <command>` exit 0; `loftdev <command> --help` prints that command's purpose.
 

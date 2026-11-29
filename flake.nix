@@ -27,7 +27,6 @@
         pkgs:
         let
           loftbox-vet = pkgs.callPackage ./nix/packages/loftbox-vet.nix { };
-          hostVendorHash = "sha256-QN7RLA+X8sQPEBIFIoyWxQ3aDmkgL8NFaSr17j/pzyw=";
           goPackage = args: pkgs.callPackage ./nix/packages/go.nix ({ inherit loftbox-vet; } // args);
           web-workspace = pkgs.callPackage ./nix/packages/web-workspace.nix { };
           web-portal = pkgs.callPackage ./nix/packages/web-portal.nix { };
@@ -39,11 +38,12 @@
           loftbox = goPackage {
             pname = "loftbox";
             dirs = [
-              "internal"
+              "internal/host"
+              "internal/shared"
               "gateway"
               "cmd/loftbox"
             ];
-            vendorHash = hostVendorHash;
+            vendorHash = "sha256-zXmGrpZ416h0kaMYhDFe0Ff/xOEgtep2O5FC44n+WKE=";
             subPackages = [ "cmd/loftbox" ];
             testPackages = [ "./..." ];
             webDist = {
@@ -54,11 +54,12 @@
           loftdev = goPackage {
             pname = "loftdev";
             dirs = [
-              "internal"
+              "internal/host"
+              "internal/shared"
               "gateway"
               "cmd/loftdev"
             ];
-            vendorHash = hostVendorHash;
+            vendorHash = "sha256-QN7RLA+X8sQPEBIFIoyWxQ3aDmkgL8NFaSr17j/pzyw=";
             subPackages = [ "cmd/loftdev" ];
             testPackages = [ "./cmd/loftdev" ];
           };
@@ -158,6 +159,9 @@
             loft-agent
             loft-oxlint
             ;
+          host-source-boundary =
+            assert lib.all (pkg: !(builtins.pathExists (pkg.src + "/internal/guest"))) [ p.loftbox p.loftdev ];
+            pkgs.runCommand "host-source-boundary" { } "touch $out";
           oxlint =
             let
               src = pkgs.lib.fileset.toSource {

@@ -1,6 +1,7 @@
 package main
 
 import (
+	"crypto/sha256"
 	"errors"
 	"flag"
 	"fmt"
@@ -82,6 +83,24 @@ type unusedObject struct {
 	obj unused.Object
 }
 
+func saltAnalysisCache(root string) error {
+	exe, err := os.Executable()
+	if err != nil {
+		return fmt.Errorf("locate analyzer: %w", err)
+	}
+	f, err := os.Open(exe)
+	if err != nil {
+		return fmt.Errorf("open analyzer: %w", err)
+	}
+	defer f.Close()
+	h := sha256.New()
+	if _, err := io.Copy(h, f); err != nil {
+		return fmt.Errorf("hash analyzer: %w", err)
+	}
+	cache.SetSalt(h.Sum([]byte(root)))
+	return nil
+}
+
 func lint(root string, sandbox bool, batchSize int, progress io.Writer) ([]finding, error) {
 	all := analyzers()
 	known := ruleNames(all)
@@ -106,11 +125,21 @@ func lint(root string, sandbox bool, batchSize int, progress io.Writer) ([]findi
 			out = append(out, finding{path: exemptions.Path, rule: "exemptions", message: err.Error()})
 		}
 	}
-	cacheDir, err := os.MkdirTemp("", "loftbox-vet-cache-")
-	if err != nil {
-		return nil, fmt.Errorf("vet cache: %w", err)
+	cacheDir := filepath.Join(root, ".lab", "vet-cache")
+	if sandbox {
+		cacheDir, err = os.MkdirTemp("", "loftbox-vet-cache-")
+		if err != nil {
+			return nil, fmt.Errorf("vet cache: %w", err)
+		}
+		defer os.RemoveAll(cacheDir)
+	} else {
+		if err := os.MkdirAll(cacheDir, 0o700); err != nil {
+			return nil, fmt.Errorf("vet cache: %w", err)
+		}
+		if err := saltAnalysisCache(root); err != nil {
+			return nil, err
+		}
 	}
-	defer os.RemoveAll(cacheDir)
 	diskCache, err := cache.Open(cacheDir)
 	if err != nil {
 		return nil, fmt.Errorf("vet cache: %w", err)

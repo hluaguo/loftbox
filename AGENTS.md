@@ -51,7 +51,7 @@ nix build .#loftbox .#loftd .#loft-agent .#loft-oxlint .#loftbox-vet
 ```
 
 - `LOFTDEV_NIX` wraps every `nix` call, e.g. `LOFTDEV_NIX="podman exec -w /src <container> nix"` when Nix runs in a container.
-- `devShells.default` has Go, Node 24 and pnpm 12; `loftdev lint` and `check` run `pnpm install --frozen-lockfile` where it is missing.
+- `devShells.default` has Go, Node 24 and pnpm 12; `loftdev lint` and `check` run `pnpm install --frozen-lockfile` once per workspace used by the invocation.
 - **Before finishing:** `loftdev check`. Guest-visible changes also need the guest booted (`loftdev up`, or a TCG boot of the runner) and `/status` checked.
 
 ## Where to read
