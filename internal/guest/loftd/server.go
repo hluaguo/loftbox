@@ -176,7 +176,7 @@ func (s *Server) status(w http.ResponseWriter, r *http.Request) {
 		Agents:  agents,
 		Cua:     healthOf(s.probe(r.Context(), s.cfg.Cua+"/status")),
 		Desktop: desktopStatus{
-			Running: s.cfg.Desktop.Running(r.Context()),
+			Running: s.cfg.Desktop.Running(),
 			Control: s.cfg.Desktop.Control.Held(),
 		},
 	}

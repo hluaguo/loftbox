@@ -17,6 +17,7 @@ import (
 
 	"github.com/coder/websocket"
 
+	"loftbox/internal/shared/addr"
 	"loftbox/internal/shared/clock"
 )
 
@@ -295,14 +296,8 @@ const (
 	controlPongWait  = 10 * time.Second
 )
 
-func (d *Desktop) Running(ctx context.Context) bool {
-	var dialer net.Dialer
-	conn, err := dialer.DialContext(ctx, "unix", d.Socket)
-	if err != nil {
-		return false
-	}
-	conn.Close()
-	return true
+func (d *Desktop) Running() bool {
+	return addr.SocketExists(d.Socket)
 }
 
 func (d *Desktop) ServeWS(w http.ResponseWriter, r *http.Request) {

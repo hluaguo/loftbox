@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/binary"
 	"errors"
+	"net/http"
 	"strings"
 	"testing"
 	"time"
@@ -98,4 +99,20 @@ func TestDesktopRefusalCarriesTheServerReason(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestStatusDoesNotOpenADesktopSession(t *testing.T) {
+	e := newEnv(t)
+	for i := 0; i < 30; i++ {
+		resp, body := e.req(t, http.MethodGet, "/status", "", true)
+		if resp.StatusCode != http.StatusOK {
+			t.Fatalf("/status: %d %s", resp.StatusCode, body)
+		}
+	}
+	if n := e.vnc.accepted(); n != 0 {
+		t.Fatalf("30 /status requests opened %d desktop connections, want 0", n)
+	}
+	_, closeViewer := rfbClient(t, e, "")
+	defer closeViewer()
+	waitFor(t, "the viewer to open one desktop connection", func() bool { return e.vnc.accepted() == 1 })
 }

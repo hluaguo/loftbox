@@ -2,6 +2,8 @@ package addr_test
 
 import (
 	"net"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -95,5 +97,28 @@ func TestSlotForMACAndName(t *testing.T) {
 		if _, err := addr.SlotFromName(name); err == nil {
 			t.Errorf("SlotFromName(%q) accepted", name)
 		}
+	}
+}
+
+func TestSocketExists(t *testing.T) {
+	dir := t.TempDir()
+	socket := filepath.Join(dir, "s")
+	ln, err := addr.ListenUnix(t.Context(), socket)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ln.Close()
+	if !addr.SocketExists(socket) {
+		t.Fatal("a bound unix socket is not reported")
+	}
+	if addr.SocketExists(filepath.Join(dir, "missing")) {
+		t.Fatal("a missing path is reported as a socket")
+	}
+	file := filepath.Join(dir, "plain")
+	if err := os.WriteFile(file, []byte("x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if addr.SocketExists(file) {
+		t.Fatal("a regular file is reported as a socket")
 	}
 }

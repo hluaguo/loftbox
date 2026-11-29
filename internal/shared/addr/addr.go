@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net"
 	"net/netip"
+	"os"
 	"strconv"
 	"strings"
 )
@@ -155,6 +156,14 @@ func Listen(ctx context.Context, b Bind) (net.Listener, error) {
 		return nil, fmt.Errorf("listen %s: %w", b, err)
 	}
 	return ln, nil
+}
+
+func SocketExists(path string) bool {
+	info, err := os.Stat(path)
+	if err != nil {
+		return false
+	}
+	return info.Mode()&os.ModeSocket != 0
 }
 
 func ListenUnix(ctx context.Context, path string) (net.Listener, error) {
