@@ -1,6 +1,6 @@
 # Product and UX Principles
 
-Loftbox is a general-work AI workspace backed by an isolated Linux VM per active user, a pass-through model gateway, and [ACP](https://agentclientprotocol.com) agents (`loft-agent`, Claude Code, Codex, and custom ACP backends). These principles govern product scope, interaction design, and architecture alongside [PRODUCT.md](../../PRODUCT.md).
+Loftbox is a private AI workplace for organizations: a general-work AI workspace backed by an isolated Linux VM per active user, a pass-through model gateway, and [ACP](https://agentclientprotocol.com) agents (`loft-agent`, Claude Code, Codex, and custom ACP backends). [STRATEGY.md](STRATEGY.md) defines the intended customer and commercial direction. These principles govern product scope, interaction design, and architecture alongside [PRODUCT.md](../../PRODUCT.md).
 
 ---
 

@@ -59,7 +59,7 @@ nix build .#loftbox .#loftd .#loft-agent .#loft-oxlint .#loftbox-vet
 | Area | Index |
 |---|---|
 | Behaviour, deployment, verification | [`PRODUCT.md`](PRODUCT.md), which opens with the Status section |
-| Product & UX: principles, feature gate, userflows | [`docs/product-rules/README.md`](docs/product-rules/README.md) |
+| Product & UX: strategy, principles, feature gate, userflows | [`docs/product-rules/README.md`](docs/product-rules/README.md) |
 | Design: visual spec, tokens, components, stubs. Any UI, copy, layout or interaction change starts here | [`docs/design-rules/README.md`](docs/design-rules/README.md) |
 | Architecture: host, guest, gateway, network, agents, web, and their traps | [`docs/architecture/README.md`](docs/architecture/README.md) |
 | Infrastructure: Nix, `loftdev`, lint, deploy, verification | [`docs/infra/README.md`](docs/infra/README.md) |
