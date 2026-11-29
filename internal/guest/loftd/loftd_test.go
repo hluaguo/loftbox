@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/binary"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"io/fs"
@@ -823,6 +824,40 @@ func TestGate(t *testing.T) {
 	var first struct{ Kind, Action, Decision string }
 	if err := json.Unmarshal([]byte(lines[0]), &first); err != nil || first.Action == "" || first.Decision == "" {
 		t.Fatalf("action line %s", lines[0])
+	}
+}
+
+func TestComputerWakeOnFirstAllowedCommand(t *testing.T) {
+	dir := t.TempDir()
+	root, err := confined.Open(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer root.Close()
+	var probes atomic.Int32
+	var actions atomic.Int32
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/status" {
+			if probes.Add(1) < 3 {
+				w.WriteHeader(http.StatusServiceUnavailable)
+			}
+			return
+		}
+		actions.Add(1)
+	}))
+	defer upstream.Close()
+	gate := (&loftd.Gate{WakeDir: root, Allow: []loftd.Kind{loftd.Observe}, Control: &loftd.Control{}, Upstream: upstream.URL, Client: upstream.Client(), Log: io.Discard, Clock: clock.Real{}}).Handler()
+	gate.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodGet, "/status", nil))
+	gate.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodPost, "/cmd", strings.NewReader(`{"command":"click"}`)))
+	if _, err := root.Stat("request"); !errors.Is(err, fs.ErrNotExist) {
+		t.Fatalf("expected sleeping desktop, stat returned %v", err)
+	}
+	gate.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodPost, "/cmd", strings.NewReader(`{"command":"screenshot"}`)))
+	if _, err := root.Stat("request"); err != nil {
+		t.Fatal(err)
+	}
+	if probes.Load() != 3 || actions.Load() != 1 {
+		t.Fatalf("status probes=%d, forwarded actions=%d", probes.Load(), actions.Load())
 	}
 }
 

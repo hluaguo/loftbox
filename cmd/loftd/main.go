@@ -116,6 +116,7 @@ func serve(ctx context.Context, log *slog.Logger, args []string) error {
 	vaultSock := fs.String("vault", "/run/loft/vault.sock", "vault helper unix socket")
 	self := fs.String("self", "", "path to loftd binary for computer-mcp")
 	cua := fs.String("cua", addr.Loopback(addr.CuaPort).URL(), "cua-computer-server URL")
+	wakeDir := fs.String("computer-wake-dir", "", "systemd desktop activation directory")
 	socket := fs.String("vnc", "/run/loft/vnc.sock", "Xvnc unix socket")
 	allow := fs.String("allow", "observe,input", "computer-use kinds to allow")
 	if err := fs.Parse(args); err != nil {
@@ -217,6 +218,14 @@ func serve(ctx context.Context, log *slog.Logger, args []string) error {
 		return err
 	}
 	gate := &loftd.Gate{Allow: kinds, Control: control, Upstream: *cua, Client: httpx.Streaming(httpx.StreamIdleTimeout), Log: actions, Clock: clock.Real{}}
+	if *wakeDir != "" {
+		root, err := confined.Open(*wakeDir)
+		if err != nil {
+			return fmt.Errorf("open desktop activation directory: %w", err)
+		}
+		defer root.Close()
+		gate.WakeDir = root
+	}
 	mainLn, err := bind(ctx, *listen)
 	if err != nil {
 		return err

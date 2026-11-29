@@ -294,6 +294,8 @@ One NixOS closure is shared by every slot. The root is read-only erofs, `/var/li
 | `loft-auth-<name>.socket` → `loft-auth-<name>@.service` | `agent-<name>` | `loftd pty -exec`: the agent's own command with a terminal sign-in method's arguments, in a PTY, for `/auth/<name>/terminal` (§7.4) |
 | `loft-terminal.socket` → `loft-terminal@.service` | `loft` | `loftd pty`: a login shell in a PTY for `/terminal/ws` |
 
+Workspace wake leaves Xvnc, Openbox, Chromium and the Cua server stopped. The first permitted agent computer command starts the desktop and waits for Cua readiness before forwarding the command. Status checks, tool discovery and opening the desktop viewer leave it asleep. Once started, the desktop stays up for the rest of that guest boot.
+
 Each agent runs as its own user, `agent-<name>`, so no agent can read another's environment, credentials or home. The agent users, `loft` (the terminal) and `computer` (the desktop) share `/var/lib/loft/workspace` through the `loftws` group (`2770`, setgid, umask `0007`), so files Chromium downloads and files any agent writes are visible to all of them. `guest.packages` (default `git curl python3 ripgrep jq`) are added to `environment.systemPackages` and to every agent and terminal unit's `path`, because systemd's `path` replaces `PATH`.
 
 ### 7.2 `loftd`

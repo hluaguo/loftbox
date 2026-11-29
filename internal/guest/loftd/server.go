@@ -137,14 +137,14 @@ type statusBody struct {
 	Disk      diskStatus        `json:"disk"`
 }
 
-func (s *Server) probe(ctx context.Context, rawURL string) error {
+func probe(ctx context.Context, client *http.Client, rawURL string) error {
 	ctx, cancel := context.WithTimeout(ctx, 2*time.Second)
 	defer cancel()
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, rawURL, nil)
 	if err != nil {
 		return fmt.Errorf("probe %s: %w", rawURL, err)
 	}
-	resp, err := s.cfg.Client.Do(req)
+	resp, err := client.Do(req)
 	if err != nil {
 		return fmt.Errorf("probe: %w", err)
 	}
@@ -174,7 +174,7 @@ func (s *Server) status(w http.ResponseWriter, r *http.Request) {
 		Account: s.cfg.Account,
 		Busy:    busy,
 		Agents:  agents,
-		Cua:     healthOf(s.probe(r.Context(), s.cfg.Cua+"/status")),
+		Cua:     healthOf(probe(r.Context(), s.cfg.Client, s.cfg.Cua+"/status")),
 		Desktop: desktopStatus{
 			Running: s.cfg.Desktop.Running(),
 			Control: s.cfg.Desktop.Control.Held(),
