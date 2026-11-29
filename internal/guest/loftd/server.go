@@ -37,7 +37,13 @@ type Account struct {
 	Slot   int       `json:"slot"`
 }
 
+type Connector struct {
+	Name     string `json:"name"`
+	LoginURL string `json:"loginUrl,omitempty"`
+}
+
 type Config struct {
+	Connectors  []Connector
 	Tenant      tenant.ID
 	Account     Account
 	Key         secret.Value
@@ -127,14 +133,15 @@ type diskStatus struct {
 }
 
 type statusBody struct {
-	Ready     bool              `json:"ready"`
-	Account   Account           `json:"account"`
-	Busy      bool              `json:"busy"`
-	LastInput int64             `json:"lastInput"`
-	Agents    []acp.AgentStatus `json:"agents"`
-	Desktop   desktopStatus     `json:"desktop"`
-	Cua       health            `json:"cua"`
-	Disk      diskStatus        `json:"disk"`
+	Connectors []Connector       `json:"connectors,omitempty"`
+	Ready      bool              `json:"ready"`
+	Account    Account           `json:"account"`
+	Busy       bool              `json:"busy"`
+	LastInput  int64             `json:"lastInput"`
+	Agents     []acp.AgentStatus `json:"agents"`
+	Desktop    desktopStatus     `json:"desktop"`
+	Cua        health            `json:"cua"`
+	Disk       diskStatus        `json:"disk"`
 }
 
 func probe(ctx context.Context, client *http.Client, rawURL string) error {
@@ -170,11 +177,12 @@ func (s *Server) status(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	st := statusBody{
-		Ready:   ready,
-		Account: s.cfg.Account,
-		Busy:    busy,
-		Agents:  agents,
-		Cua:     healthOf(probe(r.Context(), s.cfg.Client, s.cfg.Cua+"/status")),
+		Connectors: s.cfg.Connectors,
+		Ready:      ready,
+		Account:    s.cfg.Account,
+		Busy:       busy,
+		Agents:     agents,
+		Cua:        healthOf(probe(r.Context(), s.cfg.Client, s.cfg.Cua+"/status")),
 		Desktop: desktopStatus{
 			Running: s.cfg.Desktop.Running(),
 			Control: s.cfg.Desktop.Control.Held(),

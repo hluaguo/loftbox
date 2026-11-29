@@ -936,6 +936,34 @@ func TestLogoutEndsOnlyThisBrowsersSessions(t *testing.T) {
 	}
 }
 
+func TestWorkspaceLogoutAfterReturningThroughPortal(t *testing.T) {
+	e := newEnv(t, 1)
+	first, second := e.browser(), e.browser()
+	first.enterWorkspace("alice")
+	second.enterWorkspace("alice")
+	e.running(first, "alice")
+	entry, _ := first.get("http://loft.test/")
+	first.get(entry.Header.Get("Location"))
+	pending, _ := first.get("http://loft.test/")
+	resp, _ := first.do(http.MethodPost, "http://ws.loft.test/_loftbox/logout", "Origin", "http://ws.loft.test", "Accept", "text/html")
+	if resp.StatusCode != http.StatusOK || resp.Header.Get("Refresh") != "0; url=http://loft.test/?signedout=1" {
+		t.Fatalf("workspace sign-out: %d", resp.StatusCode)
+	}
+	if resp, _ := first.get("http://loft.test/api/me"); resp.StatusCode != http.StatusUnauthorized {
+		t.Fatalf("portal session survived workspace sign-out: %d", resp.StatusCode)
+	}
+	first.get(pending.Header.Get("Location"))
+	if resp := first.auth("GET"); resp.StatusCode != http.StatusUnauthorized {
+		t.Fatalf("outstanding entry code restored session: %d", resp.StatusCode)
+	}
+	if resp, _ := second.get("http://loft.test/api/me"); resp.StatusCode != http.StatusOK {
+		t.Fatalf("other browser lost portal session: %d", resp.StatusCode)
+	}
+	if resp := second.auth("GET"); resp.StatusCode != http.StatusOK {
+		t.Fatalf("other browser lost workspace session: %d", resp.StatusCode)
+	}
+}
+
 func TestRebuildAfterRestart(t *testing.T) {
 	e := newEnv(t, 2)
 	b := e.browser()

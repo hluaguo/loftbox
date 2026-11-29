@@ -35,6 +35,9 @@ func appHandler(fsys fs.FS, csp, missing string) http.Handler {
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
 		w.Header().Set("Cache-Control", appCC)
 		w.Header().Set("Content-Security-Policy", csp)
+		if csp == appCSP {
+			w.Header().Set("Referrer-Policy", "same-origin")
+		}
 		_, _ = w.Write(data)
 	}
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

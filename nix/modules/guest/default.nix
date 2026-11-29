@@ -202,6 +202,7 @@ in
       type = types.str;
       default = "loft";
     };
+    connectors = import ../connectors.nix { inherit lib; };
     agents = mkOption {
       type = types.attrsOf agentModule;
       default = { };
@@ -225,6 +226,10 @@ in
     };
 
     assertions = [
+      {
+        assertion = lib.all (name: name != "computer" && builtins.match "[a-zA-Z0-9_-]+" name != null) (builtins.attrNames cfg.connectors);
+        message = "Connector names must use letters, digits, hyphens or underscores. The computer name is reserved.";
+      }
       {
         assertion = !(config.systemd.services.loftd.serviceConfig.RestrictSUIDSGID or false);
         message = "loftd confines file access with openat2, which systemd's RestrictSUIDSGID= seccomp filter turns into ENOSYS.";
@@ -622,6 +627,10 @@ in
               "serve"
               "-computer-wake-dir"
               "${run}/computer-wake"
+              "-connectors"
+              (pkgs.writeText "loft-connectors.json" (builtins.toJSON (lib.mapAttrsToList (
+                name: connector: connector // { inherit name; }
+              ) cfg.connectors)))
               "-vnc"
               vncSocket
               "-term"

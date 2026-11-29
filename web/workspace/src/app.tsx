@@ -7,15 +7,16 @@ import { Icon, Spinner } from "@loftbox/shared/ui/icon"
 import { useWorkspaceLayout } from "@loftbox/shared/ui/layout"
 import { Panel } from "@loftbox/shared/ui/panel"
 import { cls } from "@loftbox/shared/ui/cls"
+import { ChoiceSelect } from "@loftbox/shared/ui/select"
 import { SplitView } from "@loftbox/shared/ui/split"
 import { Button as BaseButton } from "@ui-sdk/solid/button"
 import { Dialog, DialogBackdrop, DialogContent, DialogTitle } from "@ui-sdk/solid/dialog"
 import type { JSX } from "@solidjs/web"
-import { createMemo, createSignal, createStore, Show } from "solid-js"
+import { createMemo, createSignal, createStore, Show, untrack } from "solid-js"
 import { useLoftd } from "./loftd-context.ts"
 import { needsYouReason, statusOf, vaultNeedsYou } from "./state/workspace.ts"
 import { createWorkspace, pendingPermission, type Prompt, type TimelineItem } from "./state/workspace.ts"
-import { appPrompt, APPS, type CatalogApp, readAddedApps, withPrompt, writeAddedApps } from "./state/apps.ts"
+import { appPrompt, marketplaceApps, type CatalogApp, readAddedApps, withPrompt, writeAddedApps } from "./state/apps.ts"
 import { savedFiles, type WorkItem } from "./views/activity.tsx"
 import { Conversation, type Draft, emptyDraft, Welcome } from "./views/conversation.tsx"
 import type { CiteSelection } from "./views/file-preview.tsx"
@@ -29,6 +30,16 @@ import { Sidebar, type WorkspaceDestination } from "./views/sidebar.tsx"
 const NEW_TASK = "new"
 const DRAFTS_KEY = "loftbox:drafts:v1"
 const PLACE_KEY = "loftbox:place:v1"
+const DEFAULT_AGENT_KEY = "loftbox:default-agent:v1"
+
+function readDefaultAgent() {
+  try {
+    return localStorage.getItem(DEFAULT_AGENT_KEY)
+  } catch {
+    return null
+  }
+}
+
 const LOGOUT_PATH = "/_loftbox/logout"
 
 type ViewTab = { readonly label: string; readonly body: JSX.Element }
@@ -195,7 +206,17 @@ export function App() {
     })
   })
 
-  const defaultAgent = () => state.agents.find((a) => a.default) ?? state.agents[0]
+  const [preferredAgent, setPreferredAgent] = createSignal(readDefaultAgent())
+  const saveDefaultAgent = (name: string) => {
+    setPreferredAgent(name)
+    try {
+      localStorage.setItem(DEFAULT_AGENT_KEY, name)
+    } catch {
+      return
+    }
+  }
+  const agentChoices = () => state.agents.map((agent) => ({ value: agent.name, label: agent.label }))
+  const defaultAgent = () => state.agents.find((a) => a.name === preferredAgent()) ?? state.agents.find((a) => a.default) ?? state.agents[0]
   const active = createMemo(() => state.sessions.find((s) => s.id === state.activeId) ?? null)
 
   const storedPlace = readPlace()
@@ -215,7 +236,7 @@ export function App() {
         const found = storedPlace === null ? undefined : next.sessions.find((s) => s.id === storedPlace.task && s.agent === storedPlace.agent)
         if (found) workspace.open(found.id)
         if (storedPlace?.view) openView(storedPlace.view, null)
-        writePlace(place())
+        writePlace(untrack(place))
         return
       }
       writePlace(next.place)
@@ -337,6 +358,7 @@ export function App() {
     const text = draft().text
     fillDraft(`/${command.name} ${skillIn(text, commands()) ? withoutSkill(text) : text}`)
   }
+  const apps = createMemo(() => marketplaceApps(status()?.connectors))
   const setAppAdded = (app: CatalogApp, added: boolean) => {
     const next = added ? [...addedApps(), app.id] : addedApps().filter((id) => id !== app.id)
     setAddedApps(next)
@@ -344,7 +366,7 @@ export function App() {
   }
   const toolApps = {
     get added() {
-      return APPS.filter((app) => addedApps().includes(app.id))
+      return apps().filter((app) => addedApps().includes(app.id))
     },
     onBrowse: (opener: HTMLElement | undefined) => openView("connectors", null, opener),
   }
@@ -389,6 +411,11 @@ export function App() {
             }
           >
             <Welcome
+              modelPicker={
+                <Show when={state.agents.length > 1}>
+                  <ChoiceSelect label="Model or agent" items={agentChoices()} value={activeAgent()?.name ?? ""} onValueChange={setDraftAgent} />
+                </Show>
+              }
               agent={agentLabel()}
               commands={commands()}
               apps={toolApps}
@@ -475,6 +502,14 @@ export function App() {
         get body() {
           return (
             <Settings
+              defaultAgentPicker={
+                <Show when={state.agents.length > 1}>
+                  <section aria-label="Task defaults" class="mt-8">
+                    <h2 class="text-sm font-medium text-ink">Default agent for new tasks</h2>
+                    <ChoiceSelect label="Default agent" items={agentChoices()} value={defaultAgent()?.name ?? ""} onValueChange={saveDefaultAgent} />
+                  </section>
+                </Show>
+              }
               account={status()?.account}
               agents={state.agents}
               signIn={state.signIn}
@@ -495,6 +530,7 @@ export function App() {
         get body() {
           return (
             <Marketplace
+              apps={apps()}
               agent={agentLabel()}
               commands={commands()}
               added={addedApps()}
@@ -568,9 +604,9 @@ export function App() {
       onUnsettle={(id) => workspace.unsettle(id)}
       onOpenView={(destination, opener) => openView(destination, null, opener)}
       onReconnect={() => workspace.reconnect()}
-      onNew={(agent) => {
+      onNew={() => {
         hideView()
-        setDraftAgent(agent)
+        setDraftAgent(null)
         workspace.clear()
       }}
     />

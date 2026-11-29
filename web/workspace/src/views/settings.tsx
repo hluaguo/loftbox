@@ -1,3 +1,4 @@
+import type { JSX } from "@solidjs/web"
 import type { Account, AgentInfo, ElicitationAction } from "@loftbox/shared/api"
 import { For, onSettled, Show } from "solid-js"
 import type { SignInPrompt, SignInState, VaultView } from "../state/workspace.ts"
@@ -15,6 +16,7 @@ function stateLabel(agent: AgentInfo, signIn: SignInState | undefined, vault: Va
 }
 
 export function Settings(props: {
+  defaultAgentPicker?: JSX.Element
   account?: Account
   agents: readonly AgentInfo[]
   signIn: Record<string, SignInState>
@@ -78,6 +80,7 @@ export function Settings(props: {
             </section>
           )}
         </Show>
+        {props.defaultAgentPicker}
         <section aria-label="Agent accounts" class="mt-8 flex flex-col">
           <h2 class="text-sm font-medium text-ink">Agent accounts</h2>
           <p class="mt-1 text-xs/5 text-ink-muted">Gateway agents use your workspace's key instead, so they aren't listed here.</p>
