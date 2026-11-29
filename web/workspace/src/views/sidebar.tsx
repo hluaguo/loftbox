@@ -14,7 +14,7 @@ import { createMemo, createSignal, For, Match, Show, Switch } from "solid-js"
 import { foldNeedsYou, type TaskStatus } from "../state/attention.ts"
 import { formatBytes, formatDuration, relativeTime } from "./format.ts"
 
-export type WorkspaceDestination = "settings" | "connectors"
+export type WorkspaceDestination = "settings" | "connectors" | "routines"
 
 const SETTLE_UNDO_MS = 5000
 
@@ -359,6 +359,14 @@ export function Sidebar(props: {
         >
           <Icon name="plug" class="text-ink-muted" />
           Marketplace
+        </BaseButton>
+        <BaseButton
+          onClick={(event) => props.onOpenView("routines", event.currentTarget)}
+          aria-current={props.view === "routines" ? "page" : undefined}
+          class={cls("flex h-8 items-center gap-2 rounded-lg px-2 text-[13px] transition-colors motion-reduce:transition-none", props.view === "routines" ? "bg-hover font-medium text-ink" : "text-ink-muted hover:bg-hover hover:text-ink")}
+        >
+          <Icon name="refresh" class="text-ink-muted" />
+          Routines
         </BaseButton>
       </div>
       <div class="ui-scroll-fade min-h-0 flex-1 overflow-y-auto px-2 pb-6">

@@ -8,7 +8,7 @@ This directory contains proposals, in priority order, not promises of dates or d
 
 | Priority | Feature | Outcome | Status |
 |---|---|---|---|
-| 1 | [Scheduled tasks](scheduled-tasks.md) | Delegate work that starts even when Loftbox is closed. | Exploratory — validate cold workspace wake and capacity |
+| 1 | [Scheduled tasks](scheduled-tasks.md) | Delegate work that starts even when Loftbox is closed. | Reminder foundation implemented — unattended execution exploratory |
 | 2 | [Connected apps](connected-apps.md) | Connect existing work accounts and use their data without manual connector setup. | Proposed |
 | 3 | [Reusable skills](reusable-skills.md) | Save a successful way of working and reuse it in a new task. | Proposed |
 | 4 | [Notifications](notifications.md) | Know when work finishes, fails or needs a decision without watching a tab. | Proposed |

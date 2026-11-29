@@ -1,10 +1,16 @@
 # Scheduled tasks
 
-**Priority:** 1 (potential value) · **Status:** Exploratory
+**Priority:** 1 (potential value) · **Status:** Reminder foundation implemented; unattended execution exploratory
 
 ## Outcome
 
 The user can delegate recurring work, such as preparing a weekly report from sales spreadsheets every Monday morning, without opening Loftbox and prompting an agent each time. Today an already-started task can outlive the browser tab, but an idle workspace stops and does not start new tasks on a schedule ([PRODUCT.md §4.2](../../PRODUCT.md#42-vm-lifecycle)).
+
+## Implemented foundation
+
+Routines currently save instructions and once, daily or weekly reminders in the tenant volume. They survive VM sleep and sign-out; users can mark a due reminder handled, inspect reminder history, or prepare a normal task draft. No reminder wakes a VM or submits a prompt automatically.
+
+The intended standing authorization has no time-based expiry: it persists until the user pauses or deletes the routine, or the admin suspends the tenant. This is a future execution policy, not a change to the current eight-hour interactive login. IdP removal alone is not yet a revocation signal.
 
 ## Cold workspaces
 
@@ -33,11 +39,11 @@ This also limits which agents can run unattended. A gateway-backed agent can rec
 | Continuity | Schedule and run state survive browser closure, VM sleep and host restarts. The host coordinates wake and timing; task instructions, files and transcripts stay in the tenant workspace. |
 | Control | Visible next run and run history, ordinary task approval and Stop controls, and explicit pause/edit/resume. |
 
-## Decisions before implementation
+## Evidence and future design decisions
 
-First validate that a gateway-backed, file-only task can start successfully from a stopped workspace without a browser, queue normally when capacity is exhausted, and return to idle sleep afterward. Measure wake latency and slot use to decide whether this is worthwhile. If unattended execution is not useful for the agents users actually choose, defer the feature rather than introducing always-warm VMs.
+A development-host experiment with one slot, a stub provider and a 15-second idle timeout observed a roughly nine-second cold boot, normal capacity queueing, completion of a file-read task after its client disconnected, and result replay after the next boot. The authenticated client simulated dispatch; it did not demonstrate unattended authorization. An unanswered approval held the slot beyond the idle timeout. These are local measurements, not production latency guarantees. Do not introduce always-warm VMs.
 
-Define the scheduling data and host-to-guest coordination, missed occurrences during host downtime, handling of time-zone changes, and recovery after an interrupted dispatch. An occurrence must not be silently dispatched twice or repeatedly retried when its previous outcome is unknown. Resolve how unattended work awaiting approval interacts with capacity and the existing busy/idle policy. Define the authorization lifetime given Loftbox's expiring sign-in sessions and admission checks. Existing tenant suspension, model entitlements, budgets and egress policies still apply. Notifications can arrive in a subsequent release; runs remain discoverable in the workspace in the meantime.
+Define the scheduling data and host-to-guest coordination, missed occurrences during host downtime, handling of time-zone changes, and recovery after an interrupted dispatch. An occurrence must not be silently dispatched twice or repeatedly retried when its previous outcome is unknown. Resolve how unattended work awaiting approval interacts with capacity and the existing busy/idle policy. The intended authorization lifetime is indefinite until user stop or administrator suspension; any future execution design must preserve revocation and admission checks. Existing tenant suspension, model entitlements, budgets and egress policies still apply. Notifications can arrive in a subsequent release; runs remain discoverable in the workspace in the meantime.
 
 ## Done when
 

@@ -133,6 +133,10 @@ Added apps follow in an **Apps** section (their marks, inserting `Use <App> in t
 - **Marks:** one colour, `currentColor`, from Simple Icons (CC0) in `state/app-marks.ts`; an app without a mark there shows its initial. They identify the app and are not part of the icon set.
 - **App page:** a back button, the tile at `size-14`, **Use in a task** (primary) and **Add**/**Remove** (secondary), **Try asking** suggestions, and **How it works**: sign in yourself on the desktop, what the agent can do there, and that the admin decides which sites open. Escape returns to the row it came from; on the list Escape clears the search first.
 
+### Routines
+
+A sidebar row after Marketplace opens a closable center-pane view. A single column contains the heading, New routine, and a list of saved instructions with the next due reminder, cadence and pause state. The inline editor has labelled name, instructions, repeat and local date/time fields, with the time zone stated explicitly. Prepare task fills the normal new-task draft, never submits it. Mark handled advances a due reminder; it is not a claim that an agent completed the task. Deletion requires inline confirmation.
+
 ### Home (`Welcome`)
 
 A centered `What should we work on?` heading sits about 22vh from the top, with the composer below it and then three suggestion rows. Each row is an `h-9 rounded-lg` ghost row with a 16 px icon and a truncated label, left-aligned under the composer. Clicking a suggestion **fills** the composer and focuses it; it never sends. Hovering previews the full prompt as the composer placeholder. A ghost `xs` "Show other ideas" button (shuffle icon) appears on hover/focus of the list.
