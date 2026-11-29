@@ -169,12 +169,13 @@ test("carries the server's status and error message in an HttpError", async () =
   expect(error).toMatchObject({ status: 404, message: "not found" })
 })
 
-test("builds the desktop viewer URL with control only when asked", () => {
+test("builds the desktop viewer URL with control only when asked, and a new attempt each time", () => {
   const desktop = createDesktopApi()
 
-  expect(desktop.viewerUrl(false)).toBe("/desktop/")
-  expect(desktop.viewerUrl(true)).toBe("/desktop/?control=1")
-  expect(createDesktopApi({ basePath: "/viewer/" }).viewerUrl(true)).toBe("/viewer/?control=1")
+  expect(desktop.viewerUrl(false, 0)).toBe("/desktop/")
+  expect(desktop.viewerUrl(true, 1)).toBe("/desktop/?control=1&attempt=1")
+  expect(desktop.viewerUrl(true, 2)).toBe("/desktop/?control=1&attempt=2")
+  expect(createDesktopApi({ basePath: "/viewer/" }).viewerUrl(true, 1)).toBe("/viewer/?control=1&attempt=1")
 })
 
 type SocketHandler = (event: Event) => void

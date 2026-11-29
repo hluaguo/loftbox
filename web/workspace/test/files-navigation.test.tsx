@@ -75,8 +75,12 @@ function renderFiles(loftd: Loftd, highlightFile: string | null = null) {
         agentBusy={false}
         highlightFile={highlightFile}
         onOpenFile={() => undefined}
-        control={false}
-        onControl={() => undefined}
+        desktopWanted={false}
+        desktopAttempt={0}
+        desktopControl="watching"
+        onTakeDesktop={() => undefined}
+        onHandBackDesktop={() => undefined}
+        onViewerControl={() => undefined}
       />
     </LoftdContext>
   ))

@@ -3,6 +3,7 @@ import { createAgent } from "@ui-sdk/solid/agent"
 import { expect, test } from "vitest"
 import { App } from "../src/app.tsx"
 import { LoftdContext } from "../src/loftd-context.ts"
+import { reportDesktopControl } from "./fixtures/desktop-viewer.ts"
 import { createTestLoftd } from "./fixtures/test-loftd.ts"
 
 const agent = createAgent()
@@ -50,6 +51,7 @@ test("an agent can inspect and operate the workspace controls", async () => {
     ],
   })
   expect(takeControl.ok, takeControl.error?.message).toBe(true)
+  reportDesktopControl("held")
   await waitFor(() => expect(screen.getByRole("tab", { name: "Files" }).getAttribute("aria-selected")).toBe("true"))
   expect((screen.getByRole("textbox", { name: "Message Loft" }) as HTMLTextAreaElement).value).toBe("Draft a summary")
 

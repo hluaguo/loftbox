@@ -1,4 +1,4 @@
-import type { WorkspaceEntry } from "@loftbox/shared/api"
+import { desktopControlPhase, type DesktopControlPhase, type WorkspaceEntry } from "@loftbox/shared/api"
 import { useStickToBottom, useSubscription } from "@loftbox/shared/effects"
 import { Badge } from "@loftbox/shared/ui/badge"
 import { Button, IconButton } from "@loftbox/shared/ui/button"
@@ -19,33 +19,68 @@ export type SideTab = "desktop" | "files" | "terminal"
 const MONO_CHAR_WIDTH = 7.3
 const MONO_LINE_HEIGHT = 20
 
-function DesktopPane(props: { agent: string; agentBusy: boolean; control: boolean; onControl: (control: boolean) => void }) {
+type DesktopPaneProps = {
+  readonly agent: string
+  readonly agentBusy: boolean
+  readonly wanted: boolean
+  readonly attempt: number
+  readonly control: DesktopControlPhase
+  readonly onTake: () => void
+  readonly onHandBack: () => void
+  readonly onViewerControl: (phase: DesktopControlPhase) => void
+}
+
+function DesktopPane(props: DesktopPaneProps) {
   const { desktop } = useLoftd()
-  const control = () => props.control
+  let frame: HTMLIFrameElement | undefined
+  const holder = () => props.control === "held"
+  const line = () => {
+    if (holder()) return `You're in control. ${props.agent} can look but won't click or type.`
+    if (props.control === "refused") return "Someone else is controlling this desktop."
+    return props.agentBusy ? `Watching ${props.agent} work` : `${props.agent}'s desktop`
+  }
+  useSubscription(() => {
+    const listener = (event: MessageEvent) => {
+      if (event.origin !== window.location.origin) return
+      if (frame !== undefined && event.source !== frame.contentWindow) return
+      const phase = desktopControlPhase(event.data)
+      if (phase !== null) props.onViewerControl(phase)
+    }
+    window.addEventListener("message", listener)
+    return () => window.removeEventListener("message", listener)
+  })
   return (
     <div class="flex min-h-0 flex-1 flex-col">
       <div
         class={cls(
           "flex h-10 shrink-0 items-center gap-2 border-b border-line px-3 text-xs",
-          control() ? "bg-warning-soft text-warning" : "text-ink-muted",
+          holder() ? "bg-warning-soft text-warning" : "text-ink-muted",
         )}
       >
-        <Icon name={control() ? "hand" : "eye"} class="size-3.5" />
-        <span class="flex-1 truncate">
-          {control()
-            ? `You're in control. ${props.agent} can look but won't click or type.`
-            : props.agentBusy
-              ? `Watching ${props.agent} work`
-              : `${props.agent}'s browser`}
-        </span>
-        <Button size="sm" variant={control() ? "primary" : "secondary"} icon={control() ? "check" : "hand"} onClick={() => props.onControl(!control())}>
-          {control() ? `Hand back to ${props.agent}` : "Take control"}
+        <Icon name={holder() ? "hand" : "eye"} class="size-3.5" />
+        <span class="flex-1 truncate">{line()}</span>
+        <Button
+          size="sm"
+          variant={holder() ? "primary" : "secondary"}
+          icon={holder() ? "check" : "hand"}
+          onClick={() => (holder() ? props.onHandBack() : props.onTake())}
+        >
+          {holder() ? `Hand back to ${props.agent}` : "Take control"}
         </Button>
       </div>
       <div class="relative min-h-0 flex-1 bg-sunken">
-        <iframe title="Workspace desktop" src={desktop.viewerUrl(control())} class="absolute inset-0 size-full border-0" />
+        <iframe
+          ref={(element) => {
+            frame = element
+          }}
+          title="Workspace desktop"
+          src={desktop.viewerUrl(props.wanted, props.attempt)}
+          class="absolute inset-0 size-full border-0"
+        />
       </div>
-      <p class="border-t border-line px-3 py-1 text-xs text-ink-subtle">Separate from your own browser — sign-ins stay inside your workspace.</p>
+      <p class="border-t border-line px-3 py-1 text-xs text-ink-subtle">
+        The desktop's browser is separate from your own — sign-ins stay inside your workspace.
+      </p>
     </div>
   )
 }
@@ -408,8 +443,12 @@ export function SidePane(props: {
   agentBusy: boolean
   highlightFile: string | null
   onOpenFile: (path: string) => void
-  control: boolean
-  onControl: (control: boolean) => void
+  desktopWanted: boolean
+  desktopAttempt: number
+  desktopControl: DesktopControlPhase
+  onTakeDesktop: () => void
+  onHandBackDesktop: () => void
+  onViewerControl: (phase: DesktopControlPhase) => void
   taskFiles?: readonly string[]
 }) {
   return (
@@ -425,7 +464,18 @@ export function SidePane(props: {
           label: "Desktop",
           icon: "monitor",
           keepMounted: true,
-          panel: () => <DesktopPane agent={props.agent} agentBusy={props.agentBusy} control={props.control} onControl={props.onControl} />,
+          panel: () => (
+            <DesktopPane
+              agent={props.agent}
+              agentBusy={props.agentBusy}
+              wanted={props.desktopWanted}
+              attempt={props.desktopAttempt}
+              control={props.desktopControl}
+              onTake={props.onTakeDesktop}
+              onHandBack={props.onHandBackDesktop}
+              onViewerControl={props.onViewerControl}
+            />
+          ),
         },
         { value: "files", label: "Files", icon: "folder", panel: () => <FilesPane highlight={props.highlightFile} onOpen={props.onOpenFile} taskFiles={props.taskFiles} /> },
         { value: "terminal", label: "Terminal", icon: "terminal", keepMounted: true, panel: () => <TerminalPane /> },

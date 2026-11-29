@@ -461,7 +461,7 @@ export function ScopePopover() {
           <li>
             Tasks in this workspace share your files (<span class="text-ink">Your files</span>).
           </li>
-          <li>Reaches tools in order: connected apps first, workspace browser next, desktop last.</li>
+          <li>Reaches tools in order: connected apps first, then the browser inside the desktop, then the desktop itself.</li>
         </ul>
       </PopoverContent>
     </Popover>

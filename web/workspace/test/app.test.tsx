@@ -3,6 +3,7 @@ import { cleanup, fireEvent, render, screen, waitFor, within } from "@solidjs/te
 import { expect, test } from "vitest"
 import { App } from "../src/app.tsx"
 import { LoftdContext } from "../src/loftd-context.ts"
+import { reportDesktopControl } from "./fixtures/desktop-viewer.ts"
 import { createTestLoftd } from "./fixtures/test-loftd.ts"
 import { setViewportWidth } from "./viewport.ts"
 
@@ -115,8 +116,9 @@ test("terminal keeps output across tab switches and desktop toggles control", as
   const frame = (await screen.findByTitle("Workspace desktop")) as HTMLIFrameElement
   expect(frame.getAttribute("src")).not.toContain("control=1")
   screen.getByRole("button", { name: "Take control" }).click()
+  await waitFor(() => expect(frame.getAttribute("src")).toContain("control=1"))
+  reportDesktopControl("held", frame)
   expect(await screen.findByRole("button", { name: "Hand back to Loft" })).toBeTruthy()
-  expect(frame.getAttribute("src")).toContain("control=1")
 
   screen.getByRole("tab", { name: "Terminal" }).click()
   const terminalPanel = await screen.findByRole("tabpanel", { name: "Terminal" })
@@ -306,6 +308,7 @@ test("taking control of the desktop shows a hand-back bar above the composer", a
   await screen.findByRole("button", { name: "Open q3-sales-summary.md" })
   screen.getByRole("button", { name: "Show desktop and files" }).click()
   screen.getByRole("button", { name: "Take control" }).click()
+  reportDesktopControl("held")
   const bar = await screen.findByRole("region", { name: "Desktop control" })
   within(bar).getByRole("button", { name: "Hand back" }).click()
   await waitFor(() => expect(screen.queryByRole("region", { name: "Desktop control" })).toBeNull())
@@ -354,6 +357,7 @@ test("an agent can hand the desktop to the user to sign in, and continues after 
   screen.getByRole("button", { name: "Send" }).click()
   const card = await screen.findByRole("region", { name: "Your turn on the desktop" })
   within(card).getByRole("button", { name: "Take control" }).click()
+  reportDesktopControl("held")
   expect(await screen.findByRole("button", { name: "Hand back to Loft" })).toBeTruthy()
   expect(within(card).getByText("You're using the desktop")).toBeTruthy()
   within(await screen.findByRole("region", { name: "Desktop control" })).getByRole("button", { name: "Hand back" }).click()

@@ -58,8 +58,12 @@ function renderSide(props: { tab: SideTab; taskFiles?: readonly string[]; loftd?
         agentBusy={false}
         highlightFile={null}
         onOpenFile={() => undefined}
-        control={false}
-        onControl={() => undefined}
+        desktopWanted={false}
+        desktopAttempt={0}
+        desktopControl="watching"
+        onTakeDesktop={() => undefined}
+        onHandBackDesktop={() => undefined}
+        onViewerControl={() => undefined}
         taskFiles={props.taskFiles}
       />
     </LoftdContext>
@@ -210,7 +214,7 @@ test("a delete that fails explains itself and keeps the file", async () => {
   expect(await screen.findByText("Permission denied")).toBeTruthy()
 })
 
-test("the desktop says it is separate from the browser you use", async () => {
+test("the desktop says its browser is separate from the one you use", async () => {
   renderSide({ tab: "desktop" })
-  expect(await screen.findByText(/Separate from your own browser/)).toBeTruthy()
+  expect(await screen.findByText(/The desktop's browser is separate from your own/)).toBeTruthy()
 })

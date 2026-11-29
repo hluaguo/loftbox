@@ -1,4 +1,4 @@
-import type { StatusApi } from "@loftbox/shared/api"
+import type { DesktopControlPhase, StatusApi } from "@loftbox/shared/api"
 import { createSignal } from "solid-js"
 
 export type Phase = "connecting" | "connected" | "lost"
@@ -16,13 +16,14 @@ export type ViewerSessionOptions = {
   readonly rfb: RfbFactory
   readonly status: StatusApi
   readonly socketUrl: (control: boolean) => string
+  readonly report?: (phase: DesktopControlPhase) => void
   readonly retryBaseMs?: number
   readonly retryMaxMs?: number
 }
 
 export type ViewerSession = {
   readonly phase: () => Phase
-  readonly takenOver: () => boolean
+  readonly control: () => DesktopControlPhase
   readonly attach: (target: HTMLElement) => void
   readonly reconnect: () => void
   readonly dispose: () => void
@@ -33,12 +34,13 @@ const RETRY_MAX_MS = 30_000
 
 export function createViewerSession(options: ViewerSessionOptions): ViewerSession {
   const [phase, setPhase] = createSignal<Phase>("connecting")
-  const [takenOver, setTakenOver] = createSignal(false)
+  const [control, setControl] = createSignal<DesktopControlPhase>("watching")
   const base = options.retryBaseMs ?? RETRY_BASE_MS
   const max = options.retryMaxMs ?? RETRY_MAX_MS
   let target: HTMLElement | undefined
   let client: RemoteFrameBuffer | undefined
   let timer: ReturnType<typeof setTimeout> | undefined
+  let reported: DesktopControlPhase | undefined
   let failures = 0
   let disposed = false
 
@@ -54,6 +56,13 @@ export function createViewerSession(options: ViewerSessionOptions): ViewerSessio
     current?.disconnect()
   }
 
+  const publish = (next: DesktopControlPhase) => {
+    setControl(next)
+    if (next === reported) return
+    reported = next
+    options.report?.(next)
+  }
+
   const free = async (): Promise<boolean | null> => {
     try {
       const status = await options.status.get()
@@ -63,30 +72,31 @@ export function createViewerSession(options: ViewerSessionOptions): ViewerSessio
     }
   }
 
-  const open = (control: boolean, el: HTMLElement) => {
-    const next = options.rfb(el, options.socketUrl(control))
-    next.viewOnly = !control
+  const open = (granted: boolean, holds: DesktopControlPhase, el: HTMLElement) => {
+    const next = options.rfb(el, options.socketUrl(granted))
+    next.viewOnly = !granted
     client = next
     next.addEventListener("connect", () => {
       if (client !== next) return
       failures = 0
       setPhase("connected")
+      publish(holds)
     })
     next.addEventListener("disconnect", () => {
       if (client !== next) return
       client = undefined
       setPhase("lost")
+      if (control() === "held") publish("watching")
       schedule()
     })
   }
 
-  const attempt = async (announce: boolean) => {
+  const attempt = async (announcing: boolean) => {
     const el = target
     if (el === undefined || disposed) return
-    if (announce) setPhase("connecting")
+    if (announcing) setPhase("connecting")
     if (!options.control) {
-      setTakenOver(false)
-      open(false, el)
+      open(false, "watching", el)
       return
     }
     const available = await free()
@@ -95,8 +105,8 @@ export function createViewerSession(options: ViewerSessionOptions): ViewerSessio
       schedule()
       return
     }
-    setTakenOver(!available)
-    open(available, el)
+    if (!available) publish("refused")
+    open(available, available ? "held" : "refused", el)
   }
 
   const connect = (announce: boolean) => {
@@ -114,7 +124,7 @@ export function createViewerSession(options: ViewerSessionOptions): ViewerSessio
 
   return {
     phase,
-    takenOver,
+    control,
     attach: (el) => {
       target = el
       connect(true)

@@ -12,7 +12,7 @@ Each section lists what Cindy does, what Loftbox does, and what is built. "Proto
 | --- | --- | --- | --- |
 | Right pane motion | 200 ms width slide, run only when the user toggles. Session switches change instantly. | Same rule. The pane stays mounted, so the desktop and terminal keep their connection. | Built |
 | Right pane contents | Tabs you add with `+` (file browser, browser, terminal, review, subagents, plugin panels). Pinned global tabs. Detach and maximize. | A fixed set: Desktop · Files · Terminal. No `+`, detach or maximize. Opened files go to the center (below). | Built |
-| Computer | Remote takeover mask replaces the composer, with "Take back". Inline Watch. | A **hand-back bar** above the composer while you hold the desktop, and a **Your turn on the desktop** card when the agent asks for you. | Prototype |
+| Computer | Remote takeover mask replaces the composer, with "Take back". Inline Watch. | A **hand-back bar** above the composer while this tab holds the desktop, a per-tab **Desktop** header, and a **Your turn on the desktop** card when the agent asks for you. | Prototype |
 | Files and preview | Lightbox over the whole window with a per-type viewer (zoom, pages, find, source view). | **Center tabs beside the task**, kept per task. Markdown, tables, images, PDF, text, and sandboxed web pages. | Built |
 | Artifacts | "Artifact" label, "Open web preview", MCP App cards inside messages. | HTML deliverables open in a sandboxed preview. Interactive MCP App cards wait for connectors. | HTML built, MCP Apps need a decision |
 | Connectors | User-added remote MCP (URL, bearer token, headers) and plugin market trust labels. In-chat "connect account" card that ends the turn and resumes after OAuth. | Admin-curated catalog. Users only **Connect** (OAuth) or **Ask admin**, from the composer menu or an in-chat **Connect HubSpot to continue** card. They never see URLs or tokens. | Prototype |
@@ -34,8 +34,11 @@ Cindy's `RightSidebar` owns the width and animates only when the user flips the 
 
 Cindy's `TakeoverMask` replaces the composer when someone else drives the session ("…is remotely taking over this session · Take back"). Loftbox inverts the roles: the **human** takes the desktop from the agent (PRODUCT §7.3, `human_has_control`).
 
-- Desktop control is lifted to `App`, so the conversation can see it. While you hold control, a `TakeoverBanner` sits above the composer: "You're using the desktop. Loft can look but won't click or type until you hand it back." It has a **Hand back** button.
+- **One name.** The pane, its tab, its header, the machine behind it and its control lock are all **Desktop**. The Chromium running inside it is **the desktop's browser**, never "Browser" on its own: the workspace popover row reads **Desktop browser**, and the scope popover says tools reach "connected apps first, then the browser inside the desktop, then the desktop itself" (DESIGN §7, Terminology).
+- **Control is per tab, and only the viewer knows.** `/status`'s `desktop.control` says *some* viewer holds the lock, not that this one does; a second tab's pane that read it showed "You're in control" and **Hand back to Loft** while its own viewer was read-only. So the pane's state comes from the frame: `/desktop/` reports `{type: "loftbox/desktop/control", phase}` to its parent on connect and on refusal (`web/shared/src/api/desktop.ts`), and `SidePane` listens for it on the workspace origin. The phase is `held` (this socket asked for control and the desktop let it in), `refused` (it asked and `/status` said the lock was taken, so it opened read-only) or `watching` (it never asked, or lost the socket). The parent passes intent the other way in the frame URL: `?control=1&attempt=N`, where `N` grows on every **Take control** so a refused tab can ask again.
+- `App` keeps that phase (`held`/`refused`/`watching`), so the conversation can see it. While this tab holds control, a `TakeoverBanner` sits above the composer: "You're using the desktop. Loft can look but won't click or type until you hand it back." It has a **Hand back** button. A refused tab shows "Someone else is controlling this desktop." in the pane header with **Take control**, and never the banner.
 - The banner doesn't block the composer. Cindy disables input because a remote person owns it; here the user owns both sides, and "Never block typing" (DESIGN §6) wins.
+- **The lock itself is unchanged:** `loftd` refuses a second `?control=1` socket with `1013` and revokes one that stops answering; this is the UI telling the truth about it, not a new lock. noVNC's `disconnect` event carries only `clean`, so the close code is not available to the viewer; the `/status` verdict before each attempt is what decides `refused`, and a lost holder reports `watching` until its reconnect resolves.
 - **Needs a decision:** the agent asking for the human, for example a sign-in page where only the user should type the password. Cindy's model is the account card (see Connectors). For the desktop we propose that an agent-side `computer_request_handoff` tool in `loftd computer-mcp` ends in a `Your turn on the desktop` card with **Take control**. The gate already denies input while a human holds control, so only the request is new.
 
 ## Files and preview
@@ -176,7 +179,7 @@ The **Sign in to \<Agent\>** card renders above the conversation whenever the ac
 ```
 
 - Nav rows match `New task` and `Search tasks`: 32 px, `rounded-lg` on hover, active row `bg-hover text-ink`, 16 px `text-ink-subtle` icon, 13 px label.
-- The footer keeps its fixed `h-10` footprint and its popover content (status, browser, storage, Reconnect) and adds the settings icon button.
+- The footer keeps its fixed `h-10` footprint and its popover content (status, the desktop's browser, storage, Reconnect) and adds the settings icon button.
 - Below 1024 px the drawer holds the same rail, nav rows and footer entries included.
 - Keyboard: the nav rows come before the footer in tab order; opening one moves focus to its heading, and leaving it returns focus to the row that opened it, after selecting the previously active task.
 - The tab strip gains a non-file tab for the open route (`Settings`, `Connectors`), which is not remembered per task and does not add to a task's file tabs.
@@ -195,3 +198,15 @@ The **Sign in to \<Agent\>** card renders above the conversation whenever the ac
 | `workspace/test/` | route, focus-return and notice tests |
 | `PRODUCT.md` §7.5 | the shell description and where each of the two lives |
 | `DESIGN.md` §5 | the rail diagram and nav-row standards above |
+
+### Changes in this round (desktop control state)
+
+| Area | Change |
+| --- | --- |
+| `shared/src/api/desktop.ts` | `DesktopApi.viewerUrl(control, attempt)`, and the `loftbox/desktop/control` parent message with its phase type |
+| `desktop/src` | the viewer reports `held` / `refused` / `watching` to its parent, and its caption names the desktop |
+| `workspace/src/views/side-pane.tsx` | the Desktop header follows this tab's viewer, never `/status` |
+| `workspace/src/app.tsx` | `desktopWanted` / `desktopAttempt` / `desktopControl` in place of the mirrored lock |
+| `workspace/src/views/sidebar.tsx`, `cards.tsx` | **Desktop browser** and the browser inside the desktop, in place of **Browser** |
+| `workspace/test/`, `desktop/test/` | the parent message contract and the pane's three control states |
+| `PRODUCT.md` §7.5, `DESIGN.md` §5 and §7 | per-tab control, and Desktop as the one name |
