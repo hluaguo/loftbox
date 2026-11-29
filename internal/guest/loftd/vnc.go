@@ -309,7 +309,7 @@ func (d *Desktop) ServeWS(w http.ResponseWriter, r *http.Request) {
 	clientR := bufio.NewReader(browser)
 	serverR := bufio.NewReader(vnc)
 	if err := f.handshake(clientR, browser, serverR, vnc); err != nil {
-		ws.Close(websocket.StatusPolicyViolation, "handshake refused")
+		ws.Close(websocket.StatusPolicyViolation, reason(err))
 		return
 	}
 	go func() {
@@ -317,6 +317,15 @@ func (d *Desktop) ServeWS(w http.ResponseWriter, r *http.Request) {
 		cancel()
 	}()
 	_ = f.messages(clientR, vnc)
+}
+
+func reason(err error) string {
+	const limit = 100
+	text := "handshake refused: " + err.Error()
+	if len(text) <= limit {
+		return text
+	}
+	return text[:limit]
 }
 
 func (d *Desktop) watch(ctx context.Context, cancel context.CancelFunc, ws *websocket.Conn) {
