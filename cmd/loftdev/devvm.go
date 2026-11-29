@@ -96,7 +96,8 @@ func runUp(ctx context.Context, e *env, args []string) error {
 	if err := vm.Start(); err != nil {
 		return fmt.Errorf("start VM: %w", err)
 	}
-	if err := os.WriteFile(e.dev("vm.pid"), []byte(strconv.Itoa(vm.Process.Pid)), 0o644); err != nil {
+	pid := vm.Process.Pid
+	if err := os.WriteFile(e.dev("vm.pid"), []byte(strconv.Itoa(pid)), 0o644); err != nil {
 		return fmt.Errorf("pid file: %w", err)
 	}
 	e.step("wait for SSH and the portal")
@@ -108,7 +109,8 @@ func runUp(ctx context.Context, e *env, args []string) error {
 	if err := e.waitFor(ctx, time.Minute, func(ctx context.Context) bool { return devHealthz(ctx) == nil }); err != nil {
 		return fmt.Errorf("portal did not answer /healthz: %w", err)
 	}
-	fmt.Fprintf(e.stdout, "portal: http://portal.loftbox.localhost:8080 (users admin, alice, bob @loftbox.test, password loftbox)\n")
+	printLines(e.stdout, devUpLines(pid))
+	printLines(e.stdout, devHostsAdvice(ctx))
 	return nil
 }
 
@@ -148,17 +150,30 @@ func runStatus(ctx context.Context, e *env, args []string) error {
 	pid, ok := e.devPID()
 	if !ok {
 		fmt.Fprintln(e.stdout, "dev VM: stopped (run loftdev up)")
+		printLines(e.stdout, devHostsAdvice(ctx))
 		return nil
 	}
-	fmt.Fprintf(e.stdout, "dev VM: running (pid %d)\n", pid)
-	units := []string{"loftbox-portal", "loftbox-gateway", "loftbox-egress", "loftbox-stub-provider", "caddy", "dex"}
-	_ = e.run(ctx, e.root, "ssh", e.sshArgs(append([]string{"systemctl", "is-active"}, units...)...)...)
-	_ = e.run(ctx, e.root, "ssh", e.sshArgs("systemctl", "list-units", "--no-legend", "microvm@*")...)
-	if err := devHealthz(ctx); err != nil {
-		return fmt.Errorf("%w (see %s; restart with loftdev down && loftdev up)", err, e.dev("vm.log"))
+	units := e.sshOutput(ctx, append([]string{"systemctl", "is-active"}, devUnits...)...)
+	slots := e.sshOutput(ctx, "systemctl", "list-units", "--no-legend", "--plain", "microvm@*")
+	healthz := "ok"
+	healthErr := devHealthz(ctx)
+	if healthErr != nil {
+		healthz = "failing"
 	}
-	fmt.Fprintln(e.stdout, "portal /healthz: ok")
+	printLines(e.stdout, devStatusLines(pid, units, slots, healthz))
+	printLines(e.stdout, devHostsAdvice(ctx))
+	if healthErr != nil {
+		return fmt.Errorf("%w (see %s; restart with loftdev down && loftdev up)", healthErr, e.dev("vm.log"))
+	}
 	return nil
+}
+
+func (e *env) sshOutput(ctx context.Context, args ...string) string {
+	c := exec.CommandContext(ctx, "ssh", e.sshArgs(args...)...)
+	c.Dir = e.root
+	c.Stderr = e.stderr
+	out, _ := c.Output()
+	return string(out)
 }
 
 func devHealthz(ctx context.Context) error {

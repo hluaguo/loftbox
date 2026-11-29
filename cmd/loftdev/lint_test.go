@@ -3,6 +3,8 @@ package main
 import (
 	"bytes"
 	"errors"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -50,6 +52,62 @@ func TestMemLimited(t *testing.T) {
 	env = memLimited(nil)
 	if len(env) != 1 || env[0] != "GOMEMLIMIT=512MiB" {
 		t.Fatalf("memLimited override: %q", env)
+	}
+}
+
+func TestPnpmInstallIsKeyedOnTheWorkspaceRoot(t *testing.T) {
+	for _, pkg := range []string{"web/portal", "web/admin", "web/workspace", "web/desktop", "web"} {
+		dir, marker := pnpmInstallFor(pkg)
+		if dir != "web" || marker != "web/node_modules" {
+			t.Fatalf("pnpmInstallFor(%q) = %q, %q, want the web workspace root", pkg, dir, marker)
+		}
+	}
+	for _, pkg := range []string{"agent", oxlintDir} {
+		dir, marker := pnpmInstallFor(pkg)
+		if dir != pkg || marker != pkg+"/node_modules" {
+			t.Fatalf("pnpmInstallFor(%q) = %q, %q, want its own node_modules", pkg, dir, marker)
+		}
+	}
+}
+
+func TestPnpmNeedsInstallProbesOnceForEveryWebApp(t *testing.T) {
+	root := t.TempDir()
+	for _, pkg := range []string{"web/portal", "web/admin", "web/workspace", "web/desktop"} {
+		if !pnpmNeedsInstall(root, pkg) {
+			t.Fatalf("fresh checkout: %s did not need an install", pkg)
+		}
+		if err := os.MkdirAll(filepath.Join(root, pkg, "node_modules"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if !pnpmNeedsInstall(root, pkg) {
+			t.Fatalf("%s/node_modules without the workspace root counted as installed", pkg)
+		}
+	}
+	if err := os.MkdirAll(filepath.Join(root, "web", "node_modules"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for _, pkg := range []string{"web/portal", "web/admin", "web/workspace", "web/desktop"} {
+		if pnpmNeedsInstall(root, pkg) {
+			t.Fatalf("web/node_modules present but %s still wants an install", pkg)
+		}
+	}
+}
+
+func TestPnpmNeedsInstallKeepsAgentAndOxlint(t *testing.T) {
+	root := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(root, "web", "node_modules"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for _, pkg := range []string{"agent", oxlintDir} {
+		if !pnpmNeedsInstall(root, pkg) {
+			t.Fatalf("%s was served by web/node_modules", pkg)
+		}
+		if err := os.MkdirAll(filepath.Join(root, pkg, "node_modules"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if pnpmNeedsInstall(root, pkg) {
+			t.Fatalf("%s still wants an install with its own node_modules", pkg)
+		}
 	}
 }
 
