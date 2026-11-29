@@ -8,7 +8,7 @@ import type {
   ToolCall,
   ToolCallUpdate,
 } from "@agentclientprotocol/sdk"
-import type { AcpChannel, AgentInfo, ConnectionPhase, ElicitationAction, ServerMessage, SessionSummary, VaultKeys } from "@loftbox/shared/api"
+import type { AcpChannel, AgentInfo, ConnectionPhase, ElicitationAction, PendingPermission, ServerMessage, SessionSummary, VaultKeys } from "@loftbox/shared/api"
 import { createVaultKeys } from "@loftbox/shared/api"
 import { useSubscription } from "@loftbox/shared/effects"
 import { createStore } from "solid-js"
@@ -187,6 +187,20 @@ function setBusy(sessions: SessionSummary[], id: string, busy: boolean) {
   const index = sessions.findIndex((session) => session.id === id)
   const current = sessions[index]
   if (index >= 0 && current) sessions[index] = { ...current, busy }
+}
+
+function markPending(sessions: SessionSummary[], id: string, pending: PendingPermission): void {
+  const index = sessions.findIndex((session) => session.id === id)
+  const current = sessions[index]
+  if (index >= 0 && current) sessions[index] = { ...current, pendingPermission: pending }
+}
+
+function clearPending(sessions: SessionSummary[], id: string, requestId?: string): void {
+  const index = sessions.findIndex((session) => session.id === id)
+  const current = sessions[index]
+  if (!current?.pendingPermission) return
+  if (requestId !== undefined && current.pendingPermission.requestId !== requestId) return
+  sessions[index] = { ...current, pendingPermission: undefined }
 }
 
 function appendChunk(view: SessionView, kind: "user" | "agent" | "thought", block: ContentBlock) {
@@ -368,6 +382,7 @@ function lastOutcome(view: SessionView | undefined): TimelineItem | undefined {
 export function statusOf(state: WorkspaceState, session: SessionSummary): TaskStatus {
   const view = state.views[session.id]
   if (pendingPermission(view)) return "approval"
+  if (session.pendingPermission) return "approval"
   if (waitingCard(view)) return "waiting-user"
   if (view?.outcomeUnknown && !state.settled[session.id]) return "unknown"
   const outcome = lastOutcome(view)
@@ -575,6 +590,7 @@ export function createWorkspace(channel: AcpChannel, keys: VaultKeys = createVau
             created: meta.created,
             updated: meta.updated,
             busy: message.busy === true,
+            pendingPermission: message.pendingPermission,
           }
           const index = draft.sessions.findIndex((s) => s.id === meta.id)
           if (index >= 0) draft.sessions[index] = { ...draft.sessions[index], ...summary }
@@ -617,6 +633,10 @@ export function createWorkspace(channel: AcpChannel, keys: VaultKeys = createVau
             delete draft.settled[message.id]
             settledSnapshot = plainSettled(draft.settled)
           }
+          markPending(draft.sessions, message.id, {
+            requestId: message.requestId,
+            title: typeof message.toolCall.title === "string" ? message.toolCall.title : undefined,
+          })
           draft.views[message.id]?.items.push({
             kind: "permission",
             key: nextKey("permission"),
@@ -646,6 +666,7 @@ export function createWorkspace(channel: AcpChannel, keys: VaultKeys = createVau
               endTurnWithError(v, message.error ?? "The agent couldn't finish this turn.", message.stopReason)
             }
           }
+          clearPending(draft.sessions, message.id)
           setBusy(draft.sessions, message.id, false)
           if (message.status === "error" && draft.settled[message.id]) {
             delete draft.settled[message.id]
@@ -698,6 +719,7 @@ export function createWorkspace(channel: AcpChannel, keys: VaultKeys = createVau
             heard(draft, message.id)
             v.running = false
             endTurnWithError(v, message.message)
+            clearPending(draft.sessions, message.id)
             if (draft.settled[message.id]) {
               delete draft.settled[message.id]
               settledSnapshot = plainSettled(draft.settled)
@@ -731,6 +753,7 @@ export function createWorkspace(channel: AcpChannel, keys: VaultKeys = createVau
           draft.phase = phase
           if (phase !== "live") {
             for (const session of draft.sessions) {
+              clearPending(draft.sessions, session.id)
               const existing = draft.views[session.id]
               if (!session.busy && !existing?.running) continue
               const marked = existing ?? (draft.views[session.id] = emptyView())
@@ -762,6 +785,7 @@ export function createWorkspace(channel: AcpChannel, keys: VaultKeys = createVau
       for (const item of view(id, draft).items) {
         if (item.kind === "permission" && item.requestId === requestId) item.answer = optionId
       }
+      clearPending(draft.sessions, id, requestId)
     })
     channel.send({ type: "permission", id, requestId, optionId })
   }

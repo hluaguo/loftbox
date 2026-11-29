@@ -10,6 +10,7 @@ export type {
   DesktopStatus,
   FilesApi,
   Loftd,
+  PendingPermission,
   ServerMessage,
   SessionMeta,
   SessionSummary,

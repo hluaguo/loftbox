@@ -720,6 +720,94 @@ func TestPermissionMultiTabAndDetachedHold(t *testing.T) {
 	}
 }
 
+func TestSessionSummaryListsPendingPermissionUntilAnswered(t *testing.T) {
+	sock := filepath.Join(shortSockDir(t), "agent.sock")
+	mock := startFakeAgent(t, sock, true)
+
+	permStarted := make(chan struct{}, 1)
+	mock.promptHook = func(_ func(any), callClient func(string, any, any) error, _ acp.PromptParams) (acp.PromptResult, error) {
+		permStarted <- struct{}{}
+		var out acp.RequestPermissionResult
+		err := callClient("session/request_permission", acp.RequestPermissionParams{
+			SessionID: "agent-s1",
+			ToolCall:  json.RawMessage(`{"toolCallId":"tc1","title":"Save q3.md","kind":"edit"}`),
+			Options: []acp.PermissionOption{
+				{OptionID: "allow", Name: "Allow", Kind: "allow_once"},
+				{OptionID: "deny", Name: "Deny", Kind: "reject_once"},
+			},
+		}, &out)
+		return acp.PromptResult{StopReason: "end_turn"}, err
+	}
+
+	mgr, _ := newTestManager(t, []setup.RuntimeAgent{
+		{Name: "loft-agent", Label: "Loft", SignIn: "gateway", Socket: sock},
+	}, nil, nil)
+	wsURL := startWSServer(t, mgr)
+
+	c1 := dialWS(t, wsURL)
+	_ = readWS(t, c1)
+	writeWS(t, c1, map[string]any{"type": "session.new"})
+	sid := readWS(t, c1)["session"].(map[string]any)["id"].(string)
+
+	writeWS(t, c1, map[string]any{
+		"type":    "prompt",
+		"id":      sid,
+		"content": []map[string]any{{"type": "text", "text": "save the report"}},
+	})
+	<-permStarted
+	var requestID string
+	for range 10 {
+		if m := readWS(t, c1); m["type"] == "permission" {
+			requestID = m["requestId"].(string)
+			break
+		}
+	}
+	if requestID == "" {
+		t.Fatal("did not receive the permission frame")
+	}
+
+	listed := func() map[string]any {
+		c := dialWS(t, wsURL)
+		_ = readWS(t, c)
+		writeWS(t, c, map[string]any{"type": "sessions.list"})
+		frame := readWS(t, c)
+		if frame["type"] != "sessions" {
+			t.Fatalf("expected sessions frame, got %+v", frame)
+		}
+		for _, raw := range frame["sessions"].([]any) {
+			session := raw.(map[string]any)
+			if session["id"] == sid {
+				return session
+			}
+		}
+		t.Fatalf("session %s is not listed in %+v", sid, frame)
+		return nil
+	}
+
+	pending, ok := listed()["pendingPermission"].(map[string]any)
+	if !ok {
+		t.Fatal("sessions.list did not carry the outstanding permission")
+	}
+	if pending["requestId"] != requestID || pending["title"] != "Save q3.md" {
+		t.Fatalf("unexpected pending permission %+v, want requestId %s and title %q", pending, requestID, "Save q3.md")
+	}
+
+	writeWS(t, c1, map[string]any{"type": "permission", "id": sid, "requestId": requestID, "optionId": "allow"})
+	for range 10 {
+		if m := readWS(t, c1); m["type"] == "turn" && m["status"] == "finished" {
+			break
+		}
+	}
+
+	after := listed()
+	if pending, ok := after["pendingPermission"]; ok {
+		t.Fatalf("answered permission is still listed: %+v", pending)
+	}
+	if after["busy"] != false {
+		t.Fatalf("expected an idle session after the turn, got %+v", after)
+	}
+}
+
 func TestCancelConfigAuthAndReconnectLoad(t *testing.T) {
 	dir := shortSockDir(t)
 	sock := filepath.Join(dir, "agent.sock")

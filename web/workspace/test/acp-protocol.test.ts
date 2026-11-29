@@ -2,7 +2,7 @@ import type { SessionConfigOption } from "@agentclientprotocol/sdk"
 import type { AcpChannel, ClientMessage, ServerMessage } from "@loftbox/shared/api"
 import { createRoot, flush } from "solid-js"
 import { expect, test } from "vitest"
-import { createWorkspace, type Workspace } from "../src/state/workspace.ts"
+import { createWorkspace, needsYouReason, statusOf, type Workspace } from "../src/state/workspace.ts"
 
 class FakeChannel implements AcpChannel {
   readonly sent: ClientMessage[] = []
@@ -256,5 +256,31 @@ test("a finished turn on another task marks it unread, and new work unfolds it f
   expect(workspace.state.unread["s2"]).toBe(true)
   expect(workspace.state.unread["s1"]).toBeUndefined()
   expect(workspace.state.views["s2"]).toBeUndefined()
+  dispose()
+})
+
+test("a listed pending permission ranks approval until the request is answered or the turn ends", () => {
+  const channel = new FakeChannel()
+  const { workspace, dispose } = mount(channel)
+  const pending = { id: "s1", agent: "loft", title: "Pricing", created: CREATED, updated: CREATED, busy: true, pendingPermission: { requestId: "p1", title: "Save notes.md" } }
+
+  channel.deliver({ type: "sessions", sessions: [pending] })
+  flush()
+  expect(statusOf(workspace.state, workspace.state.sessions[0]!)).toBe("approval")
+  expect(needsYouReason(workspace.state, workspace.state.sessions[0]!)).toBe("Approval needed")
+
+  workspace.answer("s1", "p1", "allow")
+  flush()
+  expect(workspace.state.sessions[0]?.pendingPermission).toBeUndefined()
+  expect(statusOf(workspace.state, workspace.state.sessions[0]!)).toBe("working")
+
+  channel.deliver({ type: "sessions", sessions: [pending] })
+  flush()
+  expect(statusOf(workspace.state, workspace.state.sessions[0]!)).toBe("approval")
+
+  channel.deliver({ type: "turn", id: "s1", status: "finished", stopReason: "end_turn", busy: false })
+  flush()
+  expect(workspace.state.sessions[0]?.pendingPermission).toBeUndefined()
+  expect(statusOf(workspace.state, workspace.state.sessions[0]!)).not.toBe("approval")
   dispose()
 })

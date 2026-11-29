@@ -70,6 +70,7 @@ type wsServerMsg struct {
 	Agents        []AgentStatus      `json:"agents,omitempty"`
 	Sessions      []SessionSummary   `json:"sessions,omitempty"`
 	Session       *SessionMeta       `json:"session,omitempty"`
+	Pending       *PendingPermission `json:"pendingPermission,omitempty"`
 	ConfigOptions []json.RawMessage  `json:"configOptions,omitempty"`
 	Modes         json.RawMessage    `json:"modes,omitempty"`
 	Models        json.RawMessage    `json:"models,omitempty"`
@@ -120,6 +121,9 @@ func (m wsServerMsg) sizeBytes() int {
 	}
 	for _, session := range m.Sessions {
 		n += 96 + len(session.ID) + len(session.Agent) + len(session.Title)
+		if session.PendingPermission != nil {
+			n += 48 + len(session.PendingPermission.RequestID) + len(session.PendingPermission.Title)
+		}
 	}
 	for _, option := range m.Options {
 		n += 48 + len(option.OptionID) + len(option.Name) + len(option.Kind)
@@ -132,6 +136,9 @@ func (m wsServerMsg) sizeBytes() int {
 	}
 	if m.Session != nil {
 		n += 128 + len(m.Session.ID) + len(m.Session.Agent) + len(m.Session.Title)
+	}
+	if m.Pending != nil {
+		n += 48 + len(m.Pending.RequestID) + len(m.Pending.Title)
 	}
 	return n
 }
@@ -308,6 +315,7 @@ func (m *Manager) handleWSMessage(ctx context.Context, sub *wsSubscriber, req ws
 			Modes:         snap.Modes,
 			Models:        snap.Models,
 			Busy:          boolPtr(snap.Busy),
+			Pending:       snap.Pending,
 		})
 		for _, upd := range snap.Updates {
 			sub.enqueue(wsServerMsg{
