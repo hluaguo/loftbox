@@ -7,7 +7,7 @@ import { Collapsible, CollapsiblePanel, CollapsibleTrigger } from "@ui-sdk/solid
 import type { JSX } from "@solidjs/web"
 import { createSignal, For, Match, Show, Switch } from "solid-js"
 import { changedInReply, type TimelineItem, type ToolCallState } from "../state/workspace.ts"
-import { formatDuration } from "./format.ts"
+import { formatDuration, toolCommand } from "./format.ts"
 
 export type WorkItem = Extract<TimelineItem, { kind: "tool" | "thought" }>
 type ToolItem = Extract<WorkItem, { kind: "tool" }>
@@ -76,9 +76,16 @@ function contentImage(content: ToolCallContent): string | null {
   return `data:${content.content.mimeType};base64,${content.content.data}`
 }
 
-function StepContent(props: { content: readonly ToolCallContent[] }) {
+function StepContent(props: { content: readonly ToolCallContent[]; command: string | null }) {
   return (
     <div class="flex flex-col gap-2 ps-8 pe-2 pt-1 pb-2">
+      <Show when={props.command}>
+        {(line) => (
+          <pre class="max-h-40 overflow-auto rounded-lg border border-line bg-sunken px-3 py-2 font-mono text-xs/5 whitespace-pre-wrap break-words text-ink">
+            {line()}
+          </pre>
+        )}
+      </Show>
       <For each={props.content}>
         {(content) => (
           <Switch>
@@ -129,6 +136,8 @@ const watchTitles = ["desktop", "browser", "computer"]
 
 function ToolRow(props: { item: ToolItem; live: boolean; agent: string; onWatch?: () => void }) {
   const call = () => props.item.call
+  const command = () => toolCommand(call())
+  const detailed = () => Boolean(call().content?.length) || command() !== null
   const running = () => props.live && (call().status === "in_progress" || call().status === "pending")
   const failed = () => call().status === "failed"
   const watchable = () => {
@@ -152,9 +161,9 @@ function ToolRow(props: { item: ToolItem; live: boolean; agent: string; onWatch?
   return (
     <li class="flex min-w-0 items-center gap-1">
       <div class="min-w-0 flex-1">
-        <Show when={call().content?.length} fallback={<div class={rowClass}>{head()}</div>}>
+        <Show when={detailed()} fallback={<div class={rowClass}>{head()}</div>}>
           <ExpandableRow label={`${call().title}, show details`} head={head()}>
-            <StepContent content={call().content ?? []} />
+            <StepContent content={call().content ?? []} command={command()} />
           </ExpandableRow>
         </Show>
       </div>

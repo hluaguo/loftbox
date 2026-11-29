@@ -18,7 +18,7 @@ import { createMemo, createSignal, For, Match, Show, Switch } from "solid-js"
 import { useLoftd } from "../loftd-context.ts"
 import { changedInReply, type Prompt, type QueuedPrompt, type SessionUsage, type SessionView, type TimelineItem, unknownLine } from "../state/workspace.ts"
 import { DiffPreview, type WorkItem, WorkBlock } from "./activity.tsx"
-import { fileFormat, fileName } from "./format.ts"
+import { fileFormat, fileName, toolCommand } from "./format.ts"
 import { BlockedNotice, blockedBy, cardOf, HandoffCard, handoffOf, LimitNotice, QuestionCard, questionOf, ScopePopover } from "./cards.tsx"
 import { RichText } from "./rich-text.tsx"
 import { SKILL_PREFIX, skillIn, skillName, skillTitle, ToolsMenu, withoutSkill } from "./tools-menu.tsx"
@@ -346,10 +346,16 @@ export function PermissionCard(props: {
     if (props.item.closed === "declined") return "Not allowed"
     return "No answer needed anymore"
   }
+  const command = () => toolCommand(props.item.toolCall)
+  const subject = () => {
+    const line = command()
+    return line === null ? props.item.toolCall.title : `run \`${line}\``
+  }
   const settledText = () =>
     declined()
-      ? `You declined: ${props.item.toolCall.title} — ${props.agent} will try another way or ask you.`
-      : `${outcome()}: ${props.item.toolCall.title}`
+      ? `You declined: ${subject()} — ${props.agent} will try another way or ask you.`
+      : `${outcome()}: ${subject()}`
+  const intent = () => (command() === null ? props.item.toolCall.title?.replace(/^./, (c) => c.toLowerCase()) : "run a command")
   const scope = () => props.item.toolCall.locations?.[0]?.path
   const overflowOptions = () => props.item.options.length > INLINE_OPTIONS
   const inlineOptions = (): readonly PermissionOption[] => {
@@ -403,11 +409,18 @@ export function PermissionCard(props: {
             </span>
             <div class="flex min-w-0 flex-col">
               <span class="text-sm font-medium text-ink">
-                {props.agent} would like to {props.item.toolCall.title?.replace(/^./, (c) => c.toLowerCase())}
+                {props.agent} would like to {intent()}
               </span>
               <span class="text-xs text-ink-muted">Nothing changes until you choose. You can also type below to say what to do instead.</span>
             </div>
           </div>
+          <Show when={command()}>
+            {(line) => (
+              <pre class="max-h-40 overflow-auto rounded-lg border border-line bg-sunken px-3 py-2 font-mono text-xs/5 whitespace-pre-wrap break-words text-ink">
+                {line()}
+              </pre>
+            )}
+          </Show>
           <Show when={scope()}>
             {(path) => (
               <div class="inline-flex w-fit max-w-full items-center gap-1.5 rounded-lg border border-line bg-sunken px-2 py-1 text-xs text-ink-muted">

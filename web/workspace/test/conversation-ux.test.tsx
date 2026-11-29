@@ -362,6 +362,56 @@ test("a declined approval explains what happens next", () => {
   expect(screen.getByText("You declined: Save report.md — Loft will try another way or ask you.")).toBeTruthy()
 })
 
+function commandItem(): Extract<TimelineItem, { kind: "permission" }> {
+  return {
+    kind: "permission",
+    key: "permission-command",
+    at: 0,
+    requestId: "request-command",
+    toolCall: { toolCallId: "call-command", title: "shell", kind: "execute", rawInput: { command: "ls -la" } },
+    options: threeOptions,
+    answer: null,
+    closed: null,
+  }
+}
+
+test("an approval for a shell command shows the command it will run", () => {
+  render(() => <PermissionCard item={commandItem()} agent="Loft" onAnswer={noop} />)
+  expect(screen.getByText("Loft would like to run a command")).toBeTruthy()
+  expect(screen.getByText("ls -la")).toBeTruthy()
+  expect(screen.queryByText(/would like to shell/)).toBeNull()
+})
+
+test("a settled approval still names the command it allowed", () => {
+  const item = { ...commandItem(), answer: "allow" }
+  render(() => <PermissionCard item={item} agent="Loft" onAnswer={noop} />)
+  expect(screen.getByText("You allowed: run `ls -la`")).toBeTruthy()
+})
+
+test("a declined shell approval still names the command", () => {
+  const item = { ...commandItem(), answer: "reject" }
+  render(() => <PermissionCard item={item} agent="Loft" onAnswer={noop} />)
+  expect(screen.getByText("You declined: run `ls -la` — Loft will try another way or ask you.")).toBeTruthy()
+})
+
+test("an approval without a command keeps the tool's own title", () => {
+  render(() => <PermissionCard item={permissionItem(threeOptions)} agent="Loft" onAnswer={noop} />)
+  expect(screen.getByText("Loft would like to save report.md")).toBeTruthy()
+})
+
+test("an expanded shell step shows the command it ran", async () => {
+  const item: WorkItem = {
+    kind: "tool",
+    key: "tool-shell",
+    at: 0,
+    doneAt: null,
+    call: { toolCallId: "call-shell", title: "shell", kind: "execute", status: "in_progress", rawInput: { command: "ls -la" } },
+  }
+  render(() => <WorkBlock items={[item]} live agent="Loft" startedAt={startedAt()} />)
+  screen.getByRole("button", { name: "shell, show details" }).click()
+  expect(await screen.findByText("ls -la")).toBeTruthy()
+})
+
 function userItem(text: string): Extract<TimelineItem, { kind: "user" }> {
   return { kind: "user", key: "user-1", at: 0, text, attachments: [] }
 }

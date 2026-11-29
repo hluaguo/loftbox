@@ -55,3 +55,13 @@ export function fileFormat(path: string): { readonly tag: string; readonly kind:
 export function fileName(path: string): string {
   return path.split("/").at(-1) ?? path
 }
+
+const shellTitles = new Set(["shell", "terminal", "bash", "sh", "zsh", "run command"])
+
+export function toolCommand(call: { readonly kind?: string | null; readonly title?: string | null; readonly rawInput?: unknown }): string | null {
+  if (typeof call.rawInput !== "object" || call.rawInput === null) return null
+  const command = Reflect.get(call.rawInput, "command")
+  if (typeof command !== "string" || command.trim() === "") return null
+  const shell = call.kind === "execute" || shellTitles.has((call.title ?? "").trim().toLowerCase())
+  return shell ? command.trim() : null
+}
