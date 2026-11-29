@@ -8,3 +8,4 @@ node_modules/
 web/*/dist/
 *.qcow2
 *.img
+/tools/
