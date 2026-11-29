@@ -6,6 +6,8 @@ Users sign in through an OIDC provider. Each gets their own QEMU MicroVM with an
 
 The full specification is [PRODUCT.md](PRODUCT.md), which opens with the current status: the host, guest, gateway, egress proxy and agent are built, the workspace UI is a prototype against in-repo stubs, and the portal, admin and desktop apps are still to come. Design rules, architecture and infrastructure notes live in [`docs/`](docs/). Contributor and agent notes are in [AGENTS.md](AGENTS.md).
 
+Planned capabilities and their priorities are tracked in the [roadmap](docs/roadmap/README.md).
+
 ## Try it
 
 Requires Nix with flakes on `x86_64-linux` or `aarch64-linux`; booting guests needs `/dev/kvm`.
