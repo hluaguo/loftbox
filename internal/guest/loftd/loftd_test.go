@@ -41,17 +41,30 @@ type fixedDisk struct{}
 
 func (fixedDisk) Usage() (uint64, uint64, error) { return 10, 100, nil }
 
+const rfb33 = "RFB 003.003\n"
+
+const rfb38 = "RFB 003.008\n"
+
 type fakeVNC struct {
 	ln       net.Listener
+	version  string
+	security byte
 	mu       sync.Mutex
 	received [][]byte
 	shared   []byte
+	client   string
 }
 
 func (v *fakeVNC) sessions() int {
 	v.mu.Lock()
 	defer v.mu.Unlock()
 	return len(v.shared)
+}
+
+func (v *fakeVNC) clientVersion() string {
+	v.mu.Lock()
+	defer v.mu.Unlock()
+	return v.client
 }
 
 func shortSockDir(t *testing.T, prefix string) string {
@@ -72,6 +85,10 @@ func shortSockDir(t *testing.T, prefix string) string {
 }
 
 func newFakeVNC(t *testing.T) *fakeVNC {
+	return newFakeVNCWith(t, rfb38, 1)
+}
+
+func newFakeVNCWith(t *testing.T, version string, security byte) *fakeVNC {
 	t.Helper()
 	dir := shortSockDir(t, "vnc-")
 	ln, err := addr.ListenUnix(t.Context(), filepath.Join(dir, "s"))
@@ -79,7 +96,7 @@ func newFakeVNC(t *testing.T) *fakeVNC {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { ln.Close() })
-	v := &fakeVNC{ln: ln}
+	v := &fakeVNC{ln: ln, version: version, security: security}
 	go v.serve()
 	return v
 }
@@ -97,16 +114,23 @@ func (v *fakeVNC) serve() {
 func (v *fakeVNC) handle(conn net.Conn) {
 	defer conn.Close()
 	r := bufio.NewReader(conn)
-	conn.Write([]byte("RFB 003.008\n"))
+	conn.Write([]byte(v.version))
 	ver := make([]byte, 12)
 	if _, err := io.ReadFull(r, ver); err != nil {
 		return
 	}
-	conn.Write([]byte{1, 1})
-	if _, err := r.ReadByte(); err != nil {
-		return
+	v.mu.Lock()
+	v.client = string(ver)
+	v.mu.Unlock()
+	if v.version == rfb33 {
+		conn.Write([]byte{0, 0, 0, v.security})
+	} else {
+		conn.Write([]byte{1, v.security})
+		if _, err := r.ReadByte(); err != nil {
+			return
+		}
+		conn.Write([]byte{0, 0, 0, 0})
 	}
-	conn.Write([]byte{0, 0, 0, 0})
 	shared, err := r.ReadByte()
 	if err != nil {
 		return
@@ -235,6 +259,10 @@ func newEnvWithClock(t *testing.T) (*env, *clock.Fake) {
 }
 
 func newEnvWith(t *testing.T, ui, viewer fs.FS, deskClock clock.Clock) *env {
+	return newEnvWithVNC(t, ui, viewer, deskClock, newFakeVNC(t))
+}
+
+func newEnvWithVNC(t *testing.T, ui, viewer fs.FS, deskClock clock.Clock, vnc *fakeVNC) *env {
 	t.Helper()
 	if deskClock == nil {
 		deskClock = clock.Real{}
@@ -283,7 +311,6 @@ func newEnvWith(t *testing.T, ui, viewer fs.FS, deskClock clock.Clock) *env {
 	termSock := filepath.Join(sockDir, "term.sock")
 	startFakeTerminal(t, termSock)
 
-	vnc := newFakeVNC(t)
 	control := &loftd.Control{}
 	mgr, err := acp.NewManager(t.Context(), acp.Config{
 		Agents: []setup.RuntimeAgent{{
@@ -547,16 +574,16 @@ func TestPutCreatesParents(t *testing.T) {
 
 func rfbClient(t *testing.T, e *env, query string) (net.Conn, func()) {
 	t.Helper()
-	ctx, cancel := context.WithCancel(t.Context())
-	hdr := http.Header{"X-Loftbox-Tenant": {string(alice)}, "X-Loftbox-Key": {e.key}}
-	c, _, err := websocket.Dial(ctx, "ws"+strings.TrimPrefix(e.srv.URL, "http")+"/desktop/ws"+query, &websocket.DialOptions{HTTPHeader: hdr, Subprotocols: []string{"binary"}})
-	if err != nil {
-		t.Fatal(err)
-	}
-	conn := websocket.NetConn(ctx, c, websocket.MessageBinary)
+	conn, done := desktopConn(t, e, query)
+	rfb38Handshake(t, conn, 1)
+	return conn, done
+}
+
+func rfb38Handshake(t *testing.T, conn net.Conn, shared byte) {
+	t.Helper()
 	r := bufio.NewReader(conn)
 	ver := make([]byte, 12)
-	if _, err := io.ReadFull(r, ver); err != nil || string(ver) != "RFB 003.008\n" {
+	if _, err := io.ReadFull(r, ver); err != nil || string(ver) != rfb38 {
 		t.Fatalf("version %q %v", ver, err)
 	}
 	conn.Write(ver)
@@ -564,8 +591,19 @@ func rfbClient(t *testing.T, e *env, query string) (net.Conn, func()) {
 	io.ReadFull(r, sec)
 	conn.Write([]byte{1})
 	io.ReadFull(r, make([]byte, 4))
-	conn.Write([]byte{0})
+	conn.Write([]byte{shared})
 	io.ReadFull(r, make([]byte, 28))
+}
+
+func desktopConn(t *testing.T, e *env, query string) (net.Conn, func()) {
+	t.Helper()
+	ctx, cancel := context.WithCancel(t.Context())
+	hdr := http.Header{"X-Loftbox-Tenant": {string(alice)}, "X-Loftbox-Key": {e.key}}
+	c, _, err := websocket.Dial(ctx, "ws"+strings.TrimPrefix(e.srv.URL, "http")+"/desktop/ws"+query, &websocket.DialOptions{HTTPHeader: hdr, Subprotocols: []string{"binary"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	conn := websocket.NetConn(ctx, c, websocket.MessageBinary)
 	return conn, func() { conn.Close(); cancel() }
 }
 
@@ -608,7 +646,7 @@ func TestDesktopViewerCannotSendInput(t *testing.T) {
 		t.Fatal("viewer took control")
 	}
 	if e.vnc.shared[0] != 1 {
-		t.Fatal("client init not forced shared")
+		t.Fatalf("client init %d, want the viewer's own shared flag 1", e.vnc.shared[0])
 	}
 }
 

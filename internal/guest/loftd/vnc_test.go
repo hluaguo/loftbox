@@ -15,6 +15,17 @@ func cutText(text []byte) []byte {
 	return msg
 }
 
+func TestDesktopForwardsTheViewersSharedFlag(t *testing.T) {
+	e := newEnv(t)
+	conn, done := desktopConn(t, e, "")
+	defer done()
+	rfb38Handshake(t, conn, 0)
+	waitFor(t, "client init", func() bool { return e.vnc.sessions() == 1 })
+	if e.vnc.shared[0] != 0 {
+		t.Fatalf("client init %d, want the viewer's own shared flag 0", e.vnc.shared[0])
+	}
+}
+
 func TestDesktopClipboardLargerThan32KiB(t *testing.T) {
 	e := newEnv(t)
 	conn, done := rfbClient(t, e, "?control=1")
