@@ -1,3 +1,4 @@
+import { useScrollIntoView } from "@loftbox/shared/effects"
 import { cls } from "@loftbox/shared/ui/cls"
 import { Icon } from "@loftbox/shared/ui/icon"
 import { underlineTabClass } from "@loftbox/shared/ui/tabs"
@@ -26,8 +27,17 @@ export function MainTabs(props: {
   onCite?: (cite: CiteSelection) => void
 }) {
   const [tabIds, setTabIds] = createSignal<Record<string, string>>({})
+  const [ready, setReady] = createSignal(0)
+  const elements = new Map<string, HTMLElement>()
+  const selected = () => {
+    const element = elements.get(props.active)
+    return element?.isConnected === true ? element : undefined
+  }
+  useScrollIntoView(selected, ready)
   const remember = (value: string) => (element: HTMLElement) => {
+    elements.set(value, element)
     queueMicrotask(() => {
+      if (value === props.active) setReady((current) => current + 1)
       const id = element.id
       if (id.length === 0) return
       setTabIds((current) => (current[value] === id ? current : { ...current, [value]: id }))
@@ -45,8 +55,8 @@ export function MainTabs(props: {
       >
         <header class="flex h-12 shrink-0 items-center gap-2 border-b border-line ps-1 pe-4">
           {props.leading}
-          <TabsList aria-label="Open in this task" class="flex h-full min-w-0 flex-1 items-center gap-1 overflow-x-auto">
-            <TabsTab value={TASK_TAB} ref={remember(TASK_TAB)} class={cls(underlineTabClass, "max-w-56 ps-3 pe-3")}>
+          <TabsList aria-label="Open in this task" class="flex h-full min-w-0 flex-1 items-center gap-1 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+            <TabsTab value={TASK_TAB} ref={remember(TASK_TAB)} class={cls(underlineTabClass, "max-w-40 ps-3 pe-3")}>
               <Icon name="chat" class="size-3.5 shrink-0" />
               <span class="truncate">{props.title}</span>
             </TabsTab>
@@ -56,7 +66,7 @@ export function MainTabs(props: {
                   <TabsTab
                     value={path}
                     ref={remember(path)}
-                    class={cls(underlineTabClass, "max-w-56 ps-3")}
+                    class={cls(underlineTabClass, "max-w-40 ps-3")}
                     onKeyDown={(event: KeyboardEvent) => {
                       if (event.key === "Delete" || event.key === "Backspace") props.onClose(path)
                     }}
@@ -79,7 +89,7 @@ export function MainTabs(props: {
             </For>
           <Show when={props.view}>
             {(view) => (
-              <TabsTab value={VIEW_TAB} ref={remember(VIEW_TAB)} class={cls(underlineTabClass, "max-w-56 ps-3 pe-3")}>
+              <TabsTab value={VIEW_TAB} ref={remember(VIEW_TAB)} class={cls(underlineTabClass, "max-w-40 ps-3 pe-3")}>
                 <span class="truncate">{view().label}</span>
               </TabsTab>
             )}

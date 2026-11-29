@@ -46,7 +46,15 @@ export function ToolsMenu(props: { commands: readonly AvailableCommand[]; onSkil
         class="flex max-h-[min(30rem,var(--available-height))] w-80 flex-col overflow-y-auto rounded-xl border border-line bg-raised p-1.5 text-ink shadow-pop transition-[opacity,scale] duration-(--motion-fast) origin-(--transform-origin) data-starting-style:scale-97 data-starting-style:opacity-0 data-ending-style:opacity-0 motion-reduce:transition-none"
       >
         <PopoverTitle class="sr-only">Skills</PopoverTitle>
-        <Show when={props.commands.length > 0}>
+        <Show
+          when={props.commands.length > 0}
+          fallback={
+            <section aria-label="Skills" class="flex flex-col gap-1 px-2.5 pt-2 pb-2.5">
+              <h3 class="text-[13px] font-medium text-ink">No skills yet.</h3>
+              <p class="text-xs text-ink-muted">Skills come from your agent, so they appear here once it offers one.</p>
+            </section>
+          }
+        >
           <section aria-label="Skills" class="flex flex-col">
             <h3 class="px-2.5 pt-1.5 pb-1 text-xs font-medium text-ink-subtle">Skills</h3>
             <ul class="flex flex-col">

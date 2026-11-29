@@ -1,4 +1,4 @@
-import type { PermissionOption, ToolCall, ToolKind } from "@agentclientprotocol/sdk"
+import type { PermissionOption, SessionConfigOption, ToolCall, ToolKind } from "@agentclientprotocol/sdk"
 import type { Loftd } from "@loftbox/shared/api"
 import { fireEvent, render, screen, waitFor } from "@solidjs/testing-library"
 import { createSignal } from "solid-js"
@@ -360,6 +360,121 @@ test("a declined approval explains what happens next", () => {
   const item = { ...permissionItem(threeOptions), answer: "reject" }
   render(() => <PermissionCard item={item} agent="Loft" onAnswer={noop} />)
   expect(screen.getByText("You declined: Save report.md — Loft will try another way or ask you.")).toBeTruthy()
+})
+
+const shellOptions: readonly PermissionOption[] = [
+  { optionId: "allow", name: "Allow once", kind: "allow_once" },
+  { optionId: "always-allow", name: "Always allow", kind: "allow_always" },
+  { optionId: "deny", name: "Deny", kind: "reject_once" },
+  { optionId: "always-deny", name: "Always deny", kind: "reject_always" },
+]
+
+function shellPermission(answer: string | null): Extract<TimelineItem, { kind: "permission" }> {
+  return {
+    kind: "permission",
+    key: "permission-shell",
+    at: 0,
+    requestId: "request-shell",
+    toolCall: { toolCallId: "call-shell", title: "shell", kind: "execute", rawInput: { command: "printf hi" } },
+    options: shellOptions,
+    answer,
+    closed: null,
+  }
+}
+
+test("a shell approval reads as running a command, and the extra options name the task scope", async () => {
+  render(() => <PermissionCard item={shellPermission(null)} agent="Loft" onAnswer={noop} />)
+  expect(screen.getByText("Loft would like to run a command")).toBeTruthy()
+  fireEvent.click(screen.getByRole("button", { name: "More approval options" }))
+  expect(await screen.findByText("Always allow in this task")).toBeTruthy()
+  expect(screen.getByText("Always deny in this task")).toBeTruthy()
+})
+
+test("a settled shell approval names the action, not the tool", () => {
+  render(() => <PermissionCard item={shellPermission("deny")} agent="Loft" onAnswer={noop} />)
+  expect(screen.getByText("You declined: run a command — Loft will try another way or ask you.")).toBeTruthy()
+})
+
+test("a settled file step names the action instead of the raw tool", async () => {
+  const item: WorkItem = {
+    kind: "tool",
+    key: "fs-write",
+    at: 0,
+    doneAt: 0,
+    call: { toolCallId: "fs-write", title: "fs", status: "completed", rawInput: { action: "write", path: "notes.md" } },
+  }
+  render(() => <WorkBlock items={[item]} live={false} agent="Loft" startedAt={0} />)
+  const trigger = document.querySelector("[aria-expanded]")
+  expect(trigger).not.toBeNull()
+  if (trigger) fireEvent.click(trigger)
+  expect(await screen.findByText("Saved a file")).toBeTruthy()
+})
+
+test("the Skills menu says what it is when the agent offers none", async () => {
+  render(composerHarness(createTestLoftd({ delayScale: 0 }), emptyDraft, noop))
+  fireEvent.click(screen.getByRole("button", { name: "Skills" }))
+  expect(await screen.findByText("No skills yet.")).toBeTruthy()
+  expect(screen.getByText(/Skills come from your agent/)).toBeTruthy()
+})
+
+const toolbarConfig: readonly SessionConfigOption[] = [
+  {
+    id: "mode",
+    name: "Approval",
+    category: "mode",
+    type: "select",
+    currentValue: "ask",
+    options: [
+      { value: "ask", name: "Ask before actions" },
+      { value: "auto", name: "Auto edit" },
+    ],
+  },
+  {
+    id: "model",
+    name: "Model",
+    category: "model",
+    type: "select",
+    currentValue: "stub-openai-completions",
+    options: [{ value: "stub-openai-completions", name: "stub-openai-completions" }],
+  },
+]
+
+function toolbarHarness(running: boolean, draft: Draft) {
+  return () => (
+    <LoftdContext value={createTestLoftd({ delayScale: 0 })}>
+      <Composer
+        agent="Loft"
+        running={running}
+        config={toolbarConfig}
+        usage={null}
+        draft={draft}
+        onDraft={noop}
+        onSend={noop}
+        onCancel={noop}
+        onConfigure={noop}
+        commands={[]}
+      />
+    </LoftdContext>
+  )
+}
+
+test("the composer toolbar is one non-wrapping row whose selects truncate", () => {
+  render(toolbarHarness(false, emptyDraft))
+  const toolbar = document.querySelector('[data-composer="toolbar"]') as HTMLElement | null
+  expect(toolbar).not.toBeNull()
+  expect(toolbar?.className).toContain("flex-nowrap")
+  for (const name of ["mode", "model"]) {
+    const control = toolbar?.querySelector(`[data-composer="${name}"]`) as HTMLElement | null
+    expect(control).not.toBeNull()
+    expect(control?.className).toContain("min-w-0")
+    expect(control?.className).toContain("[&>button>span:first-child]:truncate")
+  }
+  expect(screen.getByRole("button", { name: "Send" })).toBeTruthy()
+})
+
+test("Stop stays on the toolbar while a turn runs, even with nothing typed", () => {
+  render(toolbarHarness(true, emptyDraft))
+  expect(screen.getByRole("button", { name: "Stop" })).toBeTruthy()
 })
 
 function userItem(text: string): Extract<TimelineItem, { kind: "user" }> {

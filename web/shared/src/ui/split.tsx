@@ -1,6 +1,7 @@
 import { Resizable, ResizableHandle, ResizablePanel } from "@ui-sdk/solid/resizable"
 import type { JSX } from "@solidjs/web"
 import { createSignal } from "solid-js"
+import { cls } from "./cls.tsx"
 
 export function SplitView(props: {
   main: JSX.Element
@@ -13,6 +14,7 @@ export function SplitView(props: {
 }) {
   const [sideSize, setSideSize] = createSignal(props.defaultSideSize ?? 44)
   const layout = () => (props.sideOpen ? [100 - sideSize(), sideSize()] : [100, 0])
+  const closed = () => !props.sideOpen && !props.animating
   return (
     <Resizable
       data-animating={props.animating ? "" : undefined}
@@ -38,7 +40,13 @@ export function SplitView(props: {
       <ResizablePanel
         minSize={24}
         collapsible
-        class="flex min-h-0 min-w-0 flex-col overflow-hidden group-data-animating/split:transition-[flex-basis] group-data-animating/split:duration-(--motion-base) group-data-animating/split:ease-(--motion-ease-move) motion-reduce:transition-none!"
+        data-panel="side"
+        data-closed={closed() ? "" : undefined}
+        inert={closed() ? "" : undefined}
+        class={cls(
+          "flex min-h-0 min-w-0 flex-col overflow-clip [contain:paint] group-data-animating/split:transition-[flex-basis] group-data-animating/split:duration-(--motion-base) group-data-animating/split:ease-(--motion-ease-move) motion-reduce:transition-none!",
+          closed() && "max-w-0",
+        )}
       >
         {props.side}
       </ResizablePanel>

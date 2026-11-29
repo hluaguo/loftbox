@@ -31,6 +31,50 @@ export function iconFor(call: ToolCallState): IconName {
   return kindIcon[call.kind ?? "other"]
 }
 
+const fsActions: Record<string, readonly [string, string]> = {
+  read: ["read a file", "Read a file"],
+  list: ["list files", "Listed files"],
+  search: ["search your files", "Searched your files"],
+  write: ["save a file", "Saved a file"],
+  edit: ["update a file", "Updated a file"],
+  delete: ["delete a file", "Deleted a file"],
+}
+
+const actionByKind: Partial<Record<ToolKind, readonly [string, string]>> = {
+  read: ["read a file", "Read a file"],
+  edit: ["save a file", "Saved a file"],
+  move: ["move a file", "Moved a file"],
+  delete: ["delete a file", "Deleted a file"],
+  search: ["search your files", "Searched your files"],
+  execute: ["run a command", "Ran a command"],
+  fetch: ["visit a page", "Visited a page"],
+}
+
+const rawToolNames = new Set(["shell", "bash", "execute", "fs", "files", "read", "edit", "write", "delete", "list", "search", "move", "fetch", "think"])
+
+export type StepCall = {
+  readonly title?: string | null
+  readonly kind?: ToolKind | null
+  readonly rawInput?: unknown
+}
+
+function fsAction(call: StepCall): readonly [string, string] | undefined {
+  const title = (call.title ?? "").trim().toLowerCase()
+  if (title !== "fs" && title !== "files") return undefined
+  const input = call.rawInput
+  if (typeof input !== "object" || input === null) return undefined
+  const action = Reflect.get(input, "action")
+  return typeof action === "string" ? fsActions[action] : undefined
+}
+
+export function stepAction(call: StepCall): readonly [string, string] | undefined {
+  const named = fsAction(call)
+  if (named) return named
+  const title = (call.title ?? "").trim().toLowerCase()
+  if (!rawToolNames.has(title) || !call.kind) return undefined
+  return actionByKind[call.kind]
+}
+
 const rowClass = "flex w-full min-w-0 items-center gap-2 rounded-lg px-2 py-1 text-start text-[13px]/5"
 const chevronSlot =
   "ms-auto grid size-[18px] shrink-0 place-items-center rounded-lg text-ink-subtle transition-colors group-hover/row:bg-pressed motion-reduce:transition-none"
@@ -136,6 +180,7 @@ function ToolRow(props: { item: ToolItem; live: boolean; agent: string; onWatch?
     const title = call().title.toLowerCase()
     return call().kind === "fetch" || watchTitles.some((word) => title.includes(word)) ? props.onWatch : undefined
   }
+  const label = () => stepAction(call())?.[1] ?? call().title
   const head = () => (
     <>
       <span aria-hidden="true" class="grid size-4 shrink-0 place-items-center text-ink-subtle">
@@ -143,7 +188,7 @@ function ToolRow(props: { item: ToolItem; live: boolean; agent: string; onWatch?
           <Spinner class="size-3.5 text-accent" />
         </Show>
       </span>
-      <span class={cls("min-w-0 truncate", running() ? "text-ink" : "text-ink-muted")}>{call().title}</span>
+      <span class={cls("min-w-0 truncate", running() ? "text-ink" : "text-ink-muted")}>{label()}</span>
       <Show when={failed()}>
         <span class="shrink-0 text-xs text-danger">Failed</span>
       </Show>
@@ -153,7 +198,7 @@ function ToolRow(props: { item: ToolItem; live: boolean; agent: string; onWatch?
     <li class="flex min-w-0 items-center gap-1">
       <div class="min-w-0 flex-1">
         <Show when={call().content?.length} fallback={<div class={rowClass}>{head()}</div>}>
-          <ExpandableRow label={`${call().title}, show details`} head={head()}>
+          <ExpandableRow label={`${label()}, show details`} head={head()}>
             <StepContent content={call().content ?? []} />
           </ExpandableRow>
         </Show>

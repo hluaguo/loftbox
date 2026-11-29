@@ -456,3 +456,24 @@ test("a narrow viewport opens tasks in a drawer and keeps the side pane mounted 
   screen.getByRole("button", { name: "Show desktop and files" }).click()
   await waitFor(() => expect(desktop.closest("[hidden]")).toBeNull())
 })
+
+test("closing the inline right pane leaves no box behind once its motion settles", async () => {
+  renderApp()
+  await openableTask(/Q3 sales summary/)
+  screen.getByRole("button", { name: "Show desktop and files" }).click()
+  const panel = await waitFor(() => {
+    const found = document.querySelector('[data-panel="side"]')
+    if (!found) throw new Error("No inline side panel")
+    return found as HTMLElement
+  })
+  expect(panel.hasAttribute("data-closed")).toBe(false)
+  expect(panel.className).toContain("overflow-clip")
+
+  screen.getByRole("button", { name: "Hide desktop and files" }).click()
+  expect(panel.hasAttribute("data-closed")).toBe(false)
+  await waitFor(() => expect(panel.hasAttribute("data-closed")).toBe(true))
+  expect(panel.className).toContain("max-w-0")
+  expect(panel.className).toContain("overflow-clip")
+  expect(panel.hasAttribute("inert")).toBe(true)
+  expect(screen.getByRole("tablist", { name: "Workspace" })).toBeTruthy()
+})
