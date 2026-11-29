@@ -6,8 +6,8 @@ The browser surface is one design system and four apps. The behaviour is recorde
 
 | App | State | Contents |
 |---|---|---|
-| `web/shared` | built | design-system primitives in `src/ui/`, theme tokens in `src/theme/theme.css`, API clients in `src/api/` (`acp-socket.ts`, `files.ts`, `status.ts`, `terminal.ts`, `sign-in.ts`, `desktop.ts`, `http.ts`), `stub.ts` for marking stubs |
-| `web/workspace` | built | the workspace app: `src/live.ts` binds the real clients, `src/views/` is the interface, `src/stub/` holds only the connectors stub, and `test/fixtures/` holds the scripted channel and fake clients the tests render with |
+| `web/shared` | built | design-system primitives in `src/ui/`, theme tokens in `src/theme/theme.css`, API clients in `src/api/` (`acp-socket.ts`, `files.ts`, `status.ts`, `terminal.ts`, `sign-in.ts`, `desktop.ts`, `http.ts`) |
+| `web/workspace` | built | the workspace app: `src/live.ts` binds the real clients, `src/views/` is the interface, and `test/fixtures/` holds the scripted channel and fake clients the tests render with |
 | `web/portal` | built | the sign-in app: the same Vite, Vitest and Tailwind shape as `web/workspace`; `src/sign-in.tsx` is the provider list, the signed-out line and the mapped `?error=` sentences, and `src/wake.tsx` posts `/api/wake` and polls `/api/workspace` until it can leave for the workspace |
 | `web/admin` | shell | the admin app: the same shape, with a placeholder `src/app.tsx` for the five admin pages; the shell and its first pages are being built |
 | `web/desktop` | built | the desktop viewer the workspace's desktop pane iframes: `src/session.ts` is the connection and takeover-lock state machine, `src/rfb.ts` builds the noVNC client, `src/app.tsx` is one full-bleed RFB surface with a status line and a single Reconnect button, and `test/` fakes the RFB client and `/status` and drives both through `src/session.ts`; the placeholder page `internal/guest/loftd/viewer/index.html` stays for a plain `go build` |
@@ -16,7 +16,7 @@ The browser surface is one design system and four apps. The behaviour is recorde
 
 `loftdev lint` runs `loftbox-vet`, oxlint over the tree, then typechecks `agent`, `web/portal`, `web/admin`, `web/workspace` and `web/desktop` (`cmd/loftdev/lint.go:17-27`, `cmd/loftdev/lint.go:37-45`); `loftdev check` runs the tests of the same packages (`cmd/loftdev/check.go:49-53`). Every app's tsconfig includes `../shared/src`, so `web/shared` is typechecked with each of them.
 
-The data behind those screens is real: `web/workspace/src/live.ts` (`createLiveLoftd`) binds `connectAcpSocket(workspaceSocketUrl("/acp/ws"))`, `createStatusApi`, `createFilesApi`, `createTerminalApi`, `createSignInApi` and `createDesktopApi`, and `web/workspace/src/main.tsx` renders over it. Connectors are the only stubbed backend (`web/workspace/src/stub/connectors.ts`). The scripted session channel, the in-memory filesystem and the fake files, desktop, terminal and status clients are test fixtures under `web/workspace/test/fixtures/`, reached only from `test/`, so the built bundle carries product code and the connectors stub.
+The data behind those screens is real: `web/workspace/src/live.ts` (`createLiveLoftd`) binds `connectAcpSocket(workspaceSocketUrl("/acp/ws"))`, `createStatusApi`, `createFilesApi`, `createTerminalApi`, `createSignInApi` and `createDesktopApi`, and `web/workspace/src/main.tsx` renders over it. Every `Loftd` member is one of those clients. The scripted session channel, the in-memory filesystem and the fake files, desktop, terminal and status clients are test fixtures under `web/workspace/test/fixtures/`, reached only from `test/`, so the built bundle carries product code alone.
 
 ## `/acp/ws`
 

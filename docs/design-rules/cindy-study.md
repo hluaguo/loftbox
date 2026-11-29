@@ -54,5 +54,5 @@ Rules that follow from this study live in [DESIGN.md](DESIGN.md) §4–§7. This
 
 ## Bugs found while porting
 
-- **Replay could show half a task.** `loftd` (and the stub) send `update` to every connected tab. The client created a view for any id it heard about, so a tab that opened a task mid-stream skipped the full replay. The client now applies updates only for tasks it has attached to, and derives "new result" dots from `sessions` busy→idle changes.
+- **Replay could show half a task.** `loftd` (and the scripted test channel) send `update` to every connected tab. The client created a view for any id it heard about, so a tab that opened a task mid-stream skipped the full replay. The client now applies updates only for tasks it has attached to, and derives "new result" dots from `sessions` busy→idle changes.
 - **Answered approvals came back as pending after reload.** The protocol has no "permission resolved" message, so the client now closes any open approval when its turn ends. It shows *Allowed* or *Not allowed* from the tool call's final status, or *No answer needed anymore*.

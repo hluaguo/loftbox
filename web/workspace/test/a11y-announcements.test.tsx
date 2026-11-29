@@ -1,4 +1,4 @@
-import type { AgentInfo, Connector, ConnectorState, ConnectorsApi, Loftd } from "@loftbox/shared/api"
+import type { AgentInfo, Loftd } from "@loftbox/shared/api"
 import { fireEvent, render, screen, waitFor } from "@solidjs/testing-library"
 import { createSignal, createStore } from "solid-js"
 import { expect, test } from "vitest"
@@ -6,7 +6,6 @@ import { ClipboardContext } from "@loftbox/shared/ui/clipboard"
 import { LoftdContext } from "../src/loftd-context.ts"
 import { emptyView, type SignInState, type TimelineItem } from "../src/state/workspace.ts"
 import { Composer, Conversation, type Draft, emptyDraft } from "../src/views/conversation.tsx"
-import { Connectors } from "../src/views/connectors.tsx"
 import { FilePreview } from "../src/views/file-preview.tsx"
 import { Settings } from "../src/views/settings.tsx"
 import { createFakeClipboard } from "./fixtures/fake-clipboard.ts"
@@ -31,44 +30,6 @@ function expectPolite(): void {
 function loftdWith(overrides: Partial<Loftd>): Loftd {
   return { ...createTestLoftd({ delayScale: 0 }), ...overrides }
 }
-
-type ConnectorFeed = { readonly api: ConnectorsApi; readonly set: (state: ConnectorState) => void }
-
-function connectorFeed(): ConnectorFeed {
-  let list: readonly Connector[] = [{ id: "hubspot", name: "HubSpot", description: "Look up contacts", state: "available" }]
-  const listeners = new Set<() => void>()
-  return {
-    api: {
-      list: async () => list,
-      connect: async () => undefined,
-      requestAccess: async () => undefined,
-      subscribe(listener) {
-        listeners.add(listener)
-        return () => listeners.delete(listener)
-      },
-    },
-    set(state) {
-      list = list.map((connector) => ({ ...connector, state }))
-      for (const listener of listeners) listener()
-    },
-  }
-}
-
-test("a connector's state change is announced, and the first paint is silent", async () => {
-  const feed = connectorFeed()
-  render(() => (
-    <LoftdContext value={loftdWith({ connectors: feed.api })}>
-      <Connectors />
-    </LoftdContext>
-  ))
-  await screen.findByText("HubSpot")
-  expectPolite()
-  await waitFor(() => expect(announced()).toEqual([]))
-  feed.set("connecting")
-  await waitFor(() => expect(announced()).toEqual(["Signing in to HubSpot."]))
-  feed.set("connected")
-  await waitFor(() => expect(announced()).toEqual(["HubSpot is connected."]))
-})
 
 const account: AgentInfo = { name: "claude", label: "Claude Code", signIn: "user" }
 

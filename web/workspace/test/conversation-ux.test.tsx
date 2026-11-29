@@ -171,7 +171,7 @@ test("the scope popover explains where work happens in plain words", async () =>
   fireEvent.click(screen.getByRole("button", { name: "Your workspace only" }))
   expect(await screen.findByText(/Works only inside your workspace files/)).toBeTruthy()
   expect(screen.getByText(/Tasks in this workspace share your files/)).toBeTruthy()
-  expect(screen.getByText(/connected apps first, workspace browser next, desktop last/)).toBeTruthy()
+  expect(screen.getByText(/Reaches tools in this order: the workspace browser first, the desktop last/)).toBeTruthy()
   fireEvent.click(screen.getByRole("button", { name: "Your workspace only" }))
   await waitFor(() => expect(screen.queryByText(/Works only inside your workspace files/)).toBeNull())
 })

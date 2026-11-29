@@ -19,7 +19,7 @@ import { useLoftd } from "../loftd-context.ts"
 import { changedInReply, type Prompt, type QueuedPrompt, type SessionUsage, type SessionView, type TimelineItem, unknownLine } from "../state/workspace.ts"
 import { DiffPreview, type WorkItem, WorkBlock } from "./activity.tsx"
 import { fileFormat, fileName } from "./format.ts"
-import { BlockedNotice, blockedBy, cardOf, ConnectCard, connectorOf, HandoffCard, handoffOf, LimitNotice, QuestionCard, questionOf, ScopePopover } from "./cards.tsx"
+import { BlockedNotice, blockedBy, cardOf, HandoffCard, handoffOf, LimitNotice, QuestionCard, questionOf, ScopePopover } from "./cards.tsx"
 import { RichText } from "./rich-text.tsx"
 import { SKILL_PREFIX, skillIn, skillName, skillTitle, ToolsMenu, withoutSkill } from "./tools-menu.tsx"
 
@@ -573,9 +573,6 @@ function Turn(props: {
                             {(data) => (
                               <QuestionCard data={data()} agent={props.agent} status={tool().call.status} onSubmit={props.onAnswerQuestion} />
                             )}
-                          </Match>
-                          <Match when={connectorOf(tool().call)}>
-                            {(connector) => <ConnectCard connector={connector()} agent={props.agent} status={tool().call.status} />}
                           </Match>
                           <Match when={handoffOf(tool().call)}>
                             {(reason) => (

@@ -30,8 +30,8 @@ Canonical numeric values live in [web/shared/src/theme/theme.css](../../web/shar
 | `accent-ink` | `oklch(0.42 0.16 262)` | `oklch(0.83 0.09 262)` | Text and icons sitting on `accent-soft` fills | Text on `accent` |
 | `success` | `oklch(0.49 0.125 155)` | `oklch(0.74 0.13 155)` | Completed checks, diff additions (`+`), unread-done dot, `Workspace ready` dot | Primary action buttons |
 | `success-soft` | `oklch(0.95 0.036 155)` | `oklch(0.285 0.05 155)` | Soft tint behind `text-success` badges | Error or warning states |
-| `warning` | `oklch(0.51 0.125 65)` | `oklch(0.8 0.12 80)` | *Needs you*, desktop takeover notice, starting/queued VM state, prototype badge text | Irreversible errors or destructive buttons |
-| `warning-soft` | `oklch(0.96 0.045 80)` | `oklch(0.305 0.05 80)` | Soft tint behind `text-warning` (takeover bar, `StubNotice` trigger, warning badges) | Normal/idle UI surfaces |
+| `warning` | `oklch(0.51 0.125 65)` | `oklch(0.8 0.12 80)` | *Needs you*, desktop takeover notice, starting/queued VM state | Irreversible errors or destructive buttons |
+| `warning-soft` | `oklch(0.96 0.045 80)` | `oklch(0.305 0.05 80)` | Soft tint behind `text-warning` (takeover bar, warning badges) | Normal/idle UI surfaces |
 | `danger` | `oklch(0.52 0.19 27)` | `oklch(0.715 0.16 27)` | `ErrorNotice` icon, failed tool icons, diff removals (`-`), destructive CTA fill | Cancel/Dismiss/Close buttons |
 | `danger-hover` | `oklch(0.475 0.19 27)` | `oklch(0.755 0.15 27)` | Swap-color hover state for `danger` buttons only | Static fills |
 | `danger-pressed` | `oklch(0.435 0.185 27)` | `oklch(0.79 0.14 27)` | Swap-color pressed state for `danger` buttons only | Static fills |
@@ -45,7 +45,7 @@ Canonical numeric values live in [web/shared/src/theme/theme.css](../../web/shar
 | Token | Light | Dark | Role |
 | --- | --- | --- | --- |
 | `--font-sans` | `ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif` | Same | Default UI and prose font |
-| `--font-mono` | `ui-monospace, "SF Mono", "JetBrains Mono", Menlo, Consolas, monospace` | Same | Code, paths, diffs, terminal, stub IDs |
+| `--font-mono` | `ui-monospace, "SF Mono", "JetBrains Mono", Menlo, Consolas, monospace` | Same | Code, paths, diffs, terminal |
 | `--shadow-pop` | `0 1px 2px oklch(0.2 0.01 255 / 0.06), 0 8px 24px oklch(0.2 0.01 255 / 0.12)` | `0 1px 2px oklch(0 0 0 / 0.3), 0 8px 24px oklch(0 0 0 / 0.45)` | Top-layer popovers, menus, selects, tooltips |
 | `--shadow-segmented` | `0 1px 2px oklch(0.2 0.01 255 / 0.08), 0 0.5px 1px oklch(0.2 0.01 255 / 0.04)` | `0 1px 2px oklch(0 0 0 / 0.32), 0 0.5px 1px oklch(0 0 0 / 0.2)` | Scoped elevation for the active `SegmentedControlIndicator` pill |
 | `--motion-instant` | `100ms` | Same | Button press-inset feedback and popup opacity transitions |

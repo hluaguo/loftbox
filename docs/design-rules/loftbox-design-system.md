@@ -19,13 +19,13 @@ Navigation index, surface inventory, shared UI component map, and settled design
 
 ## Surface Inventory
 
-| Package | Origin | Status | Stubbed Seams (`loftd.*`) | Entry / Key Files |
-| --- | --- | --- | --- | --- |
-| `web/shared` | Shared library | Active | `stubbed()`, `stubsOf()`, `stubRegistry()` | [theme.css](../../web/shared/src/theme/theme.css), [effects.ts](../../web/shared/src/effects.ts), [protocol.ts](../../web/shared/src/api/protocol.ts), [ui/](../../web/shared/src/ui/) |
-| `web/workspace` | Workspace (`workspaceUrl/`) | Prototype | `sessions`, `files`, `desktop`, `terminal`, `status` | [app.tsx](../../web/workspace/src/app.tsx), [workspace.ts](../../web/workspace/src/state/workspace.ts), [conversation.tsx](../../web/workspace/src/views/conversation.tsx), [activity.tsx](../../web/workspace/src/views/activity.tsx), [sidebar.tsx](../../web/workspace/src/views/sidebar.tsx) |
-| `web/portal` | Portal (`publicUrl/`) | Built | [admin-and-signin.md](admin-and-signin.md) | Sign-in rows, the signed-out and error lines, and `/wake` until the workspace starts |
-| `web/desktop` | Workspace (`workspaceUrl/desktop/`) | Built | — | One full-bleed noVNC surface, one status line and one Reconnect button: [app.tsx](../../web/desktop/src/app.tsx), [session.ts](../../web/desktop/src/session.ts), [rfb.ts](../../web/desktop/src/rfb.ts) |
-| `web/admin` | Portal (`publicUrl/admin/*`) | Built | — | Five pages in [admin-and-signin.md](admin-and-signin.md): Tenants, Agents, Models & budgets, Egress, Activity |
+| Package | Origin | Status | Entry / Key Files |
+| --- | --- | --- | --- |
+| `web/shared` | Shared library | Active | [theme.css](../../web/shared/src/theme/theme.css), [effects.ts](../../web/shared/src/effects.ts), [protocol.ts](../../web/shared/src/api/protocol.ts), [ui/](../../web/shared/src/ui/) |
+| `web/workspace` | Workspace (`workspaceUrl/`) | Built | [app.tsx](../../web/workspace/src/app.tsx), [workspace.ts](../../web/workspace/src/state/workspace.ts), [conversation.tsx](../../web/workspace/src/views/conversation.tsx), [activity.tsx](../../web/workspace/src/views/activity.tsx), [sidebar.tsx](../../web/workspace/src/views/sidebar.tsx) |
+| `web/portal` | Portal (`publicUrl/`) | Built | [admin-and-signin.md](admin-and-signin.md): sign-in rows, the signed-out and error lines, and `/wake` until the workspace starts |
+| `web/desktop` | Workspace (`workspaceUrl/desktop/`) | Built | One full-bleed noVNC surface, one status line and one Reconnect button: [app.tsx](../../web/desktop/src/app.tsx), [session.ts](../../web/desktop/src/session.ts), [rfb.ts](../../web/desktop/src/rfb.ts) |
+| `web/admin` | Portal (`publicUrl/admin/*`) | Built | Five pages in [admin-and-signin.md](admin-and-signin.md): Tenants, Agents, Models & budgets, Egress, Activity |
 
 ---
 
@@ -44,7 +44,6 @@ Navigation index, surface inventory, shared UI component map, and settled design
 | `Segmented` | [segmented.tsx](../../web/shared/src/ui/segmented.tsx) | `SegmentedControl` | Borderless pill track (`bg-segmented-track`), sliding `bg-raised shadow-segmented` pill indicator, `xs`–`lg` density presets |
 | `ChoiceSelect` | [select.tsx](../../web/shared/src/ui/select.tsx) | `Select` | Pill trigger opening a `12px` listbox panel (`shadow-pop`) with `8px` rows |
 | `SplitView` | [split.tsx](../../web/shared/src/ui/split.tsx) | `Resizable` | Main + collapsible side pane split with keyboard-accessible handle |
-| `StubNotice` | [stub-notice.tsx](../../web/shared/src/ui/stub-notice.tsx) | `Popover` | Lists active `stubbed()` seams from `stubsOf(loftd)` |
 | `LiveStatus` | [status.tsx](../../web/shared/src/ui/status.tsx) | — | One polite `<output>` per surface (its implicit `role="status"`) for a state that changes without a pointer: one sentence per state, empty at first paint, and a value that returns to the opening word is not re-announced |
 | `PaneTabs` | [tabs.tsx](../../web/shared/src/ui/tabs.tsx) | `Tabs` (`TabsTabIcon`) | Underline tabs on `border-b border-line`; supports `keepMounted` panels (`hidden ... data-selected:flex`) |
 
@@ -69,7 +68,6 @@ Navigation index, surface inventory, shared UI component map, and settled design
 | Date | Decision | Rationale |
 | --- | --- | --- |
 | 2026-11-27 | Adopt Solid 2 + `@ui-sdk/solid` + Tailwind v4 design system in `web/shared` | Consistent ARIA, keyboard, top-layer popups, and `createAgent` testability with zero runtime style leakage |
-| 2026-11-27 | Mark prototype backend seams via `stubbed()` / `stubsOf()` in code | Repo bans comments (`no-comments`); runtime registry lets UI and tests verify exact remaining stubs |
 | 2026-11-27 | Use `aria-disabled` on `IconButton` (`TooltipTrigger`) | Enforced by `__UI_SDK_STRICT__` so disabled icon buttons stay focusable and show tooltips |
 | 2026-11-27 | Hide `keepMounted` tab panels with `hidden ... data-selected:flex` | Tailwind v4 `flex` overrides `[hidden]`; keeps Desktop and Terminal mounted without visual bleed-through |
 | 2026-11-28 | Eliminate `/wake` interstitial; enter `web/workspace` immediately and wake VM in background | Matches Cindy principle of absorbing VM lifecycle behind the scenes while preserving origin isolation (P8) |
@@ -78,4 +76,4 @@ Navigation index, surface inventory, shared UI component map, and settled design
 | 2026-11-28 | Adopt Cindy's conversation UX (work group, grouped files card, plan pill, message queue, attention-first task rail, fill-not-send suggestions, silent workspace footer); rename Chat → Task | Cindy's interaction model fits general work once the developer parts are dropped; details and rejected patterns in [cindy-study.md](cindy-study.md) |
 | 2026-11-28 | Right pane starts closed; opens from deliverables, `Watch`, or the header toggle | Flow 2: a blank task shouldn't give half the screen to an idle desktop |
 | 2026-11-28 | Client applies session events only for attached tasks and closes stale approvals at turn end | Fixes partial replay and resurrected approvals after reload; the protocol has no resolve message |
-| 2026-11-29 | Announcements go through `LiveStatus`, one polite region per surface | Connector state, sign-in state, `Copied`/`Couldn't copy` and uploads changed silently; the region is empty at first paint (so nothing is read on load) and a value returning to its opening word is not re-announced, because a failure already speaks through `ErrorNotice`'s `role="alert"` |
+| 2026-11-29 | Announcements go through `LiveStatus`, one polite region per surface | Sign-in state, `Copied`/`Couldn't copy` and uploads changed silently; the region is empty at first paint (so nothing is read on load) and a value returning to its opening word is not re-announced, because a failure already speaks through `ErrorNotice`'s `role="alert"` |

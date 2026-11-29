@@ -16,7 +16,7 @@ The specification for the Loftbox web apps, as it currently stands: visual langu
 | Admin panel, sign-in page, agent sign-in card | [admin-and-signin.md](admin-and-signin.md) | [DESIGN.md §5](DESIGN.md#5-layout-principles) |
 | Which surface or primitive exists, and past decisions | [loftbox-design-system.md](loftbox-design-system.md) | — |
 | Why a conversation pattern looks the way it does | [cindy-study.md](cindy-study.md) | [DESIGN.md §4](DESIGN.md#4-component-standards) |
-| Prototype stubs, lint gates, verification | [DESIGN.md §8](DESIGN.md#8-governance--delivery-gate) | [../infra/lint.md](../infra/lint.md), [../infra/verification.md](../infra/verification.md) |
+| Lint gates, verification | [DESIGN.md §8](DESIGN.md#8-governance--delivery-gate) | [../infra/lint.md](../infra/lint.md), [../infra/verification.md](../infra/verification.md) |
 | A product question rather than a design one | [../product-rules/README.md](../product-rules/README.md) | — |
 | The app code and the HTTP surface behind it | [../architecture/web.md](../architecture/web.md) | — |
 
@@ -35,4 +35,4 @@ The specification for the Loftbox web apps, as it currently stands: visual langu
 
 ## Status
 
-Only `web/workspace`, `web/portal` and `web/admin` are built packages. The workspace reads the running guest through `/acp/ws`, `/status`, `/files/*`, `/terminal/ws` and `/desktop/`; connectors are the one backend still stubbed. The portal serves the sign-in, signed-out, failure and wake pages. The admin app is its five-page shell: Tenants, Agents, Models & budgets, Egress and Activity, with no rail row disabled. `web/desktop` is planned, and the guest serves a placeholder page on its route meanwhile. [loftbox-design-system.md](loftbox-design-system.md) marks each surface built, prototype or planned. The comparison that shaped this interface, across Cindy, T3 Code and Orca, is [../architecture/ades.md](../architecture/ades.md).
+Only `web/workspace`, `web/portal`, `web/admin` and `web/desktop` are built packages, and every backend the workspace reads is live. The workspace reads the running guest through `/acp/ws`, `/status`, `/files/*`, `/terminal/ws` and `/desktop/`; connectors are not built, because no connector policy exists in `PRODUCT.md`. The portal serves the sign-in, signed-out, failure and wake pages. The admin app is its five-page shell: Tenants, Agents, Models & budgets, Egress and Activity, with no rail row disabled. `web/desktop` is the noVNC viewer the workspace's desktop pane iframes. [loftbox-design-system.md](loftbox-design-system.md) marks each surface built or planned. The comparison that shaped this interface, across Cindy, T3 Code and Orca, is [../architecture/ades.md](../architecture/ades.md).

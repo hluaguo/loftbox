@@ -404,7 +404,6 @@ export function needsYouReason(state: WorkspaceState, session: SessionSummary): 
   )
   const kind = card && card.kind === "tool" ? cardKind(card.call) : null
   if (kind === "handoff") return "Your turn on the desktop"
-  if (kind === "connect") return "Connect app to continue"
   return "Waiting for your answer"
 }
 

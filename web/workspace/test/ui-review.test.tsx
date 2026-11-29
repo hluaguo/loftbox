@@ -2,12 +2,10 @@ import type { Loftd, TerminalApi } from "@loftbox/shared/api"
 import { Badge } from "@loftbox/shared/ui/badge"
 import { Button } from "@loftbox/shared/ui/button"
 import { Segmented } from "@loftbox/shared/ui/segmented"
-import { StubNotice } from "@loftbox/shared/ui/stub-notice"
 import { cleanup, fireEvent, render, screen } from "@solidjs/testing-library"
 import { expect, test } from "vitest"
 import { LoftdContext } from "../src/loftd-context.ts"
-import { Connectors } from "../src/views/connectors.tsx"
-import { HandoffCard, ConnectCard } from "../src/views/cards.tsx"
+import { HandoffCard } from "../src/views/cards.tsx"
 import { FilePreview } from "../src/views/file-preview.tsx"
 import { MainTabs, TASK_TAB } from "../src/views/main-tabs.tsx"
 import { RichText } from "../src/views/rich-text.tsx"
@@ -95,16 +93,6 @@ test("every radius named by the review resolves to a governed tier", async () =>
 
   render(() => <RichText source={"Run `pnpm test` before you commit."} />)
   expect(classes(screen.getByText("pnpm test"))).toContain("rounded-md")
-  cleanup()
-
-  render(() => (
-    <LoftdContext value={createTestLoftd({ delayScale: 0 })}>
-      <Connectors />
-    </LoftdContext>
-  ))
-  await screen.findByRole("button", { name: "Connect HubSpot" })
-  const tile = screen.getByText("Google Drive").closest("li")?.querySelector("span[aria-hidden='true']")
-  expect(classes(tile)).toContain("rounded-lg")
 })
 
 type VariantCase = {
@@ -143,32 +131,6 @@ const variantCases: readonly VariantCase[] = [
     },
   },
   {
-    action: "Connect",
-    surface: "connect card",
-    variant: "ui-btn-primary",
-    show: async () => {
-      render(() => (
-        <LoftdContext value={createTestLoftd({ delayScale: 0 })}>
-          <ConnectCard connector="hubspot" agent="Loft" status="pending" />
-        </LoftdContext>
-      ))
-      return screen.findByRole("button", { name: "Connect" })
-    },
-  },
-  {
-    action: "Connect",
-    surface: "connectors page",
-    variant: "ui-btn-primary",
-    show: async () => {
-      render(() => (
-        <LoftdContext value={createTestLoftd({ delayScale: 0 })}>
-          <Connectors />
-        </LoftdContext>
-      ))
-      return screen.findByRole("button", { name: "Connect HubSpot" })
-    },
-  },
-  {
     action: "Download",
     surface: "file toolbar",
     variant: "ui-btn-ghost",
@@ -191,20 +153,6 @@ const variantCases: readonly VariantCase[] = [
 test.each(variantCases)("$action uses one documented variant on the $surface", async ({ variant, show }) => {
   const control = await show()
   expect(classes(control)).toContain(variant)
-})
-
-test("an empty connector catalog uses the shared empty state", async () => {
-  const base = createTestLoftd({ delayScale: 0 })
-  const loftd = loftdWith({
-    connectors: { ...base.connectors, list: async () => [], subscribe: () => () => undefined },
-  })
-  render(() => (
-    <LoftdContext value={loftd}>
-      <Connectors />
-    </LoftdContext>
-  ))
-  expect(await screen.findByRole("heading", { level: 2, name: "No apps are turned on yet" })).toBeTruthy()
-  expect(screen.getByText("When your admin turns one on, it appears here.")).toBeTruthy()
 })
 
 test("an empty files pane uses the same empty state", async () => {
@@ -243,18 +191,7 @@ test("a dropped terminal is an ErrorNotice", async () => {
   expect(alert.textContent).toContain("Disconnected from the terminal.")
 })
 
-test("the focus target headings keep the shared focus ring", async () => {
-  render(() => (
-    <LoftdContext value={createTestLoftd({ delayScale: 0 })}>
-      <Connectors />
-    </LoftdContext>
-  ))
-  const connectors = await screen.findByRole("heading", { name: "Connectors" })
-  connectors.focus()
-  expect(document.activeElement).toBe(connectors)
-  expect(classes(connectors)).not.toContain("outline-none")
-  cleanup()
-
+test("the focus target heading keeps the shared focus ring", async () => {
   render(() => (
     <Settings
       agents={[]}
@@ -302,10 +239,6 @@ test("the touched surfaces keep their padding on the 4 px grid", async () => {
   collect()
   cleanup()
 
-  render(() => <StubNotice stubs={[{ id: "loftd.files", label: "Workspace files", replaceWith: "a FilesApi" }]} />)
-  collect()
-  cleanup()
-
   render(() => <HandoffCard reason="The report needs a password." agent="Loft" status="pending" control={false} onTakeControl={noop} />)
   collect()
   cleanup()
@@ -316,15 +249,6 @@ test("the touched surfaces keep their padding on the 4 px grid", async () => {
 
   renderSidePane({ tab: "files" })
   await screen.findByRole("button", { name: "Open q3-sales-summary.md" })
-  collect()
-  cleanup()
-
-  render(() => (
-    <LoftdContext value={createTestLoftd({ delayScale: 0 })}>
-      <Connectors />
-    </LoftdContext>
-  ))
-  await screen.findByRole("button", { name: "Connect HubSpot" })
   collect()
   cleanup()
 

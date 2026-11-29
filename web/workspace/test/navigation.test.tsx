@@ -52,41 +52,6 @@ function renderWith(api: AcpChannel) {
   ))
 }
 
-function taskRows(pattern: RegExp): HTMLElement[] {
-  return screen
-    .queryAllByRole("button", { name: pattern })
-    .filter((element) => !(element.getAttribute("aria-label") ?? "").startsWith("Task actions for "))
-}
-
-test("the rail opens Connectors as a center view, keeps the task active, and Escape returns focus to the row", async () => {
-  renderWith(createTestLoftd({ delayScale: 0 }).sessions)
-  const sales = await waitFor(() => {
-    const [row] = taskRows(/Q3 sales summary/)
-    if (!row) throw new Error("No Q3 task")
-    return row
-  })
-  sales.click()
-  await waitFor(() => expect(sales.getAttribute("aria-current")).toBe("page"))
-
-  const row = await screen.findByRole("button", { name: "Connectors 1/4" })
-  row.click()
-
-  const heading = await screen.findByRole("heading", { name: "Connectors" })
-  await waitFor(() => expect(document.activeElement).toBe(heading))
-  const tabs = screen.getByRole("tablist", { name: "Open in this task" })
-  await waitFor(() => expect(within(tabs).getByRole("tab", { name: "Connectors" }).getAttribute("aria-selected")).toBe("true"))
-
-  const catalog = await screen.findByRole("region", { name: "Connectors" })
-  expect(within(catalog).getByText("Find and read your documents")).toBeTruthy()
-  expect(within(catalog).getByRole("button", { name: "Connect HubSpot" })).toBeTruthy()
-  expect(within(catalog).getByText("Not turned on for your workspace")).toBeTruthy()
-
-  fireEvent.keyDown(document, { key: "Escape" })
-  await waitFor(() => expect(screen.queryByRole("heading", { name: "Connectors" })).toBeNull())
-  await waitFor(() => expect(document.activeElement).toBe(row))
-  expect(within(tabs).getByRole("tab", { name: /Q3 sales summary/ }).getAttribute("aria-selected")).toBe("true")
-})
-
 test("the footer opens Settings with one row per user agent, its state and methods, and not the gateway agents", async () => {
   const { api, sent, emit } = channel()
   renderWith(api)
@@ -128,7 +93,7 @@ test("a task that needs sign-in shows one line, and its Sign in action opens Set
   expect(within(card).getByRole("button", { name: "ChatGPT (device code)" })).toBeTruthy()
 })
 
-test("the compact drawer carries the nav row and the footer settings button", async () => {
+test("the compact drawer carries the footer settings button", async () => {
   setViewportWidth(500)
   renderWith(createTestLoftd({ delayScale: 0 }).sessions)
   window.dispatchEvent(new Event("resize"))
@@ -136,9 +101,7 @@ test("the compact drawer carries the nav row and the footer settings button", as
 
   ;(await screen.findByRole("button", { name: "Show tasks" })).click()
   const drawer = await screen.findByRole("navigation", { name: "Tasks" })
-  const row = within(drawer).getByRole("button", { name: "Connectors 1/4" })
-  expect(within(drawer).getByRole("button", { name: "Settings" })).toBeTruthy()
-  row.click()
-  expect(await screen.findByRole("heading", { name: "Connectors" })).toBeTruthy()
+  within(drawer).getByRole("button", { name: "Settings" }).click()
+  expect(await screen.findByRole("heading", { name: "Settings" })).toBeTruthy()
   expect(screen.queryByRole("navigation", { name: "Tasks" })).toBeNull()
 })

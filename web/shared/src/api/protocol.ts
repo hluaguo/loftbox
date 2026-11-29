@@ -161,22 +161,6 @@ export interface StatusApi {
   get(): Promise<WorkspaceStatus>
 }
 
-export type ConnectorState = "connected" | "available" | "connecting" | "needs-admin" | "requested"
-
-export type Connector = {
-  readonly id: string
-  readonly name: string
-  readonly description: string
-  readonly state: ConnectorState
-}
-
-export interface ConnectorsApi {
-  list(): Promise<readonly Connector[]>
-  subscribe(listener: () => void): () => void
-  connect(id: string): Promise<void>
-  requestAccess(id: string): Promise<void>
-}
-
 export interface SignInApi {
   terminal(agent: string, methodId: string): TerminalApi
 }
@@ -188,5 +172,4 @@ export interface Loftd {
   readonly terminal: TerminalApi
   readonly signIn: SignInApi
   readonly status: StatusApi
-  readonly connectors: ConnectorsApi
 }

@@ -1,5 +1,5 @@
-import type { AgentInfo, ConnectionPhase, Connector, SessionSummary, WorkspaceStatus } from "@loftbox/shared/api"
-import { useDelayedValue, useExpiries, useNow, useSubscription } from "@loftbox/shared/effects"
+import type { AgentInfo, ConnectionPhase, SessionSummary, WorkspaceStatus } from "@loftbox/shared/api"
+import { useDelayedValue, useExpiries, useNow } from "@loftbox/shared/effects"
 import { StatusDot } from "@loftbox/shared/ui/badge"
 import { cls } from "@loftbox/shared/ui/cls"
 import { Icon, Spinner } from "@loftbox/shared/ui/icon"
@@ -10,11 +10,10 @@ import { Collapsible, CollapsiblePanel, CollapsibleTrigger } from "@ui-sdk/solid
 import { Input } from "@ui-sdk/solid/input"
 import { Popover, PopoverContent, PopoverTitle, PopoverTrigger } from "@ui-sdk/solid/popover"
 import { createMemo, createSignal, For, Match, Show, Switch } from "solid-js"
-import { useLoftd } from "../loftd-context.ts"
 import { foldNeedsYou, type TaskStatus } from "../state/attention.ts"
 import { formatBytes, formatDuration, relativeTime } from "./format.ts"
 
-export type WorkspaceDestination = "settings" | "connectors"
+export type WorkspaceDestination = "settings"
 
 const SETTLE_UNDO_MS = 5000
 
@@ -267,7 +266,6 @@ export function Sidebar(props: {
   sessions: readonly SessionSummary[]
   activeId: string | null
   drafting: boolean
-  view: WorkspaceDestination | null
   status: WorkspaceStatus | null
   phase: ConnectionPhase
   statusOf: (session: SessionSummary) => TaskStatus
@@ -280,14 +278,6 @@ export function Sidebar(props: {
   onOpenView: (destination: WorkspaceDestination, opener: HTMLElement) => void
   onReconnect?: () => void
 }) {
-  const { connectors } = useLoftd()
-  const [catalog, setCatalog] = createSignal<readonly Connector[]>([])
-  const refreshCatalog = () => {
-    void connectors.list().then(setCatalog)
-  }
-  refreshCatalog()
-  useSubscription(() => connectors.subscribe(refreshCatalog))
-  const connectedCount = () => catalog().filter((connector) => connector.state === "connected").length
   const [query, setQuery] = createSignal("")
   const now = useNow(1000)
   const defaultAgent = () => props.agents.find((a) => a.default) ?? props.agents[0]
@@ -373,22 +363,6 @@ export function Sidebar(props: {
           <p class="px-2.5 pt-4 text-xs text-ink-subtle">No tasks match "{query().trim()}".</p>
         </Show>
       </div>
-      <nav aria-label="Workspace" class="flex flex-col gap-px border-t border-line px-2 pt-2">
-        <BaseButton
-          aria-current={props.view === "connectors" ? "page" : undefined}
-          onClick={(event) => props.onOpenView("connectors", event.currentTarget)}
-          class={cls(
-            "flex h-8 w-full items-center gap-2 rounded-lg px-2 text-[13px] font-medium transition-colors motion-reduce:transition-none",
-            props.view === "connectors" ? "bg-hover text-ink" : "text-ink-muted hover:bg-hover hover:text-ink",
-          )}
-        >
-          <Icon name="plug" class="text-ink-subtle" />
-          <span class="min-w-0 flex-1 truncate">Connectors</span>
-          <span class="shrink-0 text-xs text-ink-subtle tabular-nums">
-            {connectedCount()}/{catalog().length}
-          </span>
-        </BaseButton>
-      </nav>
       <WorkspaceFooter
         status={props.status}
         phase={props.phase}

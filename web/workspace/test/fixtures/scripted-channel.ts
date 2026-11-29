@@ -1,6 +1,5 @@
 import type { AvailableCommand, ContentBlock, PermissionOption, PlanEntry, SessionConfigOption, SessionUpdate, ToolCallContent } from "@agentclientprotocol/sdk"
 import type { AcpChannel, AgentInfo, ClientMessage, ConnectionPhase, ServerMessage, SessionSummary } from "@loftbox/shared/api"
-import type { ConnectorsApi } from "@loftbox/shared/api"
 import type { FakeDesktop } from "./fake-desktop.ts"
 import type { MemoryFs } from "./memory-fs.ts"
 
@@ -165,7 +164,6 @@ class Cancelled extends Error {}
 export type ScriptedChannelOptions = {
   readonly delayScale?: number
   readonly desktop?: FakeDesktop
-  readonly connectors?: ConnectorsApi
 }
 
 const SKILLS: readonly AvailableCommand[] = [
@@ -279,45 +277,8 @@ export function createScriptedChannel(fs: MemoryFs, options?: ScriptedChannelOpt
         })
         check()
       })
-    const connectors = options?.connectors
     const desktop = options?.desktop
     const specialTurn = async (): Promise<boolean> => {
-      const app = /\bsalesforce\b/i.test(prompt) ? "salesforce" : /\b(hubspot|crm|deals?)\b/i.test(prompt) ? "hubspot" : null
-      if (app && connectors) {
-        const current = (await connectors.list()).find((c) => c.id === app)
-        if (!current) return false
-        if (current.state !== "connected") {
-          await stream("agent_thought_chunk", `I need ${current.name} for this. `)
-          const cardId = `t${++seq}`
-          send({
-            sessionUpdate: "tool_call",
-            toolCallId: cardId,
-            title: `Connect ${current.name}`,
-            kind: "other",
-            status: "pending",
-            _meta: { "loftbox/card": { kind: "connect", connector: app } },
-          })
-          if (current.state === "needs-admin" || current.state === "requested") {
-            send({ sessionUpdate: "tool_call_update", toolCallId: cardId, status: "failed" })
-            await stream(
-              "agent_message_chunk",
-              `I can't reach ${current.name} from this workspace yet. Once your admin turns it on, ask me again and I'll pick up from here.\n\nIn the meantime, if you export the records to a CSV and attach it, I can work from that.`,
-            )
-            return true
-          }
-          await until(async () => (await connectors.list()).find((c) => c.id === app)?.state === "connected", (listener) => connectors.subscribe(listener))
-          send({ sessionUpdate: "tool_call_update", toolCallId: cardId, status: "completed" })
-        }
-        send({ sessionUpdate: "tool_call", toolCallId: `t${++seq}`, title: `Looking up open deals in ${current.name}`, kind: "search", status: "in_progress" })
-        const lookupId = `t${seq}`
-        await wait(900)
-        send({ sessionUpdate: "tool_call_update", toolCallId: lookupId, status: "completed", title: `Read 12 open deals in ${current.name}` })
-        await stream(
-          "agent_message_chunk",
-          "You have **12 open deals** worth **$486k**. Three need attention this week:\n\n- **Contoso renewal**: $120k, closes Dec 5, no reply in 9 days\n- **Fabrikam pilot**: $64k, waiting on their security review\n- **Northwind expansion**: $38k, proposal not sent yet\n\nWant me to draft follow-up emails for these three?",
-        )
-        return true
-      }
       if (/\bask me which\b|\bask me first\b/i.test(prompt)) {
         await stream("agent_thought_chunk", "I need to know which company before I open anything. ")
         const cardId = `t${++seq}`
