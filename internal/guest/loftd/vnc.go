@@ -2,6 +2,7 @@ package loftd
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"encoding/binary"
 	"errors"
@@ -9,6 +10,7 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"strconv"
 	"time"
 
 	"github.com/coder/websocket"
@@ -18,28 +20,82 @@ import (
 
 var errUnknownMessage = errors.New("unknown RFB client message")
 
+const rfbSecurityNone = 1
+
+type rfbVersion int
+
+const (
+	version33 rfbVersion = 3003
+	version37 rfbVersion = 3007
+	version38 rfbVersion = 3008
+)
+
+func parseRFBVersion(raw []byte) (rfbVersion, error) {
+	if len(raw) != 12 || !bytes.HasPrefix(raw, []byte("RFB ")) || raw[11] != '\n' {
+		return 0, fmt.Errorf("unreadable version %q", raw)
+	}
+	major, err := strconv.Atoi(string(raw[4:7]))
+	if err != nil {
+		return 0, fmt.Errorf("unreadable version %q: %w", raw, err)
+	}
+	minor, err := strconv.Atoi(string(raw[8:11]))
+	if err != nil {
+		return 0, fmt.Errorf("unreadable version %q: %w", raw, err)
+	}
+	version := rfbVersion(major*1000 + minor)
+	switch version {
+	case version33, version37, version38:
+		return version, nil
+	}
+	return 0, fmt.Errorf("unsupported version %q", raw)
+}
+
+func (v rfbVersion) String() string {
+	return fmt.Sprintf("RFB %03d.%03d\n", int(v)/1000, int(v)%1000)
+}
+
+func (v rfbVersion) listsSecurityTypes() bool { return v >= version37 }
+
+func (v rfbVersion) reportsSecurityResult() bool { return v >= version38 }
+
 type rfbFilter struct {
 	control bool
 	onInput func()
 }
 
 func (f rfbFilter) handshake(client *bufio.Reader, clientOut io.Writer, server *bufio.Reader, serverOut io.Writer) error {
-	version := make([]byte, 12)
-	if _, err := io.ReadFull(server, version); err != nil {
+	raw := make([]byte, 12)
+	if _, err := io.ReadFull(server, raw); err != nil {
 		return fmt.Errorf("server version: %w", err)
 	}
-	if _, err := clientOut.Write(version); err != nil {
+	serverVersion, err := parseRFBVersion(raw)
+	if err != nil {
+		return fmt.Errorf("server version: %w", err)
+	}
+	if _, err := clientOut.Write(raw); err != nil {
 		return err
 	}
-	if _, err := io.ReadFull(client, version); err != nil {
+	if _, err := io.ReadFull(client, raw); err != nil {
 		return fmt.Errorf("client version: %w", err)
 	}
-	if string(version) != "RFB 003.008\n" {
-		return fmt.Errorf("unsupported client version %q", version)
+	clientVersion, err := parseRFBVersion(raw)
+	if err != nil {
+		return fmt.Errorf("client version: %w", err)
 	}
-	if _, err := serverOut.Write(version); err != nil {
+	version := clientVersion
+	if serverVersion < clientVersion {
+		version = serverVersion
+	}
+	if _, err := serverOut.Write([]byte(version.String())); err != nil {
 		return err
 	}
+	if version.listsSecurityTypes() {
+		return handshakeSecurityTypes(client, clientOut, server, serverOut, version)
+	}
+	return handshakeSecurityType(client, clientOut, server, serverOut)
+}
+
+func handshakeSecurityTypes(client *bufio.Reader, clientOut io.Writer, server *bufio.Reader, serverOut io.Writer, version rfbVersion) error {
 	n, err := server.ReadByte()
 	if err != nil {
 		return fmt.Errorf("security types: %w", err)
@@ -58,23 +114,44 @@ func (f rfbFilter) handshake(client *bufio.Reader, clientOut io.Writer, server *
 	if err != nil {
 		return fmt.Errorf("security choice: %w", err)
 	}
-	if choice != 1 {
+	if choice != rfbSecurityNone {
 		return fmt.Errorf("security type %d: only None runs over the guest socket", choice)
 	}
 	if _, err := serverOut.Write([]byte{choice}); err != nil {
 		return err
 	}
-	result := make([]byte, 4)
-	if _, err := io.ReadFull(server, result); err != nil {
-		return fmt.Errorf("security result: %w", err)
+	if version.reportsSecurityResult() {
+		result := make([]byte, 4)
+		if _, err := io.ReadFull(server, result); err != nil {
+			return fmt.Errorf("security result: %w", err)
+		}
+		if _, err := clientOut.Write(result); err != nil {
+			return err
+		}
 	}
-	if _, err := clientOut.Write(result); err != nil {
+	return forwardClientInit(client, serverOut)
+}
+
+func handshakeSecurityType(client *bufio.Reader, clientOut io.Writer, server *bufio.Reader, serverOut io.Writer) error {
+	raw := make([]byte, 4)
+	if _, err := io.ReadFull(server, raw); err != nil {
+		return fmt.Errorf("security type: %w", err)
+	}
+	if _, err := clientOut.Write(raw); err != nil {
 		return err
 	}
-	if _, err := client.ReadByte(); err != nil {
+	if typ := binary.BigEndian.Uint32(raw); typ != rfbSecurityNone {
+		return fmt.Errorf("security type %d: only None runs over the guest socket", typ)
+	}
+	return forwardClientInit(client, serverOut)
+}
+
+func forwardClientInit(client *bufio.Reader, serverOut io.Writer) error {
+	shared, err := client.ReadByte()
+	if err != nil {
 		return fmt.Errorf("client init: %w", err)
 	}
-	_, err = serverOut.Write([]byte{1})
+	_, err = serverOut.Write([]byte{shared})
 	return err
 }
 
