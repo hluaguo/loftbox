@@ -231,13 +231,6 @@ func (s *store) session(ctx context.Context, hash, kind string, now time.Time) (
 	return sess, nil
 }
 
-func (s *store) deleteSession(ctx context.Context, hash string) error {
-	if _, err := s.db.ExecContext(ctx, `DELETE FROM sessions WHERE hash = ?`, hash); err != nil {
-		return fmt.Errorf("delete session: %w", err)
-	}
-	return nil
-}
-
 func (s *store) deleteSessions(ctx context.Context, id tenant.ID) error {
 	if _, err := s.db.ExecContext(ctx, `DELETE FROM sessions WHERE tenant = ?`, id); err != nil {
 		return fmt.Errorf("delete sessions: %w", err)
@@ -248,94 +241,81 @@ func (s *store) deleteSessions(ctx context.Context, id tenant.ID) error {
 	return nil
 }
 
-func (s *store) linkSessions(ctx context.Context, parent, child string) error {
-	if _, err := s.db.ExecContext(ctx, `INSERT OR REPLACE INTO session_links (parent, child) VALUES (?, ?)`, parent, child); err != nil {
-		return fmt.Errorf("link sessions: %w", err)
-	}
-	return nil
-}
-
-func (s *store) linkedSessions(ctx context.Context, parent string) ([]string, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT child FROM session_links WHERE parent = ?`, parent)
-	if err != nil {
-		return nil, fmt.Errorf("linked sessions: %w", err)
-	}
-	defer rows.Close()
-	var out []string
-	for rows.Next() {
-		var child string
-		if err := rows.Scan(&child); err != nil {
-			return nil, fmt.Errorf("scan linked session: %w", err)
-		}
-		out = append(out, child)
-	}
-	return out, rows.Err()
-}
-
-func (s *store) linkedSessionsParents(ctx context.Context, child string) ([]string, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT parent FROM session_links WHERE child = ?`, child)
-	if err != nil {
-		return nil, fmt.Errorf("linked parents: %w", err)
-	}
-	defer rows.Close()
-	var out []string
-	for rows.Next() {
-		var parent string
-		if err := rows.Scan(&parent); err != nil {
-			return nil, fmt.Errorf("scan linked parent: %w", err)
-		}
-		out = append(out, parent)
-	}
-	return out, rows.Err()
-}
-
-func (s *store) unlinkChild(ctx context.Context, child string) error {
-	if _, err := s.db.ExecContext(ctx, `DELETE FROM session_links WHERE child = ?`, child); err != nil {
-		return fmt.Errorf("unlink child: %w", err)
-	}
-	return nil
-}
-
-func (s *store) unlinkSessions(ctx context.Context, parent string) error {
-	if _, err := s.db.ExecContext(ctx, `DELETE FROM session_links WHERE parent = ?`, parent); err != nil {
-		return fmt.Errorf("unlink sessions: %w", err)
-	}
-	return nil
-}
-
-func (s *store) putEnterCode(ctx context.Context, hash string, id tenant.ID, sessionExpires, expires time.Time) error {
-	if _, err := s.db.ExecContext(ctx, `INSERT INTO enter_codes (hash, tenant, session_expires, expires) VALUES (?, ?, ?, ?)`,
-		hash, id, sessionExpires.Unix(), expires.Unix()); err != nil {
-		return fmt.Errorf("put enter code: %w", err)
-	}
-	return nil
-}
-
-func (s *store) redeemEnterCode(ctx context.Context, hash string, now time.Time) (tenant.ID, time.Time, error) {
+func (s *store) endBrowserSessions(ctx context.Context, hash string) error {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
-		return "", time.Time{}, fmt.Errorf("begin: %w", err)
+		return fmt.Errorf("begin logout: %w", err)
+	}
+	defer tx.Rollback()
+	parent := hash
+	err = tx.QueryRowContext(ctx, `SELECT parent FROM session_links WHERE child = ?`, hash).Scan(&parent)
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return fmt.Errorf("find portal session: %w", err)
+	}
+	for _, query := range []string{
+		`DELETE FROM enter_codes WHERE hash IN (SELECT child FROM session_links WHERE parent = ?1)`,
+		`DELETE FROM sessions WHERE hash = ?1 OR hash IN (SELECT child FROM session_links WHERE parent = ?1)`,
+		`DELETE FROM session_links WHERE parent = ?1`,
+	} {
+		if _, err := tx.ExecContext(ctx, query, parent); err != nil {
+			return fmt.Errorf("end browser sessions: %w", err)
+		}
+	}
+	if err := tx.Commit(); err != nil {
+		return fmt.Errorf("commit logout: %w", err)
+	}
+	return nil
+}
+
+func (s *store) putEnterCode(ctx context.Context, hash, parent string, id tenant.ID, sessionExpires, expires time.Time) error {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return fmt.Errorf("begin enter code: %w", err)
+	}
+	defer tx.Rollback()
+	result, err := tx.ExecContext(ctx, `INSERT INTO enter_codes (hash, tenant, session_expires, expires)
+		SELECT ?, tenant, ?, ? FROM sessions WHERE hash = ? AND tenant = ?`, hash, sessionExpires.Unix(), expires.Unix(), parent, id)
+	if err != nil {
+		return fmt.Errorf("put enter code: %w", err)
+	}
+	if n, _ := result.RowsAffected(); n == 0 {
+		return errNotFound
+	}
+	if _, err := tx.ExecContext(ctx, `INSERT INTO session_links (parent, child) VALUES (?, ?)`, parent, hash); err != nil {
+		return fmt.Errorf("link enter code: %w", err)
+	}
+	if err := tx.Commit(); err != nil {
+		return fmt.Errorf("commit enter code: %w", err)
+	}
+	return nil
+}
+
+func (s *store) redeemEnterCode(ctx context.Context, hash, workspaceHash string, now time.Time) (time.Time, error) {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return time.Time{}, fmt.Errorf("begin workspace session: %w", err)
 	}
 	defer tx.Rollback()
 	var id tenant.ID
-	var sessionExpires, expires int64
-	err = tx.QueryRowContext(ctx, `SELECT tenant, session_expires, expires FROM enter_codes WHERE hash = ?`, hash).Scan(&id, &sessionExpires, &expires)
+	var expires int64
+	err = tx.QueryRowContext(ctx, `DELETE FROM enter_codes WHERE hash = ? AND expires > ? RETURNING tenant, session_expires`, hash, now.Unix()).Scan(&id, &expires)
 	if errors.Is(err, sql.ErrNoRows) {
-		return "", time.Time{}, errNotFound
+		return time.Time{}, errNotFound
 	}
 	if err != nil {
-		return "", time.Time{}, fmt.Errorf("enter code: %w", err)
+		return time.Time{}, fmt.Errorf("consume enter code: %w", err)
 	}
-	if _, err := tx.ExecContext(ctx, `DELETE FROM enter_codes WHERE hash = ?`, hash); err != nil {
-		return "", time.Time{}, fmt.Errorf("consume enter code: %w", err)
+	if _, err := tx.ExecContext(ctx, `INSERT INTO sessions (hash, kind, tenant, role, expires) VALUES (?, ?, ?, ?, ?)`,
+		workspaceHash, kindWorkspace, id, RoleUser, expires); err != nil {
+		return time.Time{}, fmt.Errorf("create workspace session: %w", err)
+	}
+	if _, err := tx.ExecContext(ctx, `UPDATE session_links SET child = ? WHERE child = ?`, workspaceHash, hash); err != nil {
+		return time.Time{}, fmt.Errorf("link workspace session: %w", err)
 	}
 	if err := tx.Commit(); err != nil {
-		return "", time.Time{}, fmt.Errorf("commit: %w", err)
+		return time.Time{}, fmt.Errorf("commit workspace session: %w", err)
 	}
-	if expires <= now.Unix() {
-		return "", time.Time{}, errNotFound
-	}
-	return id, time.Unix(sessionExpires, 0).UTC(), nil
+	return time.Unix(expires, 0).UTC(), nil
 }
 
 func (s *store) prune(ctx context.Context, now time.Time) error {

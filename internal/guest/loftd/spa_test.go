@@ -113,6 +113,9 @@ func TestWorkspaceAppStaticServing(t *testing.T) {
 			if tc.csp && !strings.Contains(resp.Header.Get("Content-Security-Policy"), "default-src 'self'") {
 				t.Fatalf("%s: csp %q", tc.path, resp.Header.Get("Content-Security-Policy"))
 			}
+			if tc.contains == workspaceIndex && resp.Header.Get("Referrer-Policy") != "same-origin" {
+				t.Fatalf("%s: workspace forms need a same-origin referrer policy", tc.path)
+			}
 			if tc.app {
 				if resp.Header.Get("X-Content-Type-Options") != "nosniff" {
 					t.Fatalf("%s: missing nosniff", tc.path)
