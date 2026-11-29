@@ -645,6 +645,8 @@ in
               "0660"
               "-SecurityTypes"
               "None"
+              "-UseBlacklist"
+              "0"
               "-auth"
               "${run}/xauthority"
               "-geometry"

@@ -8,7 +8,7 @@
 |---|---|---|
 | `loft-setup` | root | reads `/etc/loft`, renders env files, writes `/etc/hosts`, creates workspace dirs |
 | `loftd` | `loftd` | inbound listener, workspace UI, ACP client, files, desktop and terminal WebSockets, Cua gate |
-| `loft-desktop` | `computer` | `Xvnc -nolisten tcp`, openbox, Chromium |
+| `loft-desktop` | `computer` | `Xvnc -nolisten tcp -UseBlacklist 0`, openbox, Chromium. The socket is 0660 and only `loftd` reaches it, and `-SecurityTypes None` gives the blacklist nothing to protect, so a client's repeated connections can never lock every viewer out (the failure that made Take control return 1008) |
 | `loft-computer-cua` | `computer` | `cua-computer-server` on `127.0.0.1:8000` |
 | `loft-agent-<name>.socket` → `loft-agent-<name>@.service` | `agent-<name>` | one agent process per `loftd` connection |
 | `loft-terminal.socket` → `loft-terminal@.service` | `loft` | `loftd pty` for `/terminal/ws` |
