@@ -31,6 +31,7 @@ var commands = map[string]command{
 	"rollback": {"rollback [-name prod]", "Switch a deployment to its previous generation.", runRollback},
 	"secrets":  {"secrets set <name> [-name prod]", "Write a secret to a deployment over stdin.", runSecrets},
 	"test":     {"test <go package|app>...", "Run Go package tests or an app test suite with per-step timing.", runTest},
+	"web":      {"web <workspace|portal|admin|desktop>", "Run one web app's Vite dev server against the dev host VM.", runWeb},
 }
 
 func usage() string {
