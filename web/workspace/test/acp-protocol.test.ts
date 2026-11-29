@@ -263,24 +263,29 @@ test("a listed pending permission ranks approval until the request is answered o
   const channel = new FakeChannel()
   const { workspace, dispose } = mount(channel)
   const pending = { id: "s1", agent: "loft", title: "Pricing", created: CREATED, updated: CREATED, busy: true, pendingPermission: { requestId: "p1", title: "Save notes.md" } }
+  const first = () => {
+    const [row] = workspace.state.sessions
+    if (!row) throw new Error("no session")
+    return row
+  }
 
   channel.deliver({ type: "sessions", sessions: [pending] })
   flush()
-  expect(statusOf(workspace.state, workspace.state.sessions[0]!)).toBe("approval")
-  expect(needsYouReason(workspace.state, workspace.state.sessions[0]!)).toBe("Approval needed")
+  expect(statusOf(workspace.state, first())).toBe("approval")
+  expect(needsYouReason(workspace.state, first())).toBe("Approval needed")
 
   workspace.answer("s1", "p1", "allow")
   flush()
   expect(workspace.state.sessions[0]?.pendingPermission).toBeUndefined()
-  expect(statusOf(workspace.state, workspace.state.sessions[0]!)).toBe("working")
+  expect(statusOf(workspace.state, first())).toBe("working")
 
   channel.deliver({ type: "sessions", sessions: [pending] })
   flush()
-  expect(statusOf(workspace.state, workspace.state.sessions[0]!)).toBe("approval")
+  expect(statusOf(workspace.state, first())).toBe("approval")
 
   channel.deliver({ type: "turn", id: "s1", status: "finished", stopReason: "end_turn", busy: false })
   flush()
   expect(workspace.state.sessions[0]?.pendingPermission).toBeUndefined()
-  expect(statusOf(workspace.state, workspace.state.sessions[0]!)).not.toBe("approval")
+  expect(statusOf(workspace.state, first())).not.toBe("approval")
   dispose()
 })

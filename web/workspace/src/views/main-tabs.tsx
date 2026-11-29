@@ -1,4 +1,3 @@
-import { useScrollIntoView } from "@loftbox/shared/effects"
 import { cls } from "@loftbox/shared/ui/cls"
 import { Icon } from "@loftbox/shared/ui/icon"
 import { underlineTabClass } from "@loftbox/shared/ui/tabs"
@@ -27,20 +26,18 @@ export function MainTabs(props: {
   onCite?: (cite: CiteSelection) => void
 }) {
   const [tabIds, setTabIds] = createSignal<Record<string, string>>({})
-  const [ready, setReady] = createSignal(0)
   const elements = new Map<string, HTMLElement>()
-  const selected = () => {
-    const element = elements.get(props.active)
-    return element?.isConnected === true ? element : undefined
+  const scroll = (value: string) => {
+    const element = elements.get(value)
+    if (element?.isConnected === true) element.scrollIntoView({ block: "nearest", inline: "nearest" })
   }
-  useScrollIntoView(selected, ready)
+  const scrollTo = (value: string) => queueMicrotask(() => scroll(value))
   const remember = (value: string) => (element: HTMLElement) => {
     elements.set(value, element)
     queueMicrotask(() => {
-      if (value === props.active) setReady((current) => current + 1)
       const id = element.id
-      if (id.length === 0) return
-      setTabIds((current) => (current[value] === id ? current : { ...current, [value]: id }))
+      if (id.length !== 0) setTabIds((current) => (current[value] === id ? current : { ...current, [value]: id }))
+      if (value === props.active) scroll(value)
     })
   }
   const namedBy = () => tabIds()[props.active]
@@ -49,7 +46,9 @@ export function MainTabs(props: {
       <Tabs
         value={props.active}
         onValueChange={(value) => {
-          if (typeof value === "string") props.onActive(value)
+          if (typeof value !== "string") return
+          props.onActive(value)
+          scrollTo(value)
         }}
         class="flex min-h-0 flex-1 flex-col"
       >
@@ -68,10 +67,14 @@ export function MainTabs(props: {
                     ref={remember(path)}
                     class={cls(underlineTabClass, "max-w-40 ps-3")}
                     onKeyDown={(event: KeyboardEvent) => {
-                      if (event.key === "Delete" || event.key === "Backspace") props.onClose(path)
+                      if (event.key !== "Delete" && event.key !== "Backspace") return
+                      props.onClose(path)
+                      scrollTo(props.active)
                     }}
                     onAuxClick={(event: MouseEvent) => {
-                      if (event.button === 1) props.onClose(path)
+                      if (event.button !== 1) return
+                      props.onClose(path)
+                      scrollTo(props.active)
                     }}
                   >
                     <span aria-hidden="true" class="rounded-lg bg-sunken px-1 text-[10px] font-semibold tracking-wide text-ink-muted">{fileFormat(path).tag}</span>
@@ -79,7 +82,10 @@ export function MainTabs(props: {
                   </TabsTab>
                   <BaseButton
                     aria-label={`Close ${fileName(path)}`}
-                    onClick={() => props.onClose(path)}
+                    onClick={() => {
+                      props.onClose(path)
+                      scrollTo(props.active)
+                    }}
                     class="ms-1 me-1 grid size-6 place-items-center rounded-full text-ink-muted opacity-0 transition hover:bg-hover hover:text-ink group-hover/tab:opacity-100 group-has-data-selected/tab:opacity-100 focus-visible:opacity-100 [@media(hover:none)]:opacity-100 motion-reduce:transition-none"
                   >
                     <Icon name="close" class="size-3" />

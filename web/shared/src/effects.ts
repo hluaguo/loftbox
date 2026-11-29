@@ -88,18 +88,6 @@ export function useTimeout(): (callback: () => void, ms: number) => void {
   }
 }
 
-export function useScrollIntoView(target: () => HTMLElement | undefined, track: () => unknown): void {
-  createEffect(
-    () => {
-      track()
-      return target()
-    },
-    (element) => {
-      element?.scrollIntoView({ block: "nearest", inline: "nearest" })
-    },
-  )
-}
-
 export type StickToBottom = {
   readonly pinned: () => boolean
   readonly toBottom: () => void
