@@ -7,9 +7,9 @@ import { APP_MARKS } from "../src/state/app-marks.ts"
 import { APPS } from "../src/state/apps.ts"
 import { createTestLoftd } from "./fixtures/test-loftd.ts"
 
-async function openMarketplace() {
+async function openMarketplace(loftd = createTestLoftd({ delayScale: 0 })) {
   render(() => (
-    <LoftdContext value={createTestLoftd({ delayScale: 0 })}>
+    <LoftdContext value={loftd}>
       <App />
     </LoftdContext>
   ))
@@ -106,16 +106,32 @@ test("a skill from the marketplace fills the composer", async () => {
 
 test("every control in the marketplace has its own name", async () => {
   await openMarketplace()
-  const panel = screen.getByRole("tabpanel", { name: "Marketplace" })
-  expect(createAgent().snapshot()).toContain("Add Notion")
-  const names = within(panel)
-    .getAllByRole("button")
-    .map((button) => button.getAttribute("aria-label") ?? button.textContent)
-  expect(new Set(names).size).toBe(names.length)
+  const labels = createAgent()
+    .snapshot()
+    .filter((entry) => !entry.offPage && entry.component !== "more" && entry.component !== "resizable")
+    .map((entry) => entry.label)
+  expect(labels).toContain("Add Notion")
+  expect(labels.filter((label, index) => !label || labels.indexOf(label) !== index)).toEqual([])
 })
 
 test("the catalog has unique ids and every mark belongs to an app", () => {
   const ids = APPS.map((app) => app.id)
   expect(new Set(ids).size).toBe(ids.length)
   expect(Object.keys(APP_MARKS).filter((id) => !ids.includes(id))).toEqual([])
+})
+
+test("configured connectors use the same marketplace and composer as website apps", async () => {
+  const loftd = createTestLoftd({ delayScale: 0 })
+  const status = await loftd.status.get()
+  await openMarketplace({ ...loftd, status: { get: async () => ({
+    ...status,
+    connectors: [{ name: "notion", loginUrl: "https://example.org/login" }, { name: "Warehouse" }],
+  }) } })
+  fireEvent.click(await screen.findByRole("button", { name: "Add Warehouse" }))
+  expect(await screen.findByRole("button", { name: "Remove Warehouse" })).toBeTruthy()
+  fireEvent.click(await screen.findByRole("button", { name: /^Notion/ }))
+  expect((await screen.findByRole("link", { name: "Sign in to Notion" })).getAttribute("href")).toBe("https://example.org/login")
+  expect(screen.queryByRole("button", { name: "Open desktop" })).toBeNull()
+  fireEvent.click(screen.getByRole("button", { name: "Use in a task" }))
+  await waitFor(() => expect(composer().value).toBe("Use the notion connector to "))
 })

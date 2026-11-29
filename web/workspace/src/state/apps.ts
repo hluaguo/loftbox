@@ -1,8 +1,11 @@
-export type AppCategory = "Messages and meetings" | "Files and documents" | "Planning" | "Customers and payments" | "Design and development"
+import type { WorkspaceStatus } from "@loftbox/shared/api"
+
+export type AppCategory = "Connectors" | "Messages and meetings" | "Files and documents" | "Planning" | "Customers and payments" | "Design and development"
 
 export type CatalogApp = {
   readonly id: string
   readonly name: string
+  readonly connector?: NonNullable<WorkspaceStatus["connectors"]>[number]
   readonly site: string
   readonly category: AppCategory
   readonly summary: string
@@ -10,6 +13,7 @@ export type CatalogApp = {
 }
 
 export const APP_CATEGORIES: readonly AppCategory[] = [
+  "Connectors",
   "Messages and meetings",
   "Files and documents",
   "Planning",
@@ -42,13 +46,27 @@ export const APPS: readonly CatalogApp[] = [
   { id: "miro", name: "Miro", site: "miro.com", category: "Design and development", summary: "Turn boards into notes", ideas: ["write up the notes from a board", "group the sticky notes on a board by theme"] },
 ]
 
+export function marketplaceApps(connectors: WorkspaceStatus["connectors"]): readonly CatalogApp[] {
+  if (!connectors?.length) return APPS
+  const configured = new Map(connectors.map((connector) => [connector.name, connector]))
+  const apps = APPS.map((app) => {
+    const connector = configured.get(app.id)
+    configured.delete(app.id)
+    return connector ? { ...app, connector } : app
+  })
+  for (const connector of configured.values()) {
+    apps.push({ id: connector.name, name: connector.name, site: "", category: "Connectors", summary: "Provided by your admin", ideas: [], connector })
+  }
+  return apps
+}
+
 const ADDED_KEY = "loftbox:apps:v1"
 
 export function readAddedApps(): readonly string[] {
   if (typeof localStorage === "undefined") return []
   try {
     const parsed: unknown = JSON.parse(localStorage.getItem(ADDED_KEY) ?? "[]")
-    return Array.isArray(parsed) ? APPS.filter((app) => parsed.includes(app.id)).map((app) => app.id) : []
+    return Array.isArray(parsed) ? parsed.filter((id): id is string => typeof id === "string") : []
   } catch (error) {
     void error
     return []
@@ -65,6 +83,7 @@ export function writeAddedApps(ids: readonly string[]): void {
 }
 
 export function appPrompt(app: CatalogApp, idea = ""): string {
+  if (app.connector) return `Use the ${app.connector.name} connector to ${idea}`
   return `Use ${app.name} in the desktop browser to ${idea}`
 }
 

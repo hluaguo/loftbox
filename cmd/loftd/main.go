@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"flag"
 	"fmt"
@@ -114,6 +115,7 @@ func serve(ctx context.Context, log *slog.Logger, args []string) error {
 	sessions := fs.String("sessions", "/var/lib/loft/sessions", "ACP sessions root")
 	term := fs.String("term", "/run/loft/terminal.sock", "terminal PTY unix socket")
 	vaultSock := fs.String("vault", "/run/loft/vault.sock", "vault helper unix socket")
+	connectorsFile := fs.String("connectors", "", "admin-provided stdio MCP connectors JSON")
 	self := fs.String("self", "", "path to loftd binary for computer-mcp")
 	cua := fs.String("cua", addr.Loopback(addr.CuaPort).URL(), "cua-computer-server URL")
 	socket := fs.String("vnc", "/run/loft/vnc.sock", "Xvnc unix socket")
@@ -165,22 +167,42 @@ func serve(ctx context.Context, log *slog.Logger, args []string) error {
 			kinds = append(kinds, loftd.Kind(k))
 		}
 	}
+	servers := []acp.McpServer{{
+		Name:    "computer",
+		Command: selfBin,
+		Args:    []string{"computer-mcp", "-gate", gateURL},
+		Env:     []acp.EnvVar{},
+	}}
+	var connectors []struct {
+		loftd.Connector
+		Command string
+		Args    []string
+	}
+	var available []loftd.Connector
+	if *connectorsFile != "" {
+		raw, err := os.ReadFile(*connectorsFile)
+		if err != nil {
+			return fmt.Errorf("read connectors: %w", err)
+		}
+		if err := json.Unmarshal(raw, &connectors); err != nil {
+			return fmt.Errorf("decode connectors: %w", err)
+		}
+		for _, connector := range connectors {
+			servers = append(servers, acp.McpServer{Name: connector.Name, Command: connector.Command, Args: connector.Args})
+			available = append(available, connector.Connector)
+		}
+	}
 	control := &loftd.Control{}
 	mgr, err := acp.NewManager(ctx, acp.Config{
 		Agents:       cfg.Agents.Agents,
 		DefaultAgent: cfg.Agents.DefaultAgent,
 		WorkspaceDir: *workspace,
-		McpServers: []acp.McpServer{{
-			Name:    "computer",
-			Command: selfBin,
-			Args:    []string{"computer-mcp", "-gate", gateURL},
-			Env:     []acp.EnvVar{},
-		}},
-		Sessions: sessStore,
-		Clock:    clock.Real{},
-		Log:      log,
-		OnInput:  control.Input,
-		Vault:    vault.Control{Paths: vault.DefaultPaths(), Client: vault.Client{Socket: *vaultSock}},
+		McpServers:   servers,
+		Sessions:     sessStore,
+		Clock:        clock.Real{},
+		Log:          log,
+		OnInput:      control.Input,
+		Vault:        vault.Control{Paths: vault.DefaultPaths(), Client: vault.Client{Socket: *vaultSock}},
 	})
 	if err != nil {
 		return err
@@ -192,7 +214,8 @@ func serve(ctx context.Context, log *slog.Logger, args []string) error {
 	}
 	client := httpx.Client(30 * time.Second)
 	srv, err := loftd.New(loftd.Config{
-		Tenant: cfg.Identity.Tenant,
+		Tenant:     cfg.Identity.Tenant,
+		Connectors: available,
 		Account: loftd.Account{
 			Tenant: cfg.Identity.Tenant,
 			Email:  cfg.Identity.Email,

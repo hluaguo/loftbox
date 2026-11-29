@@ -9,7 +9,7 @@ import type { JSX } from "@solidjs/web"
 import { Button as BaseButton } from "@ui-sdk/solid/button"
 import { Input } from "@ui-sdk/solid/input"
 import { createMemo, createSignal, For, onSettled, Show } from "solid-js"
-import { APP_CATEGORIES, APPS, type CatalogApp } from "../state/apps.ts"
+import { APP_CATEGORIES, type CatalogApp } from "../state/apps.ts"
 import { AppMark } from "./app-mark.tsx"
 import { fromAdmin, skillTitle } from "./tools-menu.tsx"
 
@@ -65,7 +65,7 @@ function Section(props: { title: string; children: JSX.Element }) {
   return (
     <section aria-label={props.title} class="mt-8 flex flex-col">
       <h2 class="border-b border-line pb-2 text-sm font-medium text-ink">{props.title}</h2>
-      <ul class="-mx-2 mt-2 grid grid-cols-[repeat(auto-fill,minmax(min(17rem,100%),1fr))] gap-x-4 gap-y-1">{props.children}</ul>
+      <ul class="-mx-2 mt-2 grid grid-cols-[repeat(auto-fill,minmax(min(22rem,100%),1fr))] gap-x-4 gap-y-1">{props.children}</ul>
     </section>
   )
 }
@@ -114,62 +114,77 @@ function AppDetail(props: {
           </Button>
         </div>
       </div>
-      <section aria-label="Try asking" class="mt-8 flex flex-col">
-        <h2 class="text-sm font-medium text-ink">Try asking</h2>
-        <ul class="mt-3 flex flex-col gap-1 rounded-xl border border-line p-1">
-          <For each={props.app.ideas}>
-            {(idea) => (
-              <li>
-                <BaseButton
-                  onClick={() => props.onUse(idea)}
-                  class="group/idea flex w-full items-center gap-3 rounded-lg px-3 py-2 text-start text-[13px] text-ink transition-colors hover:bg-hover motion-reduce:transition-none"
-                >
-                  <span class="min-w-0 flex-1 first-letter:uppercase">{idea}</span>
-                  <Icon name="chevronRight" class="size-3.5 text-ink-muted" />
-                </BaseButton>
-              </li>
-            )}
-          </For>
-        </ul>
-      </section>
-      <section aria-label="How it works" class="mt-8 flex flex-col">
-        <h2 class="text-sm font-medium text-ink">How it works</h2>
-        <div class="mt-3 flex flex-col divide-y divide-line rounded-xl border border-line px-4">
-          <div class="flex flex-wrap items-center gap-3 py-3">
-            <Icon name="lock" class="text-ink-muted" />
-            <div class="flex min-w-48 flex-1 flex-col gap-1">
-              <h3 class="text-[13px] text-ink">Sign in yourself</h3>
-              <p class="text-xs/5 text-ink-muted">
-                Open {props.app.site} in the desktop browser and sign in with your own account. Type your password there, not in a task.
-              </p>
+      <Show when={props.app.ideas.length > 0}>
+        <section aria-label="Try asking" class="mt-8 flex flex-col">
+          <h2 class="text-sm font-medium text-ink">Try asking</h2>
+          <ul class="mt-3 flex flex-col gap-1 rounded-xl border border-line p-1">
+            <For each={props.app.ideas}>
+              {(idea) => (
+                <li>
+                  <BaseButton
+                    onClick={() => props.onUse(idea)}
+                    class="group/idea flex w-full items-center gap-3 rounded-lg px-3 py-2 text-start text-[13px] text-ink transition-colors hover:bg-hover motion-reduce:transition-none"
+                  >
+                    <span class="min-w-0 flex-1 first-letter:uppercase">{idea}</span>
+                    <Icon name="chevronRight" class="size-3.5 text-ink-muted" />
+                  </BaseButton>
+                </li>
+              )}
+            </For>
+          </ul>
+        </section>
+      </Show>
+      <Show when={props.app.connector} fallback={
+        <section aria-label="How it works" class="mt-8 flex flex-col">
+          <h2 class="text-sm font-medium text-ink">How it works</h2>
+          <div class="mt-3 flex flex-col divide-y divide-line rounded-xl border border-line px-4">
+            <div class="flex flex-wrap items-center gap-3 py-3">
+              <Icon name="lock" class="text-ink-muted" />
+              <div class="flex min-w-48 flex-1 flex-col gap-1">
+                <h3 class="text-[13px] text-ink">Sign in yourself</h3>
+                <p class="text-xs/5 text-ink-muted">
+                  Open {props.app.site} in the desktop browser and sign in with your own account. Type your password there, not in a task.
+                </p>
+              </div>
+              <Button size="sm" onClick={() => props.onSignIn()}>
+                Open desktop
+              </Button>
             </div>
-            <Button size="sm" onClick={() => props.onSignIn()}>
-              Open desktop
-            </Button>
-          </div>
-          <div class="flex items-center gap-3 py-3">
-            <Icon name="monitor" class="text-ink-muted" />
-            <div class="flex min-w-0 flex-1 flex-col gap-1">
-              <h3 class="text-[13px] text-ink">{props.agent} works in the browser</h3>
-              <p class="text-xs/5 text-ink-muted">
-                It sees and does what your account allows on the site. You can watch or take over on the desktop at any time.
-              </p>
+            <div class="flex items-center gap-3 py-3">
+              <Icon name="monitor" class="text-ink-muted" />
+              <div class="flex min-w-0 flex-1 flex-col gap-1">
+                <h3 class="text-[13px] text-ink">{props.agent} works in the browser</h3>
+                <p class="text-xs/5 text-ink-muted">
+                  It sees and does what your account allows on the site. You can watch or take over on the desktop at any time.
+                </p>
+              </div>
+            </div>
+            <div class="flex items-center gap-3 py-3">
+              <Icon name="shield" class="text-ink-muted" />
+              <div class="flex min-w-0 flex-1 flex-col gap-1">
+                <h3 class="text-[13px] text-ink">Your admin decides which sites open</h3>
+                <p class="text-xs/5 text-ink-muted">If {props.app.site} is blocked, ask your admin to allow it.</p>
+              </div>
             </div>
           </div>
-          <div class="flex items-center gap-3 py-3">
-            <Icon name="shield" class="text-ink-muted" />
-            <div class="flex min-w-0 flex-1 flex-col gap-1">
-              <h3 class="text-[13px] text-ink">Your admin decides which sites open</h3>
-              <p class="text-xs/5 text-ink-muted">If {props.app.site} is blocked, ask your admin to allow it.</p>
-            </div>
-          </div>
-        </div>
-      </section>
+        </section>
+      }>
+        {(connector) => (
+          <section aria-label="Connector" class="mt-8 flex flex-col items-start gap-2">
+            <h2 class="text-sm font-medium text-ink">Connector</h2>
+            <p class="text-xs/5 text-ink-muted">{props.agent} can use this connector in your tasks.</p>
+            <Show when={connector().loginUrl}>{(url) => (
+              <a class="text-sm text-ink underline" href={url()} target="_blank" rel="noopener noreferrer">Sign in to {props.app.name}</a>
+            )}</Show>
+          </section>
+        )}
+      </Show>
     </div>
   )
 }
 
 export function Marketplace(props: {
+  apps: readonly CatalogApp[]
   agent: string
   commands: readonly AvailableCommand[]
   added: readonly string[]
@@ -184,13 +199,13 @@ export function Marketplace(props: {
   const rows = new Map<string, HTMLElement>()
   let root: HTMLElement | undefined
   let heading: HTMLHeadingElement | undefined
-  const open = () => APPS.find((app) => app.id === openId())
+  const open = () => props.apps.find((app) => app.id === openId())
   const needle = () => query().trim().toLowerCase()
   const has = (...fields: readonly string[]) => fields.some((field) => field.toLowerCase().includes(needle()))
   const apps = createMemo(() =>
     section() === "skills"
       ? []
-      : APPS.filter((app) => (section() !== "added" || props.added.includes(app.id)) && has(app.name, app.summary, app.category, app.site)),
+      : props.apps.filter((app) => (section() !== "added" || props.added.includes(app.id)) && has(app.name, app.summary, app.category, app.site)),
   )
   const skills = createMemo(() =>
     section() === "all" || section() === "skills" ? props.commands.filter((command) => has(skillTitle(command.name), command.description)) : [],
