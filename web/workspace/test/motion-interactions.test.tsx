@@ -377,6 +377,7 @@ test("copying pops the check icon in without losing the name that announces it",
       </LoftdContext>
     </ClipboardContext>
   ))
+  await screen.findByRole("heading", { name: "Q3 sales summary" })
   fireEvent.click(await screen.findByRole("button", { name: "Copy" }))
   const fileCopied = await screen.findByRole("button", { name: "Copied" })
   expect(classes(fileCopied)).toContain("ui-icon-pop")

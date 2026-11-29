@@ -3,7 +3,9 @@ import { cleanup, fireEvent, render, screen, waitFor, within } from "@solidjs/te
 import { expect, test } from "vitest"
 import { App } from "../src/app.tsx"
 import { LoftdContext } from "../src/loftd-context.ts"
+import { workspaceStorageKey } from "../src/state/storage.ts"
 import { reportDesktopControl } from "./fixtures/desktop-viewer.ts"
+import { TEST_TENANT } from "./fixtures/fake-status.ts"
 import { createTestLoftd } from "./fixtures/test-loftd.ts"
 import { setViewportWidth } from "./viewport.ts"
 
@@ -305,8 +307,10 @@ test("taking control of the desktop shows a hand-back bar above the composer", a
   ;(await openableTask(/Q3 sales summary/)).click()
   await screen.findByRole("button", { name: "Open q3-sales-summary.md" })
   screen.getByRole("button", { name: "Show desktop and files" }).click()
-  screen.getByRole("button", { name: "Take control" }).click()
-  reportDesktopControl("held")
+  ;(await screen.findByRole("button", { name: "Take control" })).click()
+  const frame = (await screen.findByTitle("Workspace desktop")) as HTMLIFrameElement
+  await waitFor(() => expect(frame.getAttribute("src")).toContain("control=1"))
+  reportDesktopControl("held", frame)
   const bar = await screen.findByRole("region", { name: "Desktop control" })
   within(bar).getByRole("button", { name: "Hand back" }).click()
   await waitFor(() => expect(screen.queryByRole("region", { name: "Desktop control" })).toBeNull())
@@ -331,7 +335,9 @@ test("an agent can hand the desktop to the user to sign in, and continues after 
   screen.getByRole("button", { name: "Send" }).click()
   const card = await screen.findByRole("region", { name: "Your turn on the desktop" })
   within(card).getByRole("button", { name: "Take control" }).click()
-  reportDesktopControl("held")
+  const frame = (await screen.findByTitle("Workspace desktop")) as HTMLIFrameElement
+  await waitFor(() => expect(frame.getAttribute("src")).toContain("control=1"))
+  reportDesktopControl("held", frame)
   expect(await screen.findByRole("button", { name: "Hand back to Loft" })).toBeTruthy()
   expect(within(card).getByText("You're using the desktop")).toBeTruthy()
   within(await screen.findByRole("region", { name: "Desktop control" })).getByRole("button", { name: "Hand back" }).click()
@@ -368,7 +374,7 @@ test("settling a task offers an Undo in the row, and filed work comes back with 
   expect(rows(/Competitor pricing/)).toHaveLength(1)
   expect(screen.queryByRole("button", { name: "Settled (1)" })).toBeNull()
   cleanup()
-  localStorage.setItem("loftbox:settled:v1", JSON.stringify({ "s-pricing": true }))
+  localStorage.setItem(workspaceStorageKey("loftbox:settled:v1", TEST_TENANT), JSON.stringify({ "s-pricing": true }))
   renderApp()
   ;(await screen.findByRole("button", { name: "Settled (1)" })).click()
   ;(await waitFor(() => task(/Competitor pricing/))).click()
@@ -385,6 +391,7 @@ test("a composed draft survives a remount", async () => {
   renderApp(loftd)
   await screen.findByRole("heading", { name: "What should we work on?" })
   await type("Compare the two pricing pages before Friday")
+  await waitFor(() => expect(localStorage.getItem(workspaceStorageKey("loftbox:drafts:v1", TEST_TENANT))).toContain("Compare the two pricing pages before Friday"))
   cleanup()
   renderApp(loftd)
   await waitFor(() => expect(composer().value).toBe("Compare the two pricing pages before Friday"))
@@ -404,6 +411,7 @@ test("structured questions run end to end and keep a recap of the answer", async
   const option = within(card).getByRole("radio", { name: /Contoso/ })
   fireEvent.click(option)
   await waitFor(() => expect(option.getAttribute("aria-checked")).toBe("true"))
+  await waitFor(() => expect((within(card).getByRole("button", { name: "Send answer" }) as HTMLButtonElement).disabled).toBe(false))
   fireEvent.click(within(card).getByRole("button", { name: "Send answer" }))
   const recap = await screen.findByRole("region", { name: "Answered question from Loft" })
   expect(within(recap).getByText("Contoso")).toBeTruthy()

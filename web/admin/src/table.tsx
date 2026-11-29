@@ -1,4 +1,5 @@
 import { cls } from "@loftbox/shared/ui/cls"
+import { Button } from "@ui-sdk/solid/button"
 import type { JSX } from "@solidjs/web"
 import { For, Show } from "solid-js"
 
@@ -21,7 +22,7 @@ export function DataTable<T>(props: {
 }) {
   const open = (row: T) => props.onOpen?.(row)
   return (
-    <div class="overflow-hidden rounded-xl border border-line bg-surface">
+    <div class="min-w-0 max-w-full overflow-x-auto rounded-xl border border-line bg-surface">
       <table aria-label={props.label} class="w-full border-collapse">
         <thead>
           <tr class="border-b border-line">
@@ -62,7 +63,7 @@ export function DataTable<T>(props: {
                       )}
                     >
                       <Show when={index() === 0 && props.onOpen !== undefined} fallback={column.cell(row)}>
-                        <button
+                        <Button
                           type="button"
                           aria-label={props.openLabel?.(row)}
                           onClick={(event) => {
@@ -72,7 +73,7 @@ export function DataTable<T>(props: {
                           class="max-w-full truncate rounded text-start font-medium text-ink hover:underline"
                         >
                           {column.cell(row)}
-                        </button>
+                        </Button>
                       </Show>
                     </td>
                   )}

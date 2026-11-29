@@ -1,6 +1,6 @@
 # Roadmap
 
-Loftbox has the foundations of an isolated, persistent AI workspace: agents, files, a desktop, a terminal, app discovery and admin governance. The next direction is to make it a personal AI coworker that completes recurring work, connects to the user's existing tools and keeps the context and results of that work.
+Loftbox has the foundations of an isolated, persistent AI workspace: agents, files, a desktop, a terminal, app discovery and admin governance. These proposals extend the private AI workplace described in the [product strategy](../product-rules/STRATEGY.md), helping employees repeat useful work and keep its context and results. The strategy’s deployment and validation milestones take precedence over this feature ranking.
 
 This directory contains proposals, in priority order, not promises of dates or descriptions of shipped behaviour. [PRODUCT.md](../../PRODUCT.md) remains the source of truth for what exists. Each proposal answers the [feature gate](../product-rules/PRINCIPLES.md#1-serve-real-work-pursue-excellence) and records the first useful release, boundaries and acceptance criteria. Resolve its remaining design decisions and update the product and design rules when implementing it.
 

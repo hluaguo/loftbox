@@ -214,6 +214,7 @@ func serve(ctx context.Context, log *slog.Logger, args []string) error {
 		Clock:   clock.Real{},
 	}
 	client := httpx.Client(30 * time.Second)
+	desktop := &loftd.Desktop{Socket: *socket, Control: control, Clock: clock.Real{}}
 	srv, err := loftd.New(loftd.Config{
 		Tenant:     cfg.Identity.Tenant,
 		Connectors: available,
@@ -231,7 +232,7 @@ func serve(ctx context.Context, log *slog.Logger, args []string) error {
 		ACP:         mgr,
 		Terminal:    termHandler,
 		WorkspaceUI: loftd.WorkspaceUI(),
-		Desktop:     &loftd.Desktop{Socket: *socket, Control: control, Clock: clock.Real{}},
+		Desktop:     desktop,
 		Viewer:      loftd.Viewer(),
 		Disk:        loftd.StatfsDisk{Path: *state},
 		Client:      client,
@@ -248,6 +249,7 @@ func serve(ctx context.Context, log *slog.Logger, args []string) error {
 		}
 		defer root.Close()
 		gate.WakeDir = root
+		desktop.WakeDir = root
 	}
 	mainLn, err := bind(ctx, *listen)
 	if err != nil {

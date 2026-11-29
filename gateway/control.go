@@ -42,6 +42,10 @@ func (g *Gateway) require(min role, h http.HandlerFunc) http.HandlerFunc {
 			httpx.Error(w, http.StatusUnauthorized, "control token required")
 			return
 		}
+		if min == roleAdmin && r.Method != http.MethodGet {
+			g.policyMu.Lock()
+			defer g.policyMu.Unlock()
+		}
 		h(w, r)
 	}
 }
@@ -132,6 +136,7 @@ func (g *Gateway) putEgress(w http.ResponseWriter, r *http.Request) {
 		httpx.Error(w, http.StatusBadRequest, err.Error())
 		return
 	}
+	p = p.unique()
 	if err := g.store.PutSetting(r.Context(), settingEgress, p, false); err != nil {
 		httpx.Error(w, http.StatusInternalServerError, "save failed")
 		return
@@ -280,6 +285,9 @@ func (g *Gateway) patchKey(w http.ResponseWriter, r *http.Request) {
 		}
 		for _, id := range *p.AllowedModels {
 			if m, ok := catalog[id]; !ok || m.Cost == nil {
+				if slices.Contains(k.AllowedModels, id) {
+					continue
+				}
 				httpx.Error(w, http.StatusBadRequest, "model "+id+" is not served with a price")
 				return
 			}
@@ -298,6 +306,9 @@ func (g *Gateway) patchKey(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 			if _, ok := prices[t]; !ok {
+				if slices.Contains(k.AllowedHostedTools, t) {
+					continue
+				}
 				httpx.Error(w, http.StatusBadRequest, "hosted tool "+string(t)+" requires a price before it can be allowed")
 				return
 			}
@@ -328,14 +339,11 @@ func (g *Gateway) patchKey(w http.ResponseWriter, r *http.Request) {
 	if p.Disabled != nil {
 		k.Disabled = *p.Disabled
 	}
-	if p.ResetSpend {
-		k.SpentUSD = 0
-	}
-	if err := g.store.UpdateKey(r.Context(), k); err != nil {
+	if err := g.store.UpdateKey(r.Context(), k, p.ResetSpend); err != nil {
 		httpx.Error(w, http.StatusInternalServerError, "save failed")
 		return
 	}
-	httpx.WriteJSON(w, http.StatusOK, k)
+	g.getKey(w, r)
 }
 
 func (g *Gateway) deleteKey(w http.ResponseWriter, r *http.Request) {
@@ -443,7 +451,13 @@ func (g *Gateway) putPrice(w http.ResponseWriter, r *http.Request) {
 }
 
 func (g *Gateway) deletePrice(w http.ResponseWriter, r *http.Request) {
-	if err := g.store.DeletePrice(r.Context(), r.PathValue("model")); err != nil {
+	base, err := g.baseCatalog()
+	if err != nil {
+		httpx.Error(w, http.StatusInternalServerError, "catalog unavailable")
+		return
+	}
+	id := r.PathValue("model")
+	if err := g.store.DeletePrice(r.Context(), id, base[id].Cost == nil); err != nil {
 		httpx.Error(w, http.StatusInternalServerError, "delete failed")
 		return
 	}
@@ -509,7 +523,7 @@ func (g *Gateway) deleteHostedTool(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	delete(prices, tool)
-	if err := g.store.PutSetting(r.Context(), settingToolPrices, prices, false); err != nil {
+	if err := g.store.DeleteHostedToolPrice(r.Context(), tool, prices); err != nil {
 		httpx.Error(w, http.StatusInternalServerError, "save failed")
 		return
 	}
@@ -522,6 +536,12 @@ func (g *Gateway) getDefaults(w http.ResponseWriter, r *http.Request) {
 		httpx.Error(w, http.StatusInternalServerError, "settings unavailable")
 		return
 	}
+	prices, err := g.toolPrices(r.Context())
+	if err != nil {
+		httpx.Error(w, http.StatusInternalServerError, "hosted tool prices unavailable")
+		return
+	}
+	d.AllowedHostedTools = entitledTools(d.AllowedHostedTools, prices)
 	httpx.WriteJSON(w, http.StatusOK, d)
 }
 
@@ -540,11 +560,23 @@ func (g *Gateway) putDefaults(w http.ResponseWriter, r *http.Request) {
 		httpx.Error(w, http.StatusInternalServerError, "hosted tool prices unavailable")
 		return
 	}
+	previous, err := g.defaults(r.Context())
+	if err != nil {
+		httpx.Error(w, http.StatusInternalServerError, "settings unavailable")
+		return
+	}
 	for _, tool := range d.AllowedHostedTools {
 		if _, ok := prices[tool]; !ok {
+			if slices.Contains(previous.AllowedHostedTools, tool) {
+				continue
+			}
 			httpx.Error(w, http.StatusBadRequest, "hosted tool "+string(tool)+" requires a price before it can be allowed")
 			return
 		}
+	}
+	d.AllowedHostedTools = entitledTools(d.AllowedHostedTools, prices)
+	if d.Models == nil {
+		d.Models = []string{}
 	}
 	if err := g.store.PutSetting(r.Context(), settingDefaults, d, false); err != nil {
 		httpx.Error(w, http.StatusInternalServerError, "save failed")

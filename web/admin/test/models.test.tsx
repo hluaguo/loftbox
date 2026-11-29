@@ -191,6 +191,75 @@ test("every hosted tool is listed with a price or No price, and the first price 
   expect(within(defaults).getAllByText("No price").length).toBe(gatewayHostedTools.length - 2)
 })
 
+test("an unpriced model requires explicit input, output and cache rates before it can be entitled", async () => {
+  const state = freshState()
+  state.models = [gatewayModel({ cost: undefined })]
+  const server = modelsServer(state)
+  render(() => <App api={server.api} />)
+  const table = await screen.findByRole("table", { name: "Models" })
+  within(table).getByRole("button", { name: "Set price for claude-sonnet-4" }).click()
+  const sheet = await screen.findByRole("dialog", { name: "claude-sonnet-4" })
+  expect(within(sheet).getByRole("checkbox", { name: "acme may use claude-sonnet-4" }).getAttribute("aria-checked")).toBe("false")
+  const save = within(sheet).getByRole("button", { name: "Save price" }) as HTMLButtonElement
+  expect(save.disabled).toBe(true)
+  const input = within(sheet).getByRole("textbox", { name: "Input rate" })
+  fireEvent.input(input, { target: { value: "0.075" } })
+  await waitFor(() => expect((input as HTMLInputElement).value).toBe("0.075"))
+  expect(save.disabled).toBe(true)
+  expect(server.calls.some((call) => call.method === "PUT")).toBe(false)
+  for (const [name, value] of [["Output rate", "1.25"], ["Cache read rate", "0.005"], ["Cache write rate", "0"]] as const) {
+    fireEvent.input(within(sheet).getByRole("textbox", { name }), { target: { value } })
+  }
+  await waitFor(() => expect(save.disabled).toBe(false))
+  save.click()
+  await waitFor(() => expect(state.models[0]?.cost).toEqual({ input: 0.075, output: 1.25, cacheRead: 0.005, cacheWrite: 0 }))
+  expect(await within(sheet).findByRole("button", { name: "Base cache read rate, $0.005" })).toBeTruthy()
+})
+
+test("editing a tier cache rate preserves the base rates and other tiers", async () => {
+  const state = freshState()
+  const cost = {
+    input: 0.1,
+    output: 0.5,
+    cacheRead: 0.01,
+    cacheWrite: 0.125,
+    tiers: [
+      { inputTokensAbove: 100_000, input: 0.5, output: 2.5, cacheRead: 0.05, cacheWrite: 0.625 },
+      { inputTokensAbove: 200_000, input: 1, output: 5, cacheRead: 0.1, cacheWrite: 1.25 },
+    ],
+  }
+  state.models = [gatewayModel({ cost })]
+  const server = modelsServer(state)
+  render(() => <App api={server.api} />)
+  await screen.findByRole("table", { name: "Models" })
+  screen.getByRole("button", { name: "Open claude-sonnet-4" }).click()
+  const sheet = await screen.findByRole("dialog", { name: "claude-sonnet-4" })
+  const label = "Above 100,000 prompt tokens cache read rate"
+  within(sheet).getByRole("button", { name: `${label}, $0.05` }).click()
+  const input = await within(sheet).findByRole("textbox", { name: label })
+  fireEvent.input(input, { target: { value: "0.045" } })
+  await waitFor(() => expect((input as HTMLInputElement).value).toBe("0.045"))
+  fireEvent.keyDown(input, { key: "Enter" })
+  await waitFor(() => expect(state.models[0]?.cost).toEqual({ ...cost, tiers: cost.tiers.map((tier) => tier.inputTokensAbove === 100_000 ? { ...tier, cacheRead: 0.045 } : tier) }))
+  expect(await within(sheet).findByRole("button", { name: `${label}, $0.045` })).toBeTruthy()
+})
+
+test("a priced hosted tool has default and existing-tenant entitlement controls", async () => {
+  const state = freshState()
+  state.defaults.allowedHostedTools = []
+  state.keys = [gatewayKey({ allowedHostedTools: [] })]
+  const server = modelsServer(state)
+  render(() => <App api={server.api} />)
+  await screen.findByRole("table", { name: "Models" })
+  screen.getByRole("button", { name: "Manage Web search permissions" }).click()
+  const sheet = await screen.findByRole("dialog", { name: "Web search" })
+  within(sheet).getByRole("checkbox", { name: "Allow Web search by default" }).click()
+  within(sheet).getByRole("checkbox", { name: "acme may use Web search" }).click()
+  await waitFor(() => expect(state.defaults.allowedHostedTools).toEqual(["web_search"]))
+  await waitFor(() => expect(state.keys[0]?.allowedHostedTools).toEqual(["web_search"]))
+  await waitFor(() => expect(within(sheet).getByRole("checkbox", { name: "acme may use Web search" }).getAttribute("aria-checked")).toBe("true"))
+})
+
 test("the defaults section saves the budget and a hosted tool price", async () => {
   const state = freshState()
   const server = modelsServer(state)
@@ -338,7 +407,7 @@ test("a model with a built-in price keeps its row at the price the gateway repor
     expect(server.calls.some((call) => call.method === "DELETE" && call.url === "/api/admin/gateway/prices/claude-sonnet-4")).toBe(true)
   })
   await waitFor(() => expect(within(table).getByText("$2.5")).toBeTruthy())
-  expect(within(table).getByRole("button", { name: "Remove the price for claude-sonnet-4" })).toBeTruthy()
+  expect(await within(table).findByRole("button", { name: "Remove the price for claude-sonnet-4" })).toBeTruthy()
   expect(screen.getByRole("button", { name: "Open claude-sonnet-4" })).toBeTruthy()
   expect(screen.queryByText("Remove the price for claude-sonnet-4?")).toBeNull()
 })

@@ -606,8 +606,19 @@ func TestWSLifecycleBusyReplayAndOnInput(t *testing.T) {
 		t.Fatalf("expected session on attach, got %+v", m)
 	}
 	var updates []string
-	for range 3 {
+	var turns []string
+	for range 6 {
 		u := readWS(t, c2)
+		if u["type"] == "replay.done" {
+			break
+		}
+		if u["replay"] != true {
+			t.Fatalf("expected replay marker, got %+v", u)
+		}
+		if u["type"] == "turn" {
+			turns = append(turns, u["status"].(string))
+			continue
+		}
 		if u["type"] != "update" {
 			t.Fatalf("expected update replay, got %+v", u)
 		}
@@ -617,6 +628,9 @@ func TestWSLifecycleBusyReplayAndOnInput(t *testing.T) {
 	expected := []string{"user_message_chunk", "agent_message_chunk", "usage_update"}
 	if !slices.Equal(updates, expected) {
 		t.Fatalf("unexpected replay sequence %v, want %v", updates, expected)
+	}
+	if !slices.Equal(turns, []string{"started", "finished"}) {
+		t.Fatalf("unexpected replay turn boundaries %v", turns)
 	}
 	if inputCount.Load() != beforeInput {
 		t.Fatal("session.attach should not trigger OnInput")
@@ -670,9 +684,9 @@ func TestPermissionMultiTabAndDetachedHold(t *testing.T) {
 	<-permStarted
 
 	readUntilPerm := func(c *websocket.Conn) string {
-		for range 5 {
+		for range 15 {
 			m := readWS(t, c)
-			if m["type"] == "permission" {
+			if m["type"] == "permission" && m["replay"] != true {
 				return m["requestId"].(string)
 			}
 		}
@@ -688,7 +702,7 @@ func TestPermissionMultiTabAndDetachedHold(t *testing.T) {
 	writeWS(t, c2, map[string]any{"type": "permission", "id": sid, "requestId": req1, "optionId": "allow"})
 	for range 5 {
 		m := readWS(t, c2)
-		if m["type"] == "turn" && m["status"] == "finished" {
+		if m["type"] == "turn" && m["status"] == "finished" && m["replay"] != true {
 			break
 		}
 	}
@@ -711,7 +725,7 @@ func TestPermissionMultiTabAndDetachedHold(t *testing.T) {
 	writeWS(t, c3, map[string]any{"type": "permission", "id": sid, "requestId": req3, "optionId": "deny"})
 	for range 5 {
 		m := readWS(t, c3)
-		if m["type"] == "turn" && m["status"] == "finished" {
+		if m["type"] == "turn" && m["status"] == "finished" && m["replay"] != true {
 			break
 		}
 	}

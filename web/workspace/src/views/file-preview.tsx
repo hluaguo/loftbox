@@ -1,4 +1,5 @@
-import { useSubscription, useTimeout } from "@loftbox/shared/effects"
+import { HttpError } from "@loftbox/shared/api"
+import { useSubscription, useTimeout, useTrackedEffect } from "@loftbox/shared/effects"
 import { Button, IconButton } from "@loftbox/shared/ui/button"
 import { cls } from "@loftbox/shared/ui/cls"
 import { EmptyState } from "@loftbox/shared/ui/empty-state"
@@ -7,7 +8,7 @@ import { useClipboard } from "@loftbox/shared/ui/clipboard"
 import { ErrorNotice } from "@loftbox/shared/ui/error-notice"
 import { Icon, Spinner } from "@loftbox/shared/ui/icon"
 import { Segmented } from "@loftbox/shared/ui/segmented"
-import { createSignal, For, Match, Show, Switch } from "solid-js"
+import { createMemo, createSignal, For, Match, Show, Switch } from "solid-js"
 import { useLoftd } from "../loftd-context.ts"
 import { fileFormat, fileName } from "./format.ts"
 import { RichText } from "./rich-text.tsx"
@@ -24,6 +25,9 @@ type PendingCite = { readonly left: number; readonly top: number; readonly excer
 const TEXT = new Set(["txt", "json", "log", "yaml", "yml", "xml", "ts", "js", "py", "sh"])
 const IMAGE = new Set(["png", "jpg", "jpeg", "gif", "webp", "svg"])
 const EXCERPT_LIMIT = 400
+const TABLE_MAX_ROWS = 501
+const TABLE_MAX_COLUMNS = 100
+const TABLE_MAX_CELLS = 10_000
 
 export function previewKind(path: string): PreviewKind {
   const ext = path.split(".").at(-1)?.toLowerCase() ?? ""
@@ -36,28 +40,56 @@ export function previewKind(path: string): PreviewKind {
   return "none"
 }
 
-export function parseTable(source: string, separator = ","): string[][] {
+function tableRows(source: string, separator: string, rowLimit = Infinity, columnLimit = Infinity, cellLimit = Infinity) {
   const rows: string[][] = []
-  for (const line of source.split(/\r?\n/)) {
-    if (!line.trim()) continue
-    const cells: string[] = []
-    let cell = ""
-    let quoted = false
-    for (let i = 0; i < line.length; i += 1) {
-      const char = line[i]
-      if (quoted && char === '"' && line[i + 1] === '"') {
-        cell += '"'
-        i += 1
-      } else if (char === '"') quoted = !quoted
-      else if (char === separator && !quoted) {
-        cells.push(cell)
-        cell = ""
-      } else cell += char
-    }
-    cells.push(cell)
-    rows.push(cells)
+  let cells: string[] = []
+  let cell = ""
+  let quoted = false
+  let meaningful = false
+  let count = 0
+  let truncated = false
+  const finishCell = () => {
+    if (cells.length < columnLimit && count < cellLimit) {
+      cells.push(cell)
+      count += 1
+    } else truncated = true
+    cell = ""
   }
-  return rows
+  const finishRow = () => {
+    if (meaningful || cell.trim().length > 0) {
+      finishCell()
+      rows.push(cells)
+    }
+    cells = []
+    cell = ""
+    meaningful = false
+  }
+  for (let i = 0; i < source.length; i += 1) {
+    if (rows.length >= rowLimit || count >= cellLimit) {
+      truncated = true
+      break
+    }
+    const char = source[i]
+    if (quoted && char === '"' && source[i + 1] === '"') {
+      cell += '"'
+      i += 1
+    } else if (char === '"' && (quoted || cell.length === 0)) {
+      quoted = !quoted
+      meaningful = true
+    } else if (char === separator && !quoted) {
+      finishCell()
+      meaningful = true
+    } else if ((char === "\n" || char === "\r") && !quoted) {
+      if (char === "\r" && source[i + 1] === "\n") i += 1
+      finishRow()
+    } else cell += char
+  }
+  if (rows.length < rowLimit) finishRow()
+  return { rows, truncated }
+}
+
+export function parseTable(source: string, separator = ","): string[][] {
+  return tableRows(source, separator).rows
 }
 
 function excerptOf(source: string): string {
@@ -72,7 +104,7 @@ function Table(props: {
   onSelect: () => void
   onScroll: () => void
 }) {
-  const rows = () => parseTable(props.source, props.separator)
+  const table = createMemo(() => tableRows(props.source, props.separator, TABLE_MAX_ROWS, TABLE_MAX_COLUMNS, TABLE_MAX_CELLS))
   return (
     <div
       ref={props.setBody}
@@ -84,19 +116,22 @@ function Table(props: {
       <table class="w-full border-collapse text-[13px]">
         <thead>
           <tr>
-            <For each={rows()[0] ?? []}>{(cell) => <th class="border-b border-edge px-3 py-2 text-start font-medium text-ink">{cell}</th>}</For>
+            <For each={table().rows[0] ?? []}>{(cell) => <th class="border-b border-edge px-3 py-2 text-start font-medium text-ink">{cell}</th>}</For>
           </tr>
         </thead>
         <tbody>
-          <For each={rows().slice(1)}>
+          <For each={table().rows.slice(1)}>
             {(row) => (
               <tr class="border-b border-line">
-                <For each={row}>{(cell) => <td class="px-3 py-2 text-ink-muted tabular-nums">{cell}</td>}</For>
+                <For each={row}>{(cell) => <td class="px-3 py-2 text-ink-muted tabular-nums whitespace-pre-wrap">{cell}</td>}</For>
               </tr>
             )}
           </For>
         </tbody>
       </table>
+      <Show when={table().truncated}>
+        <p class="mt-3 text-xs text-ink-muted">Showing part of this table. Download the file for the complete table.</p>
+      </Show>
     </div>
   )
 }
@@ -112,8 +147,9 @@ function PreviewPanel(props: PreviewProps) {
   const clipboard = useClipboard()
   const { files } = useLoftd()
   const [text, setText] = createSignal<string | null>(null)
-  const [failed, setFailed] = createSignal(false)
+  const [failure, setFailure] = createSignal<string | null>(null)
   const [frame, setFrame] = createSignal<FrameState>("loading")
+  const [frameUrl, setFrameUrl] = createSignal<string | null>(null)
   const [view, setView] = createSignal<MarkdownView>("rendered")
   const [fullscreen, setFullscreen] = createSignal(false)
   const [copied, setCopied] = createSignal(false)
@@ -127,29 +163,59 @@ function PreviewPanel(props: PreviewProps) {
   const readable = () => kind() === "markdown" || kind() === "table" || kind() === "text"
   const previewable = () => kind() === "page" || kind() === "image" || kind() === "pdf" || kind() === "markdown"
   const name = () => fileName(props.path)
+  let generation = 0
+
+  const fail = (error: unknown) => {
+    setFailure(error instanceof HttpError && error.status === 413
+      ? "This file is too large to preview. Download it instead."
+      : "Download it instead, or ask the agent to save it again.")
+    setText(null)
+    setFrameUrl(null)
+    setFrame("unavailable")
+    setCiteAt(null)
+  }
 
   const load = () => {
-    if (!readable()) return
-    files.read(props.path).then(
-      (source) => {
-        setText(source)
-        setFailed(false)
-        return source
-      },
-      () => {
-        setFailed(true)
-        return undefined
-      },
-    )
+    const token = ++generation
+    setFailure(null)
+    if (readable()) {
+      void files.read(props.path).then(
+        (source) => {
+          if (token !== generation) return undefined
+          setText(source)
+          setCiteAt(null)
+          return source
+        },
+        (error: unknown) => { if (token === generation) fail(error) },
+      )
+    } else {
+      setFrameUrl(null)
+      setFrame("loading")
+      void files.preview(props.path, token).then(
+        (url) => {
+          if (token === generation) setFrameUrl(url)
+          return url
+        },
+        (error: unknown) => { if (token === generation) fail(error) },
+      )
+    }
   }
 
   useSubscription(() => {
-    load()
-    return files.subscribe(load)
+    if (kind() === "none") return () => undefined
+    const index = props.path.lastIndexOf("/")
+    const unsubscribe = files.subscribe(load, index < 0 ? "" : props.path.slice(0, index))
+    return () => {
+      generation += 1
+      unsubscribe()
+    }
   })
+  useTrackedEffect(kind, (next) => { if (next !== "none") load() })
 
   const copy = () => {
-    clipboard.writeText(text() ?? "").then(
+    const source = text()
+    if (source === null || failure() !== null) return
+    clipboard.writeText(source).then(
       () => {
         setCopyFailed(false)
         setCopied(true)
@@ -192,7 +258,8 @@ function PreviewPanel(props: PreviewProps) {
     hideCite()
   }
 
-  const loadHandlers = { onLoad: () => setFrame("ready"), onError: () => setFrame("unavailable") }
+  const loaded = (url: string) => { if (frameUrl() === url) setFrame("ready") }
+  const unavailable = (url: string) => { if (frameUrl() === url) fail(undefined) }
 
   return (
     <div
@@ -229,6 +296,7 @@ function PreviewPanel(props: PreviewProps) {
             size="sm"
             icon={copied() ? "check" : copyFailed() ? "alert" : "copy"}
             label={copied() ? "Copied" : copyFailed() ? "Couldn't copy" : "Copy"}
+            disabled={text() === null || failure() !== null}
             class={copied() ? "ui-icon-pop" : undefined}
             onClick={copy}
           />
@@ -254,8 +322,8 @@ function PreviewPanel(props: PreviewProps) {
         </a>
       </div>
       <Switch>
-        <Match when={failed()}>
-          <ErrorNotice class="m-4" message="Couldn't open this file" description="Download it instead, or ask the agent to save it again." />
+        <Match when={failure()}>
+          <ErrorNotice class="m-4" message="Couldn't open this file" description={failure()} actions={<Button size="sm" variant="ghost" onClick={load}>Retry</Button>} />
         </Match>
         <Match when={kind() === "none"}>
           <EmptyState icon="file" title={`${format().kind} files can't be previewed here`}>
@@ -263,47 +331,37 @@ function PreviewPanel(props: PreviewProps) {
           </EmptyState>
         </Match>
         <Match when={kind() === "image"}>
-          <Show
-            when={frame() === "unavailable"}
-            fallback={
-              <div class="relative grid min-h-0 flex-1 place-items-center overflow-auto bg-sunken p-4">
-                <Show when={frame() === "loading"}>
-                  <Spinner class="absolute text-ink-subtle" label={`Opening ${name()}`} />
-                </Show>
-                <img
-                  src={files.downloadUrl(props.path)}
-                  alt={name()}
-                  {...loadHandlers}
-                  class={cls("max-h-full max-w-full object-contain", frame() !== "ready" && "invisible")}
-                />
-              </div>
-            }
-          >
-            <ErrorNotice class="m-4" message="Couldn't open this file" description="Download it instead, or ask the agent to save it again." />
-          </Show>
+          <div class="relative grid min-h-0 flex-1 place-items-center overflow-auto bg-sunken p-4">
+            <Show when={frame() === "loading"}>
+              <Spinner class="absolute text-ink-subtle" label={`Opening ${name()}`} />
+            </Show>
+            <Show when={frameUrl()} keyed>
+              {(url) => (
+                <img src={url} alt={name()} onLoad={() => loaded(url)} onError={() => unavailable(url)} class={cls("max-h-full max-w-full object-contain", frame() !== "ready" && "invisible")} />
+              )}
+            </Show>
+          </div>
         </Match>
         <Match when={kind() === "pdf" || kind() === "page"}>
-          <Show
-            when={frame() === "unavailable"}
-            fallback={
-              <div class="relative flex min-h-0 flex-1 flex-col">
-                <Show when={frame() === "loading"}>
-                  <div class="absolute inset-0 grid place-items-center">
-                    <Spinner class="text-ink-subtle" label={`Opening ${name()}`} />
-                  </div>
-                </Show>
+          <div class="relative flex min-h-0 flex-1 flex-col">
+            <Show when={frame() === "loading"}>
+              <div class="absolute inset-0 grid place-items-center">
+                <Spinner class="text-ink-subtle" label={`Opening ${name()}`} />
+              </div>
+            </Show>
+            <Show when={frameUrl()} keyed>
+              {(url) => (
                 <iframe
                   title={`Preview of ${name()}`}
                   sandbox={kind() === "page" ? "allow-scripts" : undefined}
-                  src={files.downloadUrl(props.path)}
-                  {...loadHandlers}
+                  src={url}
+                  onLoad={() => loaded(url)}
+                  onError={() => unavailable(url)}
                   class={cls("min-h-0 flex-1 border-0", kind() === "page" ? "bg-surface" : "bg-sunken", frame() !== "ready" && "invisible")}
                 />
-              </div>
-            }
-          >
-            <ErrorNotice class="m-4" message="Couldn't open this file" description="Download it instead, or ask the agent to save it again." />
-          </Show>
+              )}
+            </Show>
+          </div>
         </Match>
         <Match when={text() === null}>
           <div class="grid flex-1 place-items-center">
@@ -346,8 +404,8 @@ function PreviewPanel(props: PreviewProps) {
           </div>
         </Match>
       </Switch>
-      <Show when={kind() === "page" && frame() !== "unavailable"}>
-        <p class="border-t border-line px-3 py-1 text-xs text-ink-subtle">Shown in a sandbox: the page can't reach your workspace or sign-ins.</p>
+      <Show when={kind() === "page" && failure() === null}>
+        <p class="border-t border-line px-3 py-1 text-xs text-ink-muted">Shown in a sandbox: the page can't reach your workspace or sign-ins.</p>
       </Show>
       <Show when={citeAt()}>
         {(at) => (

@@ -186,6 +186,7 @@ type pendingElicitation struct {
 	prompt        ElicitationPrompt
 	elicitationID string
 	answered      bool
+	accepted      bool
 	ch            chan string
 	once          sync.Once
 }
@@ -273,6 +274,12 @@ func (m *Manager) ResolveElicitation(requestID, action string) error {
 	}
 	if ok {
 		pe.answered = true
+		pe.accepted = action == "accept"
+		if pe.accepted {
+			msg := elicitationMsg(pe.prompt)
+			msg.Accepted = true
+			m.broadcastAllLocked(msg)
+		}
 	}
 	m.mu.Unlock()
 	if !ok {
@@ -308,8 +315,10 @@ func (m *Manager) dropElicitationLocked(reqID string, pe *pendingElicitation) {
 func (m *Manager) pendingElicitationsLocked() []wsServerMsg {
 	out := make([]wsServerMsg, 0, len(m.elicitations))
 	for _, pe := range m.elicitations {
-		if !pe.answered {
-			out = append(out, elicitationMsg(pe.prompt))
+		if !pe.answered || pe.accepted {
+			msg := elicitationMsg(pe.prompt)
+			msg.Accepted = pe.accepted
+			out = append(out, msg)
 		}
 	}
 	return out
@@ -319,6 +328,14 @@ func elicitationMsg(p ElicitationPrompt) wsServerMsg {
 	return wsServerMsg{Type: "elicitation", Agent: p.Agent, RequestID: p.RequestID, Message: p.Message, URL: p.URL}
 }
 
+func (m *Manager) clearSignInElicitationsLocked(agentName string) {
+	for requestID, pe := range m.elicitations {
+		if pe.prompt.Agent == agentName {
+			m.dropElicitationLocked(requestID, pe)
+		}
+	}
+}
+
 func (m *Manager) authenticateAsync(sub *wsSubscriber, agentName, methodID string) {
 	if agentName == "" {
 		agentName = m.cfg.DefaultAgent
@@ -326,13 +343,24 @@ func (m *Manager) authenticateAsync(sub *wsSubscriber, agentName, methodID strin
 	go func() {
 		method, err := m.Authenticate(m.ctx, agentName, methodID)
 		if err != nil {
-			sub.enqueue(wsServerMsg{Type: "error", Agent: agentName, Message: err.Error()})
+			m.mu.Lock()
+			if method != "" {
+				m.clearSignInElicitationsLocked(agentName)
+				for client := range m.clients {
+					if client != sub {
+						client.enqueue(wsServerMsg{Type: "authenticated", Agent: agentName, MethodID: method, OK: boolPtr(false)})
+					}
+				}
+			}
+			sub.enqueue(wsServerMsg{Type: "error", Agent: agentName, Operation: "authenticate", Message: err.Error()})
+			m.mu.Unlock()
 			return
 		}
 		ok := m.verifySignIn(m.ctx, agentName)
 		agents := m.Agents()
 		m.mu.Lock()
 		defer m.mu.Unlock()
+		m.clearSignInElicitationsLocked(agentName)
 		m.broadcastAllLocked(wsServerMsg{Type: "authenticated", Agent: agentName, MethodID: method, OK: boolPtr(ok)})
 		m.broadcastAllLocked(wsServerMsg{Type: "agents", DefaultAgent: m.cfg.DefaultAgent, Agents: agents})
 	}()

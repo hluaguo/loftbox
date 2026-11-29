@@ -142,7 +142,8 @@ export function QuestionCard(props: {
   data: QuestionCardData
   agent: string
   status: ToolCall["status"]
-  onSubmit: (answer: string) => void
+  canSubmit?: boolean
+  onSubmit: (answer: string) => unknown
 }) {
   const [step, setStep] = createSignal(0)
   const [answers, setAnswers] = createSignal<readonly string[]>([])
@@ -150,12 +151,11 @@ export function QuestionCard(props: {
   const [freeText, setFreeText] = createSignal(false)
   const [minimized, setMinimized] = createSignal(false)
   const [submittedAnswer, setSubmittedAnswer] = createSignal<string | null>(null)
-  const [skipped, setSkipped] = createSignal(false)
   let minimizeControl: HTMLButtonElement | undefined
   const questions = () => props.data.questions
   const total = () => questions().length
   const current = (): QuestionSpec | undefined => questions()[step()]
-  const settled = () => props.status === "completed" || submittedAnswer() !== null || skipped()
+  const settled = () => props.status === "completed" || submittedAnswer() !== null
   const chosen = (): string | undefined => answers()[step()]
   const withAnswer = (answer: string): readonly string[] => {
     const next = [...answers()]
@@ -167,10 +167,11 @@ export function QuestionCard(props: {
     setTyped("")
   }
   const settle = (finalAnswers: readonly string[]) => {
+    if (props.canSubmit === false) return
     const text = answerText(questions(), finalAnswers)
+    if (props.onSubmit(text) === false) return
     setAnswers(finalAnswers)
     setSubmittedAnswer(text)
-    props.onSubmit(text)
   }
   const advance = () => {
     if (step() < total() - 1) setStep(step() + 1)
@@ -185,10 +186,7 @@ export function QuestionCard(props: {
     setAnswers(skippedAnswers)
     clearTyping()
     if (step() < total() - 1) setStep(step() + 1)
-    else {
-      setSkipped(true)
-      settle(skippedAnswers)
-    }
+    else settle(skippedAnswers)
   }
   const pickTyped = () => {
     const value = typed().trim()
@@ -358,13 +356,16 @@ export function QuestionCard(props: {
                 Back
               </Button>
             </Show>
-            <Button size="sm" variant="ghost" class="ms-auto" onClick={skip}>
+            <Button size="sm" variant="ghost" class="ms-auto" disabled={step() === total() - 1 && props.canSubmit === false} onClick={skip}>
               Skip
             </Button>
-            <Button size="sm" variant="primary" disabled={!chosen()} onClick={advance}>
+            <Button size="sm" variant="primary" disabled={!chosen() || (step() === total() - 1 && props.canSubmit === false)} onClick={advance}>
               {step() < total() - 1 ? "Next" : "Send answer"}
             </Button>
           </div>
+          <Show when={props.canSubmit === false && step() === total() - 1}>
+            <p class="text-xs text-ink-muted">Answer when the current turn has ended.</p>
+          </Show>
         </section>
       </div>
     </Show>

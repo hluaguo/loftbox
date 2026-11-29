@@ -126,6 +126,7 @@ test("a file's Copied and Couldn't copy are announced, and the first paint is si
   await screen.findByRole("status")
   expectPolite()
   expect(announced()).toEqual([])
+  await screen.findByRole("heading", { name: "Q3 sales summary" })
   fireEvent.click(await screen.findByRole("button", { name: "Copy" }))
   await waitFor(() => expect(announced()).toEqual(["Copied."]))
   clipboard.refuse(new Error("blocked"))

@@ -1,16 +1,17 @@
 import { InlineAmount, InlineRemove, InlineText } from "../edit.tsx"
-import { budget, spend, tenantLabel, tokens } from "../format.ts"
+import { budget, rate, spend, tenantLabel, tokens } from "../format.ts"
 import { gatewayHostedTools, hostedToolLabel } from "../hosted-tools.ts"
-import type { AdminApi, GatewayDefaults, GatewayKey, GatewayModel, HostedToolPrices, ModelPrice, TenantRow } from "../http.ts"
+import type { AdminApi, GatewayDefaults, GatewayKey, GatewayModel, HostedToolPrices, KeyPatch, ModelPrice, PriceRates, TenantRow } from "../http.ts"
+import { NewPrice, PriceSchedule } from "../model-rates.tsx"
+import { mutationQueue } from "../mutations.ts"
 import { Empty, LoadFailure, Page, RowError } from "../page.tsx"
 import { DataTable, TableSkeleton, type Column } from "../table.tsx"
 import { Icon } from "@loftbox/shared/ui/icon"
+import { Button } from "@loftbox/shared/ui/button"
 import { Checkbox, CheckboxIndicator } from "@ui-sdk/solid/checkbox"
 import { Drawer, DrawerBackdrop, DrawerClose, DrawerContent, DrawerTitle } from "@ui-sdk/solid/drawer"
 import type { JSX } from "@solidjs/web"
-import { createSignal, For, Show, untrack } from "solid-js"
-
-const emptyPrice: ModelPrice = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 }
+import { createSignal, createStore, For, reconcile, Show, untrack } from "solid-js"
 
 function Fact(props: { label: string; children: JSX.Element }) {
   return (
@@ -21,23 +22,52 @@ function Fact(props: { label: string; children: JSX.Element }) {
   )
 }
 
-function priceOf(model: GatewayModel, field: keyof ModelPrice): number | null {
-  return model.cost ? model.cost[field] : null
+function changedList(values: readonly string[], value: string, enabled: boolean): string[] {
+  return enabled ? [...new Set([...values, value])] : values.filter((candidate) => candidate !== value)
 }
 
-function allows(key: GatewayKey, model: GatewayModel): boolean {
-  return key.allowedModels.includes(model.id)
+function EntitlementToggle(props: { label: string; checked: boolean; disabled?: boolean; onChange: (checked: boolean) => Promise<void> }) {
+  const [pending, setPending] = createSignal(false)
+  const change = async (checked: boolean) => {
+    if (pending()) return
+    setPending(true)
+    try {
+      await props.onChange(checked)
+    } finally {
+      setPending(false)
+    }
+  }
+  return (
+    <Checkbox
+      aria-label={props.label}
+      checked={props.checked}
+      disabled={props.disabled || pending()}
+      onCheckedChange={(checked) => void change(checked === true)}
+      class="grid size-4 shrink-0 place-items-center rounded border border-line-strong bg-surface text-accent-ink data-checked:border-accent data-checked:bg-accent-soft data-disabled:opacity-50"
+    >
+      <CheckboxIndicator><Icon name="check" class="size-3" /></CheckboxIndicator>
+    </Checkbox>
+  )
 }
 
 export function ModelsPage(props: { api: AdminApi }) {
   const api = untrack(() => props.api)
-  const [models, setModels] = createSignal<readonly GatewayModel[] | null>(null)
+  const enqueue = mutationQueue()
+  const [records, setRecords] = createStore<{ models: GatewayModel[] | null; keys: GatewayKey[] }>({ models: null, keys: [] })
+  const models = () => records.models
+  const keys = () => records.keys
+  const setModels = (value: GatewayModel[]) => setRecords((current) => {
+    if (current.models) reconcile(value, "id")(current.models)
+    else current.models = value
+  })
+  const setKeys = (value: GatewayKey[]) => setRecords((current) => { reconcile(value, "tenant")(current.keys) })
   const [defaults, setDefaults] = createSignal<GatewayDefaults | null>(null)
   const [prices, setPrices] = createSignal<HostedToolPrices>({})
-  const [keys, setKeys] = createSignal<readonly GatewayKey[]>([])
   const [tenants, setTenants] = createSignal<readonly TenantRow[]>([])
   const [loadError, setLoadError] = createSignal(false)
   const [openId, setOpenId] = createSignal<string | null>(null)
+  const [openTool, setOpenTool] = createSignal<string | null>(null)
+  const [defaultError, setDefaultError] = createSignal<string | null>(null)
   const [sheetError, setSheetError] = createSignal<{ readonly tenant: string; readonly message: string } | null>(null)
 
   const load = async () => {
@@ -76,77 +106,127 @@ export function ModelsPage(props: { api: AdminApi }) {
 
   const close = () => {
     setOpenId(null)
+    setOpenTool(null)
     setSheetError(null)
+    setDefaultError(null)
   }
 
   const openModel = (model: GatewayModel) => {
-    setSheetError(null)
+    close()
     setOpenId(model.id)
   }
 
   const replaceModel = (saved: GatewayModel) => {
-    setModels((current) => current?.map((model) => (model.id === saved.id ? saved : model)) ?? null)
+    setRecords((current) => {
+      const model = current.models?.find((candidate) => candidate.id === saved.id)
+      if (model) reconcile(saved)(model)
+    })
   }
 
-  const saveBudget = async (value: number) => {
+  const currentModel = (id: string) => {
+    const model = models()?.find((candidate) => candidate.id === id)
+    if (!model) throw new Error("model unavailable")
+    return model
+  }
+
+  const pricedTools = (candidates: readonly string[]) => candidates.filter((tool) => prices()[tool] !== undefined)
+  const pricedModels = (ids: readonly string[]) => ids.filter((id) => models()?.some((model) => model.id === id && model.cost))
+
+  const saveDefaults = (change: (current: GatewayDefaults) => GatewayDefaults) => enqueue(() => untrack(async () => {
     const current = defaults()
     if (!current) throw new Error("defaults unavailable")
-    setDefaults(await api.saveGatewayDefaults({ ...current, budgetUsd: value }))
-  }
+    const next = change(current)
+    if (next.allowedHostedTools) next.allowedHostedTools = pricedTools(next.allowedHostedTools)
+    setDefaults(await api.saveGatewayDefaults(next))
+  }))
 
-  const saveTool = async (tool: string, value: number) => {
-    const saved = await api.saveHostedTool(tool, value)
-    setPrices((current) => ({ ...current, [saved.tool]: saved.priceUsd }))
-  }
+  const saveBudget = (value: number) => saveDefaults((current) => ({ ...current, budgetUsd: value }))
 
-  const savePrice = async (model: GatewayModel, field: keyof ModelPrice, value: number) => {
-    const saved = await api.saveModel({ ...model, cost: { ...(model.cost ?? emptyPrice), [field]: value } })
-    replaceModel(saved)
-  }
-
-  const saveLabel = async (model: GatewayModel, field: { name?: string; description?: string }) => {
-    const saved = await api.saveModel({ ...model, ...field })
-    replaceModel(saved)
-  }
-
-  const removePrice = async (model: GatewayModel) => {
-    await api.deletePrice(model.id)
-    setModels(await api.gatewayModels())
-  }
-
-  const removeTool = async (tool: string) => {
-    await api.deleteHostedTool(tool)
-    setPrices(await api.hostedTools())
-  }
-
-  const replaceKey = (saved: GatewayKey) => {
-    setKeys((current) => current.map((key) => (key.tenant === saved.tenant ? saved : key)))
-  }
-
-  const toggleEntitlement = async (key: GatewayKey, model: GatewayModel, allowed: boolean) => {
-    setSheetError(null)
-    const next = allowed ? [...key.allowedModels, model.id] : key.allowedModels.filter((id) => id !== model.id)
+  const toggleDefault = async (kind: "models" | "allowedHostedTools", id: string, checked: boolean) => {
+    setDefaultError(null)
     try {
-      replaceKey(await api.patchKey(key.tenant, { allowedModels: next }))
+      await saveDefaults((current) => {
+        const filter = kind === "models" ? pricedModels : pricedTools
+        if (checked && filter([id]).length === 0) throw new Error("price unavailable")
+        return { ...current, [kind]: changedList(current[kind] ?? [], id, checked) }
+      })
     } catch {
-      setSheetError({ tenant: key.tenant, message: `Couldn't change the models for ${tenantName(key.tenant)}.` })
+      setDefaultError("Couldn't change the default entitlement.")
     }
   }
 
-  const saveKeyBudget = async (key: GatewayKey, value: number) => {
-    setSheetError(null)
-    replaceKey(await api.patchKey(key.tenant, { budgetUsd: value }))
+  const saveTool = (tool: string, value: number) => enqueue(async () => {
+    const saved = await api.saveHostedTool(tool, value)
+    setDefaults(await api.gatewayDefaults())
+    setPrices((current) => ({ ...current, [saved.tool]: saved.priceUsd }))
+  })
+
+  const savePrice = (id: string, field: keyof PriceRates, value: number, threshold?: number) => enqueue(() => untrack(async () => {
+    const model = currentModel(id)
+    if (!model.cost) throw new Error("model has no price")
+    if (threshold !== undefined && !model.cost.tiers?.some((tier) => tier.inputTokensAbove === threshold)) throw new Error("price tier unavailable")
+    const cost = threshold === undefined
+      ? { ...model.cost, [field]: value }
+      : { ...model.cost, tiers: model.cost.tiers?.map((tier) => tier.inputTokensAbove === threshold ? { ...tier, [field]: value } : tier) }
+    replaceModel(await api.saveModel({ ...model, cost }))
+  }))
+
+  const setPrice = (id: string, cost: ModelPrice) => enqueue(() => untrack(async () => {
+    const model = currentModel(id)
+    if (model.cost) throw new Error("model already priced")
+    replaceModel(await api.saveModel({ ...model, cost }))
+  }))
+
+  const saveLabel = (id: string, field: { name?: string; description?: string }) => enqueue(() => untrack(async () => {
+    const model = currentModel(id)
+    if (!model.cost) throw new Error("model has no price")
+    replaceModel(await api.saveModel({ ...model, ...field }))
+  }))
+
+  const removePrice = (id: string) => enqueue(async () => {
+    await api.deletePrice(id)
+    const [modelList, nextDefaults, nextKeys] = await Promise.all([api.gatewayModels(), api.gatewayDefaults(), api.keys()])
+    setDefaults(nextDefaults)
+    setKeys(nextKeys)
+    setModels(modelList)
+  })
+
+  const removeTool = (tool: string) => enqueue(async () => {
+    await api.deleteHostedTool(tool)
+    const [toolPrices, nextDefaults, nextKeys] = await Promise.all([api.hostedTools(), api.gatewayDefaults(), api.keys()])
+    setDefaults(nextDefaults)
+    setKeys(nextKeys)
+    setPrices(toolPrices)
+  })
+
+  const replaceKey = (saved: GatewayKey) => {
+    setRecords((current) => {
+      const key = current.keys.find((candidate) => candidate.tenant === saved.tenant)
+      if (key) reconcile(saved)(key)
+    })
   }
 
-  const saveKeyHourly = async (key: GatewayKey, value: number) => {
+  const toggleEntitlement = async (tenant: string, kind: "allowedModels" | "allowedHostedTools", id: string, allowed: boolean) => {
     setSheetError(null)
-    replaceKey(await api.patchKey(key.tenant, { hourlyLimitUsd: value }))
+    try {
+      await enqueue(() => untrack(async () => {
+        const key = keys().find((candidate) => candidate.tenant === tenant)
+        if (!key) throw new Error("key unavailable")
+        const filter = kind === "allowedModels" ? pricedModels : pricedTools
+        if (allowed && filter([id]).length === 0) throw new Error("price unavailable")
+        const next = changedList(filter(key[kind] ?? []), id, allowed)
+        replaceKey(await api.patchKey(tenant, { [kind]: next }))
+      }))
+    } catch {
+      const subject = kind === "allowedModels" ? "models" : "hosted tools"
+      setSheetError({ tenant, message: `Couldn't change the ${subject} for ${tenantName(tenant)}.` })
+    }
   }
 
-  const saveKeyRpm = async (key: GatewayKey, value: number) => {
+  const saveKey = (tenant: string, patch: KeyPatch) => enqueue(async () => {
     setSheetError(null)
-    replaceKey(await api.patchKey(key.tenant, { rpm: value }))
-  }
+    replaceKey(await api.patchKey(tenant, patch))
+  })
 
   const columns: readonly Column<GatewayModel>[] = [
     { key: "model", header: "Model", cell: (model) => model.id },
@@ -154,28 +234,32 @@ export function ModelsPage(props: { api: AdminApi }) {
       key: "name",
       header: "Name",
       cell: (model) => (
-        <InlineText
-          label={`Name for ${model.id}`}
-          value={model.name ?? ""}
-          placeholder="Uses the id"
-          maxLength={60}
-          errorLabel="Couldn't save the name."
-          onSave={(value) => saveLabel(model, { name: value })}
-        />
+        <Show when={model.cost} fallback={<span class="text-ink-muted">{model.name ?? "Uses the id"}</span>}>
+          <InlineText
+            label={`Name for ${model.id}`}
+            value={model.name ?? ""}
+            placeholder="Uses the id"
+            maxLength={60}
+            errorLabel="Couldn't save the name."
+            onSave={(value) => saveLabel(model.id, { name: value })}
+          />
+        </Show>
       ),
     },
     {
       key: "description",
       header: "Description",
       cell: (model) => (
-        <InlineText
-          label={`Description for ${model.id}`}
-          value={model.description ?? ""}
-          placeholder="No description"
-          maxLength={200}
-          errorLabel="Couldn't save the description."
-          onSave={(value) => saveLabel(model, { description: value })}
-        />
+        <Show when={model.cost} fallback={<span class="text-ink-muted">{model.description ?? "No description"}</span>}>
+          <InlineText
+            label={`Description for ${model.id}`}
+            value={model.description ?? ""}
+            placeholder="No description"
+            maxLength={200}
+            errorLabel="Couldn't save the description."
+            onSave={(value) => saveLabel(model.id, { description: value })}
+          />
+        </Show>
       ),
     },
     { key: "provider", header: "Provider", cell: (model) => <span class="text-ink-muted">{model.provider}</span> },
@@ -190,15 +274,16 @@ export function ModelsPage(props: { api: AdminApi }) {
       header: "Input /M",
       align: "end",
       cell: (model) => (
-        <InlineAmount
-          label={`Input price for ${model.id}`}
-          value={priceOf(model, "input")}
-          unset="No price"
-          format={budget}
-          errorLabel="Couldn't save the price."
-          align="end"
-          onSave={(value) => savePrice(model, "input", value)}
-        />
+        <Show when={model.cost} fallback={<Button size="xs" variant="ghost" aria-label={`Set price for ${model.id}`} onClick={() => openModel(model)}>Set price</Button>}>
+          {(cost) => <InlineAmount
+            label={`Input price for ${model.id}`}
+            value={cost().input}
+            format={rate}
+            errorLabel="Couldn't save the price."
+            align="end"
+            onSave={(value) => savePrice(model.id, "input", value)}
+          />}
+        </Show>
       ),
     },
     {
@@ -206,15 +291,16 @@ export function ModelsPage(props: { api: AdminApi }) {
       header: "Output /M",
       align: "end",
       cell: (model) => (
-        <InlineAmount
-          label={`Output price for ${model.id}`}
-          value={priceOf(model, "output")}
-          unset="No price"
-          format={budget}
-          errorLabel="Couldn't save the price."
-          align="end"
-          onSave={(value) => savePrice(model, "output", value)}
-        />
+        <Show when={model.cost} fallback={<span class="text-ink-subtle">No price</span>}>
+          {(cost) => <InlineAmount
+            label={`Output price for ${model.id}`}
+            value={cost().output}
+            format={rate}
+            errorLabel="Couldn't save the price."
+            align="end"
+            onSave={(value) => savePrice(model.id, "output", value)}
+          />}
+        </Show>
       ),
     },
     {
@@ -222,12 +308,12 @@ export function ModelsPage(props: { api: AdminApi }) {
       header: "",
       align: "end",
       cell: (model) => (
-        <Show when={model.cost !== undefined}>
+        <Show when={model.cost}>
           <InlineRemove
             label={`Remove the price for ${model.id}`}
             question={`Remove the price for ${model.id}?`}
             errorLabel={`Couldn't remove the price for ${model.id}.`}
-            onRemove={() => removePrice(model)}
+            onRemove={() => removePrice(model.id)}
           />
         </Show>
       ),
@@ -260,7 +346,7 @@ export function ModelsPage(props: { api: AdminApi }) {
                       label={`Price of ${hostedToolLabel(tool)}`}
                       value={prices()[tool] ?? null}
                       unset="No price"
-                      format={budget}
+                      format={rate}
                       errorLabel={`Couldn't save the price of ${hostedToolLabel(tool)}.`}
                       size="sm"
                       onSave={(value) => saveTool(tool, value)}
@@ -273,6 +359,9 @@ export function ModelsPage(props: { api: AdminApi }) {
                         onRemove={() => removeTool(tool)}
                       />
                     </Show>
+                    <Button size="xs" variant="ghost" aria-label={`Manage ${hostedToolLabel(tool)} permissions`} onClick={() => { close(); setOpenTool(tool) }}>
+                      Permissions
+                    </Button>
                   </div>
                 </Fact>
               )}
@@ -297,7 +386,7 @@ export function ModelsPage(props: { api: AdminApi }) {
 
       <Drawer
         side="end"
-        open={selected() !== null}
+        open={selected() !== null || openTool() !== null}
         onOpenChange={(open) => {
           if (!open) close()
         }}
@@ -323,8 +412,25 @@ export function ModelsPage(props: { api: AdminApi }) {
                   </DrawerClose>
                 </div>
                 <div class="flex min-h-0 flex-1 flex-col gap-6 overflow-y-auto px-5 py-4">
+                  <section aria-label="Pricing" class="flex flex-col gap-3">
+                    <h3 class="text-sm font-medium text-ink">Pricing</h3>
+                    <Show when={model().cost} fallback={<NewPrice onSave={(cost) => setPrice(model().id, cost)} />}>
+                      {(cost) => <PriceSchedule cost={cost()} onRate={(field, value, threshold) => savePrice(model().id, field, value, threshold)} />}
+                    </Show>
+                  </section>
                   <section aria-label={`Tenants entitled to ${model().id}`} class="flex flex-col gap-3">
                     <h3 class="text-sm font-medium text-ink">Tenants</h3>
+                    <div class="flex items-center gap-2 text-xs text-ink-muted">
+                      <EntitlementToggle
+                        label={`Allow ${model().id} by default`}
+                        checked={!!model().cost && (defaults()?.models?.includes(model().id) ?? false)}
+                        disabled={!model().cost}
+                        onChange={(checked) => toggleDefault("models", model().id, checked)}
+                      />
+                      Allow by default for new tenants
+                    </div>
+                    <Show when={!model().cost}><p class="text-xs text-ink-subtle">Set a complete price before allowing this model.</p></Show>
+                    <Show when={defaultError()}>{(message) => <RowError message={message()} />}</Show>
                     <Show
                       when={keys().length > 0}
                       fallback={<p class="text-xs text-ink-subtle">No tenant has a key yet.</p>}
@@ -334,16 +440,12 @@ export function ModelsPage(props: { api: AdminApi }) {
                           {(key) => (
                             <li class="flex flex-col gap-2 bg-surface px-3 py-2.5">
                               <div class="flex items-center gap-2">
-                                <Checkbox
-                                  aria-label={`${tenantName(key.tenant)} may use ${model().id}`}
-                                  checked={allows(key, model())}
-                                  onCheckedChange={(checked) => void toggleEntitlement(key, model(), checked === true)}
-                                  class="grid size-4 shrink-0 place-items-center rounded border border-line-strong bg-surface text-accent-ink data-checked:border-accent data-checked:bg-accent-soft"
-                                >
-                                  <CheckboxIndicator>
-                                    <Icon name="check" class="size-3" />
-                                  </CheckboxIndicator>
-                                </Checkbox>
+                                <EntitlementToggle
+                                  label={`${tenantName(key.tenant)} may use ${model().id}`}
+                                  checked={!!model().cost && (key.allowedModels?.includes(model().id) ?? false)}
+                                  disabled={!model().cost}
+                                  onChange={(checked) => toggleEntitlement(key.tenant, "allowedModels", model().id, checked)}
+                                />
                                 <span class="min-w-0 flex-1 truncate text-[13px] font-medium text-ink">
                                   {tenantName(key.tenant)}
                                 </span>
@@ -356,7 +458,7 @@ export function ModelsPage(props: { api: AdminApi }) {
                                     value={key.budgetUsd}
                                     format={budget}
                                     errorLabel={`Couldn't save the budget for ${tenantName(key.tenant)}.`}
-                                    onSave={(value) => saveKeyBudget(key, value)}
+                                    onSave={(value) => saveKey(key.tenant, { budgetUsd: value })}
                                   />
                                   budget
                                 </span>
@@ -366,7 +468,7 @@ export function ModelsPage(props: { api: AdminApi }) {
                                     value={key.hourlyLimitUsd}
                                     format={budget}
                                     errorLabel={`Couldn't save the hourly limit for ${tenantName(key.tenant)}.`}
-                                    onSave={(value) => saveKeyHourly(key, value)}
+                                    onSave={(value) => saveKey(key.tenant, { hourlyLimitUsd: value })}
                                   />
                                   hourly
                                 </span>
@@ -377,7 +479,7 @@ export function ModelsPage(props: { api: AdminApi }) {
                                     min={1}
                                     format={(value) => String(value)}
                                     errorLabel={`Couldn't save the requests per minute for ${tenantName(key.tenant)}.`}
-                                    onSave={(value) => saveKeyRpm(key, value)}
+                                    onSave={(value) => saveKey(key.tenant, { rpm: value })}
                                   />
                                   rpm
                                 </span>
@@ -396,6 +498,54 @@ export function ModelsPage(props: { api: AdminApi }) {
                     </Show>
                   </section>
                 </div>
+              </>
+            )}
+          </Show>
+          <Show when={openTool()}>
+            {(tool) => (
+              <>
+                <div class="flex items-start gap-3 border-b border-line px-5 py-4">
+                  <div class="min-w-0 flex-1">
+                    <DrawerTitle class="text-base font-semibold text-ink">{hostedToolLabel(tool())}</DrawerTitle>
+                    <div class="text-xs text-ink-subtle">Hosted tool permissions</div>
+                  </div>
+                  <DrawerClose aria-label={`Close ${hostedToolLabel(tool())}`} class="ui-button-frame ui-btn-ghost inline-flex size-8 shrink-0 items-center justify-center rounded-lg">
+                    <Icon name="close" />
+                  </DrawerClose>
+                </div>
+                <section aria-label={`${hostedToolLabel(tool())} permissions`} class="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto px-5 py-4">
+                  <Show when={prices()[tool()] === undefined}><p class="text-xs text-ink-subtle">Set a price before allowing this hosted tool.</p></Show>
+                  <div class="flex items-center gap-2 text-xs text-ink-muted">
+                    <EntitlementToggle
+                      label={`Allow ${hostedToolLabel(tool())} by default`}
+                      checked={prices()[tool()] !== undefined && (defaults()?.allowedHostedTools?.includes(tool()) ?? false)}
+                      disabled={prices()[tool()] === undefined}
+                      onChange={(checked) => toggleDefault("allowedHostedTools", tool(), checked)}
+                    />
+                    Allow by default for new tenants
+                  </div>
+                  <Show when={defaultError()}>{(message) => <RowError message={message()} />}</Show>
+                  <Show when={keys().length > 0} fallback={<p class="text-xs text-ink-subtle">No tenant has a key yet.</p>}>
+                    <ul class="flex flex-col gap-px overflow-hidden rounded-xl border border-line bg-line">
+                    <For each={keys()}>
+                      {(key) => (
+                        <li class="flex flex-col gap-2 bg-surface px-3 py-2.5">
+                          <div class="flex items-center gap-2 text-[13px] font-medium text-ink">
+                            <EntitlementToggle
+                              label={`${tenantName(key.tenant)} may use ${hostedToolLabel(tool())}`}
+                              checked={prices()[tool()] !== undefined && (key.allowedHostedTools?.includes(tool()) ?? false)}
+                              disabled={prices()[tool()] === undefined}
+                              onChange={(checked) => toggleEntitlement(key.tenant, "allowedHostedTools", tool(), checked)}
+                            />
+                            {tenantName(key.tenant)}
+                          </div>
+                          <Show when={sheetError()?.tenant === key.tenant}><RowError message={sheetError()?.message ?? ""} /></Show>
+                        </li>
+                      )}
+                    </For>
+                    </ul>
+                  </Show>
+                </section>
               </>
             )}
           </Show>

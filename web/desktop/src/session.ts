@@ -43,6 +43,7 @@ export function createViewerSession(options: ViewerSessionOptions): ViewerSessio
   let reported: DesktopControlPhase | undefined
   let failures = 0
   let disposed = false
+  let generation = 0
 
   const cancel = () => {
     if (timer === undefined) return
@@ -73,7 +74,15 @@ export function createViewerSession(options: ViewerSessionOptions): ViewerSessio
   }
 
   const open = (granted: boolean, holds: DesktopControlPhase, el: HTMLElement) => {
-    const next = options.rfb(el, options.socketUrl(granted))
+    let next: RemoteFrameBuffer
+    try {
+      next = options.rfb(el, options.socketUrl(granted))
+    } catch {
+      setPhase("lost")
+      publish("watching")
+      schedule()
+      return
+    }
     next.viewOnly = !granted
     client = next
     next.addEventListener("connect", () => {
@@ -86,12 +95,12 @@ export function createViewerSession(options: ViewerSessionOptions): ViewerSessio
       if (client !== next) return
       client = undefined
       setPhase("lost")
-      if (control() === "held") publish("watching")
+      publish("watching")
       schedule()
     })
   }
 
-  const attempt = async (announcing: boolean) => {
+  const attempt = async (announcing: boolean, token: number) => {
     const el = target
     if (el === undefined || disposed) return
     if (announcing) setPhase("connecting")
@@ -100,8 +109,10 @@ export function createViewerSession(options: ViewerSessionOptions): ViewerSessio
       return
     }
     const available = await free()
-    if (disposed || target !== el) return
+    if (disposed || target !== el || token !== generation) return
     if (available === null) {
+      setPhase("lost")
+      publish("watching")
       schedule()
       return
     }
@@ -112,11 +123,15 @@ export function createViewerSession(options: ViewerSessionOptions): ViewerSessio
   const connect = (announce: boolean) => {
     cancel()
     if (disposed || target === undefined) return
-    void attempt(announce)
+    const token = ++generation
+    release()
+    if (announce && reported !== undefined) publish("watching")
+    void attempt(announce, token)
   }
 
   const schedule = () => {
     cancel()
+    if (disposed || target === undefined) return
     const wait = Math.min(base * 2 ** failures, max)
     failures += 1
     timer = setTimeout(() => connect(false), wait)
@@ -131,11 +146,11 @@ export function createViewerSession(options: ViewerSessionOptions): ViewerSessio
     },
     reconnect: () => {
       failures = 0
-      release()
       connect(true)
     },
     dispose: () => {
       disposed = true
+      generation += 1
       cancel()
       release()
     },

@@ -4,9 +4,11 @@ import { expect, test } from "vitest"
 import { App } from "../src/app.tsx"
 import { LoftdContext } from "../src/loftd-context.ts"
 import { createTestLoftd } from "./fixtures/test-loftd.ts"
+import { workspaceStorageKey } from "../src/state/storage.ts"
+import { TEST_TENANT } from "./fixtures/fake-status.ts"
 
-const PLACE_KEY = "loftbox:place:v1"
-const SETTLED_KEY = "loftbox:settled:v1"
+const PLACE_KEY = workspaceStorageKey("loftbox:place:v1", TEST_TENANT)
+const SETTLED_KEY = workspaceStorageKey("loftbox:settled:v1", TEST_TENANT)
 const CREATED = "2026-01-02T03:04:05.000Z"
 
 const loft: AgentInfo = { name: "loft", label: "Loft", default: true, signIn: "gateway", ready: true, connected: true }
@@ -102,7 +104,7 @@ test("a stored task opens once sessions arrives, and the restore sends no prompt
   await waitFor(() => expect(selectedTaskTab(/Q3 sales summary/).getAttribute("aria-selected")).toBe("true"))
   expect(await taskRow(/Q3 sales summary/)).toBeTruthy()
   expect(welcome()).toBeNull()
-  expect(sent).toContainEqual({ type: "session.attach", id: "s-sales" })
+  expect(sent).toContainEqual(expect.objectContaining({ type: "session.attach", id: "s-sales", requestId: expect.any(String) }))
   expect(sent.filter((message) => message.type === "prompt" || message.type === "session.new")).toEqual([])
 })
 
@@ -214,9 +216,11 @@ test("the restored task survives a reconnect and is re-attached", async () => {
   setPhase("reconnecting")
   await waitFor(() => expect(selectedTaskTab(/Q3 sales summary/).getAttribute("aria-selected")).toBe("true"))
   setPhase("live")
+  await waitFor(() => expect(sent).toContainEqual({ type: "sessions.list" }))
+  expect(sent.filter((message) => message.type === "session.attach")).toEqual([])
+  emit({ type: "sessions", sessions: [summary("s-sales", "Q3 sales summary")] })
 
-  await waitFor(() => expect(sent).toContainEqual({ type: "session.attach", id: "s-sales" }))
-  expect(sent).toContainEqual({ type: "sessions.list" })
+  await waitFor(() => expect(sent).toContainEqual(expect.objectContaining({ type: "session.attach", id: "s-sales", requestId: expect.any(String) })))
   expect(selectedTaskTab(/Q3 sales summary/).getAttribute("aria-selected")).toBe("true")
 })
 

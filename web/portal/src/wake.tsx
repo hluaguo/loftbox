@@ -1,46 +1,60 @@
 import { useInterval, useSubscription } from "@loftbox/shared/effects"
+import { HttpError } from "@loftbox/shared/api"
 import { Button } from "@loftbox/shared/ui/button"
 import { Spinner } from "@loftbox/shared/ui/icon"
 import { createSignal, Show } from "solid-js"
-import { portalApi, type PortalApi } from "./api.ts"
+import { portalApi, type PortalApi, type WorkspaceView } from "./api.ts"
 import { ProductMark } from "./mark.tsx"
 
-type Phase = "waking" | "starting" | "failed"
+type Phase = "waking" | "queued" | "starting" | "failed" | "disconnected" | "signed-out"
 
 export function Wake(props: { navigate: (url: string) => void; api?: PortalApi }) {
   const [phase, setPhase] = createSignal<Phase>("waking")
+  const [view, setView] = createSignal<WorkspaceView | null>(null)
   const service = () => props.api ?? portalApi
   let mounted = true
   let polling = false
+  let waking = false
+
+  const applyView = (next: WorkspaceView) => {
+    if (!mounted) return
+    setView(next)
+    if (next.state === "running") {
+      mounted = false
+      props.navigate("/")
+    } else if (next.state === "failed" || next.state === "stopped") setPhase("failed")
+    else setPhase(next.state)
+  }
+
+  const failedRequest = (error: unknown) => {
+    if (!mounted) return
+    if (error instanceof HttpError && error.status === 401) setPhase("signed-out")
+    else if (error instanceof HttpError && error.status === 403) setPhase("failed")
+    else setPhase("disconnected")
+  }
 
   const check = async () => {
-    if (!mounted || polling || phase() === "failed") return
+    if (!mounted || polling || waking || phase() === "failed" || phase() === "signed-out") return
     polling = true
     try {
-      const view = await service().loadWorkspace()
-      if (!mounted) return
-      if (view.state === "running") {
-        mounted = false
-        props.navigate("/")
-        return
-      }
-      if (view.state === "failed") setPhase("failed")
-      else if (view.state === "starting") setPhase("starting")
-      else setPhase("waking")
+      applyView(await service().loadWorkspace())
     } catch (error) {
-      void error
+      failedRequest(error)
     } finally {
       polling = false
     }
   }
 
   const wake = async () => {
+    if (!mounted || waking) return
+    waking = true
     try {
-      await service().wakeWorkspace()
+      applyView(await service().wakeWorkspace())
     } catch (error) {
-      void error
-      if (mounted) setPhase("failed")
+      failedRequest(error)
       return
+    } finally {
+      waking = false
     }
     await check()
   }
@@ -58,6 +72,7 @@ export function Wake(props: { navigate: (url: string) => void; api?: PortalApi }
 
   const retry = () => {
     setPhase("waking")
+    setView(null)
     void wake()
   }
 
@@ -68,19 +83,34 @@ export function Wake(props: { navigate: (url: string) => void; api?: PortalApi }
       <div class="flex w-full max-w-sm flex-col items-center gap-6">
         <ProductMark />
         <Show
-          when={phase() === "failed"}
+          when={phase() === "failed" || phase() === "signed-out" || phase() === "disconnected"}
           fallback={
-            <p class="flex items-center gap-2 text-sm text-ink-muted">
-              <Spinner class="size-4" />
-              <span class="ui-shimmer-text">{label()}</span>
-            </p>
+            <output class="flex flex-col items-center gap-2 text-center text-sm text-ink-muted">
+              <span class="flex items-center gap-2">
+                <Spinner class="size-4" />
+                <span class="ui-shimmer-text">{label()}</span>
+              </span>
+              <Show when={phase() === "queued"}>
+                <span>{view()?.reason?.startsWith("waiting for memory:") ? "Waiting for enough memory to start your workspace." : "Waiting for an available workspace slot."}</span>
+                <Show when={view()?.queuePosition}>{(position) => <span class="text-xs text-ink-subtle">Position {position()} in the queue</span>}</Show>
+              </Show>
+            </output>
           }
         >
-          <div class="flex flex-col items-center gap-3">
-            <p class="text-sm text-ink">Your workspace didn't start.</p>
-            <Button variant="secondary" onClick={retry}>
-              Try again
-            </Button>
+          <div class="flex flex-col items-center gap-3 text-center">
+            <Show when={phase() === "signed-out"}>
+              <output class="text-sm text-ink">Your sign-in has expired.</output>
+              <Button variant="secondary" onClick={() => props.navigate("/")}>Sign in again</Button>
+            </Show>
+            <Show when={phase() === "disconnected"}>
+              <output class="text-sm text-ink">Can't reach your workspace right now. Retrying…</output>
+              <Button variant="secondary" onClick={() => void check()}>Check again</Button>
+            </Show>
+            <Show when={phase() === "failed"}>
+              <output class="text-sm text-ink">Your workspace didn't start.</output>
+              <Show when={view()?.reason}><p class="text-xs text-ink-muted">Contact your administrator if this keeps happening.</p></Show>
+              <Button variant="secondary" onClick={retry}>Try again</Button>
+            </Show>
           </div>
         </Show>
       </div>

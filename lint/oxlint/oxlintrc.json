@@ -51,6 +51,8 @@
     "loftbox-guard/no-cross-boundary-import": "error",
     "loftbox-guard/no-raw-effect": "error",
     "loftbox-guard/no-direct-fetch-in-ui": "error",
+    "loftbox-guard/no-raw-workspace-storage": "error",
+    "loftbox-guard/no-static-file-input-value": "error",
     "loftbox-guard/no-unsafe-dom-html": "error",
     "loftbox-guard/no-raw-colors": "error",
     "loftbox-guard/no-unconfined-fs": "error",

@@ -22,11 +22,18 @@ const lines: Record<Phase, string> = {
 }
 
 export function App(props: AppProps) {
-  const control = () => new URLSearchParams(props.query ?? window.location.search).get("control") === "1"
+  const query = () => new URLSearchParams(props.query ?? window.location.search)
+  const control = () => query().get("control") === "1"
+  const attempt = () => {
+    const raw = query().get("attempt")
+    if (raw === null) return undefined
+    const value = Number(raw)
+    return Number.isSafeInteger(value) && value >= 0 ? value : undefined
+  }
   const wiring = () => ({
     rfb: props.rfb,
     status: props.status ?? createStatusApi(),
-    report: props.report ?? ((phase: DesktopControlPhase) => reportDesktopControl(window, phase)),
+    report: props.report ?? ((phase: DesktopControlPhase) => reportDesktopControl(window, phase, attempt())),
     retryBaseMs: props.retryBaseMs,
     retryMaxMs: props.retryMaxMs,
   })

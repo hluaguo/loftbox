@@ -170,8 +170,6 @@ test("an empty files pane uses the same empty state", async () => {
 
 test("a file that will not open is an ErrorNotice, not an empty state", async () => {
   renderPreview("diagram.png")
-  const image = await screen.findByRole("img", { name: "diagram.png" })
-  fireEvent.error(image)
   const alert = await screen.findByRole("alert")
   expect(alert.textContent).toContain("Couldn't open this file")
   expect(classes(alert)).toContain("rounded-xl")

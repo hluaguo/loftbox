@@ -4,6 +4,7 @@ import { posix } from 'node:path'
 const NODE_BUILTINS = new Set(builtinModules)
 const HOST_OBJECTS = new Set(['window', 'globalThis', 'self'])
 const NETWORK_GLOBALS = new Set(['fetch', 'XMLHttpRequest', 'WebSocket', 'EventSource'])
+const STORAGE_GLOBALS = new Set(['localStorage', 'sessionStorage'])
 const EFFECTS = new Set(['createEffect', 'createRenderEffect', 'createComputed', 'onMount', 'onCleanup', 'createReaction'])
 const HTML_SINK_METHODS = new Set(['insertAdjacentHTML', 'setHTMLUnsafe', 'createContextualFragment'])
 const HTML_SINK_PROPERTIES = new Set(['innerHTML', 'outerHTML'])
@@ -70,6 +71,20 @@ function globalReferences(context, names, report) {
       if (name && names.has(name) && node.object?.type === 'Identifier' && HOST_OBJECTS.has(node.object.name) && resolvesToGlobal(context, node.object)) report(node, name)
     },
   }
+}
+
+function resolvesToNamedImport(context, node, source, imported) {
+  for (let scope = context.sourceCode.getScope(node); scope; scope = scope.upper) {
+    const variable = scope.set?.get(node.name)
+    if (!variable || variable.defs.length === 0) continue
+    return variable.defs.some((definition) => {
+      const spec = definition.node
+      return spec?.type === 'ImportSpecifier'
+        && (spec.imported.name ?? spec.imported.value) === imported
+        && (definition.parent ?? spec.parent)?.source?.value === source
+    })
+  }
+  return false
 }
 
 function moduleSources(report) {
@@ -172,6 +187,29 @@ export default {
       const where = area(context.filename)
       if (where.kind !== 'web' || where.part !== 'src' || (where.app === 'shared' && inside(where, 'api'))) return {}
       return globalReferences(context, NETWORK_GLOBALS, (node, name) => context.report({ node, message: `Call the typed client in @loftbox/shared/api instead of ${name}.` }))
+    }),
+
+    'no-raw-workspace-storage': rule('Confine workspace browser storage to its tenant-bound module', (context) => {
+      const where = area(context.filename)
+      if (where.kind !== 'web' || where.app !== 'workspace' || where.part !== 'src' || where.rel === 'state/storage.ts') return {}
+      return globalReferences(context, STORAGE_GLOBALS, (node, name) => context.report({ node, message: `Use the tenant-bound functions in state/storage.ts instead of ${name}.` }))
+    }),
+
+    'no-static-file-input-value': rule('FileInput selection must use a writable reactive value or an uncontrolled default', (context) => {
+      const where = area(context.filename)
+      if (where.kind !== 'web' || where.part !== 'src') return {}
+      return {
+        JSXOpeningElement(node) {
+          if (node.name?.type !== 'JSXIdentifier' || !resolvesToNamedImport(context, node.name, '@ui-sdk/solid/file-input', 'FileInput')) return
+          for (const attr of node.attributes) {
+            if (attr.type !== 'JSXAttribute' || attr.name?.type !== 'JSXIdentifier' || attr.name.name !== 'value') continue
+            const value = attr.value?.type === 'JSXExpressionContainer' ? attr.value.expression : null
+            if (value?.type === 'ArrayExpression' && value.elements.length === 0) {
+              context.report({ node: attr, message: 'FileInput must commit selection changes: use a reactive value with onValueChange, or defaultValue instead of value={[ ]}.' })
+            }
+          }
+        },
+      }
     }),
 
     'no-unsafe-dom-html': rule('Disallow HTML injection and dynamic code', (context) => {

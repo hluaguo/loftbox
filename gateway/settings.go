@@ -141,6 +141,19 @@ type EgressPolicy struct {
 	Rules []EgressRule `json:"rules"`
 }
 
+func (p EgressPolicy) unique() EgressPolicy {
+	rules := make([]EgressRule, 0, len(p.Rules))
+	seen := map[EgressRule]bool{}
+	for _, rule := range p.Rules {
+		if !seen[rule] {
+			seen[rule] = true
+			rules = append(rules, rule)
+		}
+	}
+	p.Rules = rules
+	return p
+}
+
 func (p EgressPolicy) Validate() error {
 	if p.Mode != Denylist && p.Mode != Allowlist {
 		return fmt.Errorf("egress mode %q is not denylist or allowlist", p.Mode)

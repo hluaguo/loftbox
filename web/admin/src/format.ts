@@ -16,6 +16,13 @@ const budgetFormat = new Intl.NumberFormat("en-US", {
   maximumFractionDigits: 2,
 })
 
+const rateFormat = new Intl.NumberFormat("en-US", {
+  style: "currency",
+  currency: "USD",
+  minimumFractionDigits: 0,
+  maximumFractionDigits: 20,
+})
+
 const dateFormat = new Intl.DateTimeFormat("en-US", { day: "numeric", month: "short", year: "numeric" })
 
 const dateTimeFormat = new Intl.DateTimeFormat("en-US", { dateStyle: "medium", timeStyle: "short" })
@@ -28,6 +35,11 @@ export function spend(value: number): string {
 
 export function budget(value: number): string {
   return budgetFormat.format(value)
+}
+
+export function rate(value: number): string {
+  const rendered = rateFormat.format(value)
+  return value > 0 && rendered === "$0" ? `$${value}` : rendered
 }
 
 export function spendOfBudget(spent: number, limit: number): string {

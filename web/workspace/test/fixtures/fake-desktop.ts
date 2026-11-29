@@ -9,6 +9,7 @@ export function createFakeDesktop(): FakeDesktop {
   let control = false
   const listeners = new Set<(control: boolean) => void>()
   return {
+    wake: async () => undefined,
     viewerUrl(next, attempt) {
       if (next !== control) {
         control = next

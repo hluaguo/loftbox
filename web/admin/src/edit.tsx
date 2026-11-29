@@ -30,6 +30,7 @@ export function InlineAmount(props: {
   const stop = () => setEditing(false)
 
   const commit = async () => {
+    if (pending()) return
     const raw = text().trim()
     const parsed = Number(raw)
     if (raw === "" || !Number.isFinite(parsed) || parsed < (props.min ?? 0)) {
@@ -74,6 +75,7 @@ export function InlineAmount(props: {
       >
         <Input
           aria-label={props.label}
+          disabled={pending()}
           inputmode="decimal"
           value={text()}
           onValueChange={(value) => setText(value)}
@@ -128,6 +130,7 @@ export function InlineText(props: {
   const stop = () => setEditing(false)
 
   const commit = async () => {
+    if (pending()) return
     const next = text().trim()
     if (next === props.value) {
       stop()
@@ -167,6 +170,7 @@ export function InlineText(props: {
       >
         <Input
           aria-label={props.label}
+          disabled={pending()}
           value={text()}
           maxlength={props.maxLength}
           onValueChange={(value) => setText(value)}
@@ -207,6 +211,7 @@ export function InlineRemove(props: {
   const [failed, setFailed] = createSignal(false)
 
   const remove = async () => {
+    if (pending()) return
     setPending(true)
     setFailed(false)
     try {

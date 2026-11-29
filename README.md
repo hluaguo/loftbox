@@ -1,10 +1,12 @@
 # Loftbox
 
-Multi-tenant AI agent workspaces on one KVM host, built from one Nix flake.
+**The private AI workplace you run.** Give your team AI-powered computers on infrastructure your organization controls, with the agents and models you choose.
 
-Users sign in through an OIDC provider. Each gets their own QEMU MicroVM with an agent (`loft-agent`), a Chromium desktop the agent can drive, and a workspace that persists between sessions. Model traffic goes through one gateway that holds the provider keys and enforces per-user budgets; no provider credential ever enters a guest.
+Employees sign in through the organization's OIDC provider and get their own persistent workspace, backed by a QEMU MicroVM with an agent and a Chromium desktop they can watch and take over. Administrators govern admission, agent and model access, per-user budgets and network policies. The gateway holds operator-provided model credentials outside the guests, and [ACP](https://agentclientprotocol.com) lets the organization choose which agents power the workspace. The entire appliance runs on one KVM host, built from one Nix flake.
 
-The full specification is [PRODUCT.md](PRODUCT.md), which opens with the current status: the host, guest, gateway, egress proxy and agent are built, the workspace UI is a prototype against in-repo stubs, and the portal, admin and desktop apps are still to come. Design rules, architecture and infrastructure notes live in [`docs/`](docs/). Contributor and agent notes are in [AGENTS.md](AGENTS.md).
+Workspace execution and persistent state live on the organization's infrastructure. Configured external models and connected websites may receive task data; gateway budgets cover requests routed through the gateway.
+
+Loftbox is under active development. [PRODUCT.md](PRODUCT.md) specifies the running software and opens with its current status. The [product strategy](docs/product-rules/STRATEGY.md) describes the intended customer, commercial open-source model and development priorities. Design rules, architecture and infrastructure notes live in [`docs/`](docs/). Contributor and agent notes are in [AGENTS.md](AGENTS.md).
 
 Planned capabilities and their priorities are tracked in the [roadmap](docs/roadmap/README.md).
 

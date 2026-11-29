@@ -45,6 +45,7 @@ Every guest socket is `Accept=yes`, so each connection it accepts is a process: 
 | `/desktop/ws` | the WebSocket read limit is off: `websocket.NetConn` sets it to -1, and the RFB parser bounds each message instead (16 MiB for a clipboard paste, 256 KiB for `SetEncodings`) |
 | `/files/{path}` PUT | 1 GiB (`maxUpload`) |
 | `/files/{path}` GET of a directory | no bound: one JSON array with every entry, and a `ReadDir` of a workspace with 100k files builds it in the guest's memory |
+| `/preview/{path}` GET or HEAD | 4 MiB for HTML and SVG, 32 MiB for supported raster images and PDFs; larger files remain downloadable |
 
 The `/acp/ws` limit is what a pasted prompt or an image block runs into. At 32 KiB a paste of a few pages of text closed the socket, which the workspace UI shows as a dropped connection; 1 MiB lets a prompt carry a large diff or a log and still bounds one connection's memory. Both numbers are now in `internal/guest/acp/ws.go` rather than in the library's default.
 
@@ -62,9 +63,9 @@ A line that cannot be appended is not the turn's result, so the turn carries on:
 
 ## Surface
 
-Every request needs `X-Loftbox-Tenant` and a constant-time match on `X-Loftbox-Key`; Caddy adds both from `/auth`, so another host process that reaches the hostfwd port gets nothing. Routes are in `internal/guest/loftd/server.go`; `/status`, `/acp/ws`, `/terminal/ws`, `/desktop/` and `/desktop/ws`, `/files/{path}` (GET, PUT, DELETE) and `/`.
+Every request needs `X-Loftbox-Tenant` and a constant-time match on `X-Loftbox-Key`; Caddy adds both from `/auth`, so another host process that reaches the hostfwd port gets nothing. Routes are in `internal/guest/loftd/server.go`; `/status`, `/acp/ws`, `/auth/{agent}/terminal`, `/terminal/ws`, `/desktop/`, `/desktop/ws`, `/desktop/wake` (POST), `/files/{path}` (GET, PUT, DELETE), `/preview/{path}` (GET, HEAD) and `/`.
 
-File access runs through `internal/shared/confined`, which opens with `openat2` and `RESOLVE_BENEATH`, so symlinks cannot leave the workspace. Uploads land in a temporary name and are renamed into place, and `PUT` creates any missing parent directories inside the workspace one segment at a time; downloads are always `Content-Disposition: attachment`.
+File access runs through `internal/shared/confined`, which opens with `openat2` and `RESOLVE_BENEATH`, so symlinks cannot leave the workspace. Uploads land in unique, exclusively created temporary files and are renamed into place, and `PUT` creates any missing parent directories inside the workspace one segment at a time. `If-None-Match: *` uses an atomic no-replace rename and returns 412 on a collision. Downloads are always `Content-Disposition: attachment`; the separate preview route uses allowlisted inline content types, `nosniff` and a restrictive content security policy, including sandboxing for HTML and SVG.
 
 ## Setup
 
@@ -78,6 +79,8 @@ File access runs through `internal/shared/confined`, which opens with `openat2` 
 ## Computer use
 
 The gate in `internal/guest/loftd/gate.go` fronts Cua at `127.0.0.1:8001`. Each command is classified (`observe`, `input`, `exec`, `fs`), checked against `guest.computer.allow`, denied while a human holds desktop control, appended to `/var/lib/loft/actions.jsonl`, and only then forwarded to `127.0.0.1:8000`. The log is bounded by `loftd.ActionsLog`: past 8 MiB (`MaxActionsBytes`) the live file is renamed to `actions.jsonl.1` and a new one started, so the trail costs at most 16 MiB of the tenant volume. Append-only, the same 200000 commands measured 33.6 MiB. Unknown commands are denied. `computer-mcp` exposes the same gate to agents as `computer_*` tools, so any ACP agent gets the desktop without knowing about Cua.
+
+The permitted agent command and an explicit human wake request share the `/run/loft/computer-wake/request` activation marker. An agent command additionally waits for Cua readiness; a human request returns once activation has been requested, and the viewer reconnects while the desktop starts. Watching the desktop and polling status do not request activation or hold the control lease.
 
 The gate is the only consumer Cua allows. `nix/modules/guest/default.nix` builds the port once (`cuaPort`), passes it to `cua-computer-server --host 127.0.0.1 --port <n>`, and puts `oif lo tcp dport <n> meta skuid != 901 drop` first in the guest's output chain — before `ct state established,related accept`, so an agent cannot ride a conntrack entry that loftd opened. A guest assertion fails the evaluation if that rule moves behind the conntrack shortcut, disappears, or the server stops listening on `127.0.0.1:<n>`; `loftdev check host` re-checks it from `agent-loft` (`verifyAgentLoopbackProbe`).
 

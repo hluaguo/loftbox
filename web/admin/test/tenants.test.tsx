@@ -44,6 +44,23 @@ test("tenants render with their state, spend, budget, slot and last seen", async
   expect(within(table).getByText("N/A")).toBeTruthy()
 })
 
+test("the tenant drawer shows the reason and position for a queued VM", async () => {
+  const reason = "waiting for memory: the host has 1200 MiB available and a slot needs 3840 MiB"
+  const server = createServer((request) => {
+    if (request.url === "/api/me") return { body: { tenant: "acme", email: "admin@corp.test", name: "acme", role: "admin" } }
+    if (request.url === "/api/admin/tenants") return { body: [tenant({ vm: { state: "queued", reason, queuePosition: 3 } })] }
+    return { status: 404, body: { error: "not found" } }
+  })
+  render(() => <App api={server.api} />)
+  await screen.findByRole("table", { name: "Tenants" })
+  screen.getByRole("button", { name: "Open acme" }).click()
+  const sheet = await screen.findByRole("dialog", { name: "acme" })
+  expect(within(sheet).getByText("Queued")).toBeTruthy()
+  expect(within(sheet).getByText(reason)).toBeTruthy()
+  expect(within(sheet).getByText("Queue position")).toBeTruthy()
+  expect(within(sheet).getByText("3")).toBeTruthy()
+})
+
 test("suspend asks first and then posts", async () => {
   let suspended = false
   const server = createServer((request) => {

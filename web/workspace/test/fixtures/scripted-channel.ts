@@ -48,8 +48,8 @@ type ScriptedSession = {
   log: ServerMessage[]
   config: SessionConfigOption[]
   turn: AbortController | null
-  permission: { requestId: string; resolve: (optionId: string) => void } | null
-  question: { resolve: (answer: string) => void } | null
+  permission: { message: Extract<ServerMessage, { type: "permission" }>; resolve: (optionId: string) => void } | null
+  question: string | null
   alwaysAllow: boolean
 }
 
@@ -185,6 +185,9 @@ export function createScriptedChannel(fs: MemoryFs, options?: ScriptedChannelOpt
   const phaseListeners = new Set<(phase: ConnectionPhase) => void>()
   const sessions = new Map<string, ScriptedSession>()
   let seq = 0
+  let attachedId: string | null = null
+  let phase: ConnectionPhase = "live"
+  let generation = 0
 
   const seed = (summary: SessionSummary) => {
     sessions.set(summary.id, { summary, log: historyFor(summary.id), config: configFor(), turn: null, permission: null, question: null, alwaysAllow: false })
@@ -193,17 +196,28 @@ export function createScriptedChannel(fs: MemoryFs, options?: ScriptedChannelOpt
   seed({ id: "s-pricing", agent: "loft", title: "Competitor pricing", created: hoursAgo(49), updated: hoursAgo(48), busy: false })
 
   const emit = (message: ServerMessage) => {
+    if (phase !== "live") return
+    const emittedIn = generation
     queueMicrotask(() => {
+      if (phase !== "live" || emittedIn !== generation) return
       for (const listener of listeners) listener(message)
     })
   }
 
   const record = (session: ScriptedSession, message: ServerMessage) => {
-    session.log.push(message)
-    emit(message)
+    if (message.type === "update") {
+      const frame = { ...message, at: new Date().toISOString() }
+      session.log.push(frame)
+      if (attachedId === session.summary.id) emit(frame)
+    } else if (message.type === "turn") {
+      touch(session, { busy: message.status === "started", pendingPermission: undefined })
+      const frame = { ...message, at: new Date().toISOString() }
+      session.log.push(frame)
+      emit({ ...frame, summary: session.summary })
+    }
   }
 
-  const sessionMessage = (session: ScriptedSession): ServerMessage => {
+  const sessionMessage = (session: ScriptedSession, requestId?: string, replay?: boolean): ServerMessage => {
     const summary = session.summary
     return {
       type: "session",
@@ -211,6 +225,9 @@ export function createScriptedChannel(fs: MemoryFs, options?: ScriptedChannelOpt
       session: { id: summary.id, agent: summary.agent, agentSessionId: summary.id, title: summary.title, created: summary.created, updated: summary.updated },
       configOptions: session.config,
       busy: session.turn !== null,
+      pendingPermission: summary.pendingPermission,
+      requestId,
+      replay,
     }
   }
 
@@ -225,7 +242,7 @@ export function createScriptedChannel(fs: MemoryFs, options?: ScriptedChannelOpt
     session.summary = { ...session.summary, ...patch, updated: new Date().toISOString() }
   }
 
-  const runTurn = async (session: ScriptedSession, blocks: readonly ContentBlock[]) => {
+  const runTurn = async (session: ScriptedSession, blocks: readonly ContentBlock[], requestId?: string) => {
     const prompt = blocks.map((block) => (block.type === "text" ? block.text : "")).join("")
     const id = session.summary.id
     const signal = new AbortController()
@@ -279,7 +296,7 @@ export function createScriptedChannel(fs: MemoryFs, options?: ScriptedChannelOpt
       })
     const desktop = options?.desktop
     const specialTurn = async (): Promise<boolean> => {
-      if (/\bask me which\b|\bask me first\b/i.test(prompt)) {
+      if (session.question === null && /\bask me which\b|\bask me first\b/i.test(prompt)) {
         await stream("agent_thought_chunk", "I need to know which company before I open anything. ")
         const cardId = `t${++seq}`
         send({
@@ -290,12 +307,13 @@ export function createScriptedChannel(fs: MemoryFs, options?: ScriptedChannelOpt
           status: "pending",
           _meta: { "loftbox/card": QUESTION_CARD },
         })
-        const answer = await new Promise<string>((resolve, reject) => {
-          session.question = { resolve }
-          signal.signal.addEventListener("abort", () => reject(new Cancelled()))
-        })
+        session.question = cardId
+        return true
+      }
+      if (session.question !== null) {
+        const cardId = session.question
         session.question = null
-        const company = companyIn(answer)
+        const company = companyIn(prompt)
         send({ sessionUpdate: "tool_call_update", toolCallId: cardId, status: "completed", title: `Checking ${company}` })
         const visitId = `t${++seq}`
         send({
@@ -340,8 +358,7 @@ export function createScriptedChannel(fs: MemoryFs, options?: ScriptedChannelOpt
       }
       if (/\b(web search|search the web|google)\b/i.test(prompt)) {
         await stream("agent_thought_chunk", "I'll use the provider's web search for this. ")
-        record(session, { type: "error", id, message: "400 refused_field: web_search is not allowed through the Loftbox gateway" })
-        return true
+        throw new Error("400 refused_field: web_search is not allowed through the Loftbox gateway")
       }
       if (/\bkeep working\b/i.test(prompt)) {
         await until(
@@ -360,9 +377,8 @@ export function createScriptedChannel(fs: MemoryFs, options?: ScriptedChannelOpt
     const visual = /\b(chart|graph|page|dashboard)\b/i.test(prompt)
     const outputName = `${titleFrom(prompt).toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 32) || "notes"}.${visual ? "html" : "md"}`
 
+    record(session, { type: "turn", id, status: "started", busy: true, requestId })
     for (const block of blocks) send({ sessionUpdate: "user_message_chunk", content: block })
-    touch(session, { busy: true })
-    record(session, { type: "turn", id, status: "started", busy: true })
     try {
       await wait(500)
       if (limited) {
@@ -401,16 +417,20 @@ export function createScriptedChannel(fs: MemoryFs, options?: ScriptedChannelOpt
       const askFirst = session.config.find((o) => o.id === "mode")?.currentValue !== "auto" && !session.alwaysAllow
       const decision = askFirst
         ? await new Promise<string>((resolve, reject) => {
-            const requestId = `p${++seq}`
-            session.permission = { requestId, resolve }
-            signal.signal.addEventListener("abort", () => reject(new Cancelled()))
-            record(session, {
+            const permissionId = `p${++seq}`
+            const message: Extract<ServerMessage, { type: "permission" }> = {
               type: "permission",
               id,
-              requestId,
+              requestId: permissionId,
               toolCall: { toolCallId: editId, title: `Save ${outputName} to your files`, kind: "edit", content: [diff], locations: [{ path: outputName }] },
               options: PERMISSION_OPTIONS,
-            })
+            }
+            session.permission = { message, resolve }
+            session.log.push(message)
+            touch(session, { pendingPermission: { requestId: permissionId, title: message.toolCall.title ?? undefined } })
+            signal.signal.addEventListener("abort", () => reject(new Cancelled()))
+            if (attachedId === id) emit(message)
+            else emit({ type: "session.summary", id, summary: session.summary })
           })
         : "allow"
       session.permission = null
@@ -433,9 +453,16 @@ export function createScriptedChannel(fs: MemoryFs, options?: ScriptedChannelOpt
       send({ sessionUpdate: "usage_update", used: 18_400, size: 200_000, cost: { amount: 0.04, currency: "USD" } })
       record(session, { type: "turn", id, status: "finished", stopReason: "end_turn", busy: false })
     } catch (error) {
-      if (!(error instanceof Cancelled)) throw error
+      const pending = session.permission
       session.permission = null
-      record(session, { type: "turn", id, status: "cancelled", stopReason: "cancelled", busy: false })
+      if (pending) {
+        touch(session, { pendingPermission: undefined })
+        const resolution = { type: "permission.resolved", id, requestId: pending.message.requestId, outcome: { outcome: "cancelled" } } as const
+        session.log.push(resolution)
+        emit({ ...resolution, summary: session.summary })
+      }
+      if (error instanceof Cancelled) record(session, { type: "turn", id, status: "cancelled", stopReason: "cancelled", busy: false })
+      else record(session, { type: "turn", id, status: "error", error: error instanceof Error ? error.message : String(error), busy: false })
     } finally {
       session.turn = null
       touch(session, { busy: false })
@@ -465,32 +492,30 @@ export function createScriptedChannel(fs: MemoryFs, options?: ScriptedChannelOpt
           alwaysAllow: false,
         }
         sessions.set(id, session)
-        emit(sessionMessage(session))
+        attachedId = id
+        emit(sessionMessage(session, message.requestId))
         emit(commands(id))
         return
       }
       case "session.attach": {
         const session = sessions.get(message.id)
         if (!session) {
-          emit({ type: "error", id: message.id, message: "This task no longer exists." })
+          emit({ type: "error", id: message.id, operation: "session.attach", requestId: message.requestId, message: "This task no longer exists." })
           return
         }
-        emit(sessionMessage(session))
+        attachedId = message.id
+        emit(sessionMessage(session, message.requestId, true))
         emit(commands(message.id))
-        for (const entry of session.log) emit(entry)
+        for (const entry of session.log) if (entry.type === "update" || entry.type === "turn" || entry.type === "permission" || entry.type === "permission.resolved") emit({ ...entry, replay: true })
+        if (session.permission) emit(session.permission.message)
+        emit({ type: "replay.done", id: message.id, requestId: message.requestId })
         return
       }
       case "prompt": {
         const session = sessions.get(message.id)
         if (!session) return
-        if (session.question) {
-          const answer = message.content.map((block) => (block.type === "text" ? block.text : "")).join("")
-          const pending = session.question
-          session.question = null
-          pending.resolve(answer)
-          return
-        }
-        if (!session.turn) void runTurn(session, message.content)
+        if (!session.turn) void runTurn(session, message.content, message.requestId)
+        else emit({ type: "error", id: message.id, requestId: message.requestId, operation: "prompt", message: "The task is already running." })
         return
       }
       case "cancel":
@@ -498,7 +523,20 @@ export function createScriptedChannel(fs: MemoryFs, options?: ScriptedChannelOpt
         return
       case "permission": {
         const session = sessions.get(message.id)
-        if (session?.permission?.requestId === message.requestId) session.permission.resolve(message.optionId)
+        if (session?.permission?.message.requestId === message.requestId) {
+          const pending = session.permission
+          session.permission = null
+          touch(session, { pendingPermission: undefined })
+          const resolution = {
+            type: "permission.resolved",
+            id: message.id,
+            requestId: message.requestId,
+            outcome: { outcome: "selected", optionId: message.optionId },
+          } as const
+          session.log.push(resolution)
+          emit({ ...resolution, summary: session.summary })
+          pending.resolve(message.optionId)
+        }
         return
       }
       case "config": {
@@ -507,27 +545,36 @@ export function createScriptedChannel(fs: MemoryFs, options?: ScriptedChannelOpt
         session.config = session.config.map((option) =>
           option.id === message.configId && option.type === "select" ? { ...option, currentValue: message.value } : option,
         )
-        emit({ type: "update", id: message.id, update: { sessionUpdate: "config_option_update", configOptions: session.config } })
+        emit({ type: "config.result", id: message.id, requestId: message.requestId, configId: message.configId, configOptions: session.config })
         return
       }
     }
   }
 
   return {
-    send: handle,
+    send(message) {
+      if (phase !== "live") return false
+      handle(message)
+      return true
+    },
     subscribe(listener) {
       listeners.add(listener)
       return () => listeners.delete(listener)
     },
     onPhase(listener) {
       phaseListeners.add(listener)
-      listener("live")
+      listener(phase)
       return () => {
         phaseListeners.delete(listener)
       }
     },
-    setPhase(phase) {
-      for (const listener of phaseListeners) listener(phase)
+    setPhase(next) {
+      if (next !== phase) {
+        phase = next
+        generation += 1
+        if (phase !== "live") attachedId = null
+      }
+      for (const listener of phaseListeners) listener(next)
     },
     reconnect() {
       return undefined

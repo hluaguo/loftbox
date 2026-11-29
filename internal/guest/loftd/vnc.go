@@ -18,6 +18,8 @@ import (
 
 	"loftbox/internal/shared/addr"
 	"loftbox/internal/shared/clock"
+	"loftbox/internal/shared/confined"
+	"loftbox/internal/shared/httpx"
 )
 
 var errUnknownMessage = errors.New("unknown RFB client message")
@@ -284,6 +286,7 @@ type Desktop struct {
 	Socket  string
 	Control *Control
 	Clock   clock.Clock
+	WakeDir *confined.Root
 }
 
 const (
@@ -293,6 +296,23 @@ const (
 
 func (d *Desktop) Running() bool {
 	return addr.SocketExists(d.Socket)
+}
+
+func (s *Server) wakeDesktop(w http.ResponseWriter, r *http.Request) {
+	d := s.cfg.Desktop
+	if !d.Running() {
+		if d.WakeDir == nil {
+			httpx.Error(w, http.StatusServiceUnavailable, "desktop is not available")
+			return
+		}
+		if err := requestDesktopWake(d.WakeDir); err != nil {
+			s.cfg.Log.Warn("desktop wake", "err", err)
+			httpx.Error(w, http.StatusServiceUnavailable, "could not start the desktop")
+			return
+		}
+	}
+	d.Control.Input(s.cfg.Clock.Now())
+	w.WriteHeader(http.StatusAccepted)
 }
 
 func (d *Desktop) ServeWS(w http.ResponseWriter, r *http.Request) {

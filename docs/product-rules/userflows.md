@@ -31,7 +31,7 @@ Tenant content never loads on the portal origin.
    - The workspace shell renders immediately; the user can browse history or start typing right away.
    - If the tenant VM wakes within ~1 s, connection is completely silent.
    - If slot allocation or VM boot takes longer (`queued` or `starting`), the footer keeps its fixed height and swaps its label to *"Starting workspace…"* (or *"Waiting for a free workspace slot…"*) after a short delay, so nothing flashes or shifts. Any prompt submitted while starting queues and dispatches automatically once `loftd` is ready.
-   - Drafts are kept per task (text, attachments and quotes) in `localStorage`, so a reload, a task switch or a closed tab returns exactly what was typed. The open task — and an open center view such as Settings — is kept beside them, so a reload returns you to the task you were on: drafts and place both survive. A stored task that no longer exists, or that belongs to another agent, falls back to a New task without a notice, and the restore never sends a prompt.
+   - Drafts are kept per tenant and per task (text, attachments and quotes) in `localStorage`, once `/status` identifies the workspace. A reload, task switch or closed tab returns what was typed. The open task and an open center view such as Settings are kept in the same tenant's namespace. A stored task that no longer exists, or that belongs to another agent, falls back to a New task without a notice, and the restore never sends a prompt. Pending first prompts retain their draft until acknowledged.
    - If the connection drops, one calm status bar says *"Reconnecting to your workspace… Your draft is safe."*, or *"You're offline. Your draft is safe and work will resume once you're back."* with a secondary **Reconnect**. Reconnecting re-lists sessions and re-attaches the open task so missed updates replay.
    - If boot times out (`failed` after 120 s), an inline error names the boot timeout and automatically recovers on window focus or next send if a slot becomes healthy.
 4. **Idle sleep and tab return:** After `idleTimeout` (default `30m` with no user activity and `busy=false`), the VM stops. Returning to an existing tab stays inside `web/workspace`, silently wakes the VM on focus or input, and restores all sessions and `/var/lib/loft/workspace` files.
@@ -46,7 +46,7 @@ Tenant content never loads on the portal origin.
 2. **Providing input and files:**
    - Type an instruction in the composer.
    - Click a general-work starter suggestion: it fills the composer (hover previews it) so the user can edit before sending; *Show other ideas* rotates the set.
-   - Drag, drop, paste, or pick files directly in the composer (`PUT /files/*`, creating attachment chips with zero redundant upload confirmation), or type `@` to reference existing workspace files.
+   - Drag, drop, paste, or pick files directly in the composer (`PUT /files/*`, creating attachment chips with zero redundant upload confirmation), or type `@` to reference existing workspace files. Same-name uploads get a new name. Sending waits for successful uploads; failed uploads leave the draft unsent, and navigating to another task never sends the old draft there.
 3. **Agent selection and user sign-in:**
    - New task opens a draft. The composer’s model picker offers the enabled ACP agents. Settings lets the user choose a default agent for this browser, falling back to the workspace default.
    - If an agent configured for `signIn: "user"` is unauthenticated, an inline **Sign in to \<Agent\>** card renders its ACP `authMethods` (automatically opening the **Terminal** tab when `auth.terminal` is required) and resumes the task once sign-in finishes.
@@ -57,7 +57,7 @@ Tenant content never loads on the portal origin.
 
 **Surface:** `web/workspace`
 
-1. **Live work stream:** Sending creates/attaches a session (`session.new` → `session.attach` → `prompt`) and streams ACP `session/update` notifications:
+1. **Live work stream:** Sending creates a session (`session.new` → correlated `session` → `prompt`) and streams ACP `session/update` notifications. Opening an existing session attaches to it and replays its history:
    - Collapsible **Work block** shows *"Working… 12s"* with the latest five steps in plain English while running, or *"Waiting for you…"* while an approval or card holds the turn, and folds to *"Worked for 42s"* (or plain counts such as *"Read 1 file, visited 2 pages"*) when finished. Failed steps read **Failed** and stay pinned in the live preview, and a live browser or desktop step offers **Watch** to open the Desktop tab. An expanded shell step shows the command it ran above its output, so the record still says what ran after the turn settles.
    - Active **Plan** renders as a *"Step 2 of 4 · <step>"* pill above the composer while running and retires once the turn completes.
    - Rich responses render Markdown, tables, code, tool screenshots, and sandboxed HTML visuals / MCP Apps.
@@ -85,7 +85,7 @@ Tenant content never loads on the portal origin.
    - **De-escalation:** extra options fold into a **More** menu, where the generic *Always allow* / *Always deny* read **Always allow in this task** / **Always deny in this task**; the card names the action in plain words (*"Loft would like to run a command"*, not *"shell"*), and a raw tool name becomes the same action in the settled row. Pressing `Escape` collapses the card to one *Approval needed · Show* row so the thread stays readable while the user decides.
    - **Decline with guidance:** Typing in the composer while an approval is pending (placeholder *"Or tell <Agent> what to do instead…"*) declines it and sends the message next, redirecting the agent in one step. The settled row says what declining meant and names the command again after the card folds: *"You declined: run `ls -la` — <Agent> will try another way or ask you."*, and an allowed one reads *"You allowed: run `ls -la`"*.
    - **Multi-tab determinism:** Answering in any tab resolves the card across every tab attached to that session.
-2. **Clarifying questions (`QuestionCard`):** Structured agent questions are a short wizard: a header badge, a step counter for multi-question cards, numbered choice rows with a **Suggested** badge on the recommended option, a pinned *"Type something else…"* row for free text, number-key shortcuts, **Skip**, **Next** / **Send answer**, and **Minimize**, which folds the card to one row without losing answers. The answer is dispatched as a normal prompt so the agent continues in the same turn; the finished card keeps a `Q` / `✓` recap of every question and answer.
+2. **Clarifying questions (`QuestionCard`):** Structured agent questions are a short wizard: a header badge, a step counter for multi-question cards, numbered choice rows with a **Suggested** badge on the recommended option, a pinned *"Type something else…"* row for free text, number-key shortcuts, **Skip**, **Next** / **Send answer**, and **Minimize**, which folds the card to one row without losing answers. The answer is dispatched as a normal prompt after the current turn ends; the finished card keeps a `Q` / `✓` recap of every question and answer.
 3. **Session controls:** Model selector and approval mode (`Ask first` / `Automatic`) live quietly in the composer footer (`session/set_config_option`) on one non-wrapping row that stays one row at 390 px and at 1498 px with the right pane open: the selects truncate their labels, the icon-only controls keep their accessible names and tooltips, and **Send** or **Stop** is always shown.
 
 ---
@@ -98,10 +98,10 @@ Tenant content never loads on the portal origin.
 2. **In-pane Deliverable Preview (right pane):**
    - Clicking a deliverable card or file opens an inline viewer beside the conversation: rendered Markdown, readable CSV table, image/screenshot, fit-to-width PDF, or sandboxed HTML report/chart.
    - Header bar provides `Your files / <path>`, **`Ask to revise`** (attaches the file as context in the composer and returns to the task), `Rendered` / `Source` for Markdown, `Copy` (reporting *Copied* or *Couldn't copy*), **Full screen** / **Exit full screen** (`Esc` also leaves it), `Show in files`, and `Download` (`GET /files/*`).
-   - Previews admit their state: a spinner while an image, page or PDF loads, and *"Couldn't open this file · Download it instead, or ask the agent to save it again."* when it cannot be shown. HTML always renders from the file URL in a sandboxed frame.
+   - Previews admit their state: a spinner while an image, page or PDF loads, and *"Couldn't open this file · Download it instead, or ask the agent to save it again."* when it cannot be shown. HTML renders from the bounded, sandboxed `/preview/*` response; PDF and images use that route's explicit media types. Downloads still use `/files/*`.
    - **Center tabs:** opening a file adds or selects its tab in the header strip; the strip scrolls the selected tab into view, caps every tab at `max-w-40`, and scrolls inside itself with no visible scrollbar, so a row of open files never widens the page. Closing the right pane leaves no box behind once its slide ends, so the page never scrolls sideways.
 3. **Targeted revision:** Selecting text inside an assistant message or preview surfaces **Cite in composer**, which adds the excerpt to the draft as a removable quote chip (sent as a Markdown blockquote with its source) so the user can request localized changes without restating the whole task.
-4. **Workspace files tab:** **Files** groups *This task's outputs* and *Other workspace files*, supporting drag/drop & button **Upload** (`PUT /files/*`), **Download**, and per-row **Delete** (`DELETE /files/*`) with an inline confirmation (*"Delete <name>?"* · **Delete** / **Keep**) rather than a dialog.
+4. **Workspace files tab:** **Files** groups *This task's outputs* and *Other workspace files*, supporting drag/drop & button **Upload** (`PUT /files/*`), **Download**, and per-row **Delete** (`DELETE /files/*`) with an inline confirmation (*"Delete <name>?"* · **Delete** / **Keep**) rather than a dialog. A duplicate upload requires an explicit replace decision. **Show in files** opens the file's parent directory; failed directory loads show an error and offer retry instead of showing another directory's rows.
 
 ---
 
@@ -110,9 +110,9 @@ Tenant content never loads on the portal origin.
 **Surface:** `web/workspace` + `web/desktop`
 
 1. **Contextual surfacing:** When an agent calls `computer_*` tools, a clickable inline pill (*"Loft is using the browser — Watch"*) opens or focuses the **Desktop** tab rather than forcing an idle desktop pane open on text-only chats.
-2. **Watch mode (default):** Displays the live read-only `/desktop/` noVNC stream, captioned with what it is: *"Separate from your own browser — sign-ins stay inside your workspace."*
+2. **Watch mode (default):** Displays the live read-only `/desktop/` noVNC stream, captioned with what it is: *"Separate from your own browser — sign-ins stay inside your workspace."* Watching an idle desktop does not start it.
 3. **Human takeover (`?control=1`):**
-   - Clicking **Take control** activates an unmistakable warning-tinted takeover banner (`You're in control · Agent paused on mouse & keyboard`) while `loftd`'s Cua gate rejects agent `input` and `exec` commands with `human_has_control`.
+   - Clicking **Take control** requests desktop activation and then the exclusive control lease. The warning-tinted takeover banner (`You're in control · Agent paused on mouse & keyboard`) appears only when the lease is held, while `loftd`'s Cua gate rejects agent `input` and `exec` commands with `human_has_control`.
    - Used for signing into third-party sites, 2FA, CAPTCHAs, or manual edits; credentials entered inside the browser stay out of model context and logs.
    - Clicking **`Hand back to <Agent>`** returns desktop control and lets the agent continue.
 4. **Pop-out desktop:** Opens `/desktop/` in its own window for extended manual work while keeping the workspace task intact.
@@ -123,12 +123,12 @@ Tenant content never loads on the portal origin.
 
 **Surface:** `web/workspace`
 
-1. **Terminal (`/terminal/ws`):** Quiet secondary right-pane tab kept mounted across tab switches so running commands and CLI-only tools preserve state.
+1. **Terminal (`/terminal/ws`):** Quiet secondary right-pane tab opened on demand and kept mounted across tab and layout switches so running commands and CLI-only tools preserve state. A disconnected session visibly offers reconnect and preserves unsent input.
 2. **On-demand Workspace Context popover:** Clicking the sidebar footer opens VM status, storage consumption and disk use, plus the continuity line *"Your work runs in your workspace — you can close this tab and it keeps going."*, and offers **Reconnect** while the connection is offline.
 3. **Evidence-based error recovery:**
    - **Budget / hourly spend limit (`429 loftbox_budget` + `Retry-After`):** Inline notice states the exact limit hit and reset timestamp; conversation history stays intact and unlocks automatically once the window resets.
    - **Hosted-tool refusal (`400`) or egress denial:** Names the refused tool type or blocked host and the admin policy remediation.
-   - **Transient connection loss:** Reconnects automatically on visibility/focus with capped backoff, and the calm banner names it instead of flashing (*Reconnecting… Your draft is safe.* / *You're offline. Your draft is safe and work will resume once you're back.* + **Reconnect**). A resync replays `sessions.list` and the active `session.attach`, so missed updates reappear without a reload.
+   - **Transient connection loss:** Reconnects automatically on visibility/focus with capped backoff, and the calm banner names it instead of flashing (*Reconnecting… Your draft is safe.* / *You're offline. Your draft is safe and work will resume once you're back.* + **Reconnect**). A resync runs `sessions.list` before the active `session.attach`, so missed updates and recorded turn outcomes reappear without a reload. It does not resend unacknowledged mutations.
 
 ---
 
@@ -139,7 +139,7 @@ Tenant content never loads on the portal origin.
 | Page | Capabilities |
 | --- | --- |
 | **Tenants** | View tenant identity, slot, VM state, last seen, and spend vs. budget; `Suspend` (immediate VM stop, key disable, session delete), `Resume`, `Stop VM`, and `Delete` (explicit confirmation) |
-| **Models & budgets** | Inspect catalog, override model pricing, set entitled models, budgets, RPM, and optional USD/hour limits, and enable individual hosted-tool types once priced ([PRODUCT.md](../../PRODUCT.md) §1 P10) |
-| **Agents** | Configure per-tenant access and `gateway` vs. `user` sign-in policy per installed ACP agent |
+| **Models & budgets** | Inspect catalog, override base, cache and tier pricing, set entitled models, budgets, RPM, and optional USD/hour limits, and enable individual hosted-tool types for defaults or individual tenants once priced ([PRODUCT.md](../../PRODUCT.md) §1 P10) |
+| **Agents** | Configure default and per-tenant access and `gateway` vs. `user` sign-in policy independently for each installed ACP agent |
 | **Egress** | Switch `denylist` / `allowlist` mode and edit global or per-agent domain rules |
-| **Activity** | Inspect gateway request logs, egress audit decisions, and VM lifecycle events |
+| **Activity** | Inspect gateway request logs, egress audit decisions, and VM lifecycle events; load older retained rows within stated limits |

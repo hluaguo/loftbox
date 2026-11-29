@@ -1,10 +1,12 @@
-import { desktopControlMessage, type Loftd } from "@loftbox/shared/api"
+import { createDesktopApi, desktopControlMessage, type Loftd } from "@loftbox/shared/api"
 import { render, screen, waitFor, within } from "@solidjs/testing-library"
+import { flush } from "solid-js"
 import { expect, test } from "vitest"
 import { App } from "../src/app.tsx"
 import { LoftdContext } from "../src/loftd-context.ts"
 import { reportDesktopControl } from "./fixtures/desktop-viewer.ts"
 import { createTestLoftd } from "./fixtures/test-loftd.ts"
+import { setViewportWidth } from "./viewport.ts"
 
 function renderApp(loftd: Loftd = createTestLoftd({ delayScale: 0 })) {
   render(() => (
@@ -47,11 +49,16 @@ async function openDesktop(): Promise<HTMLIFrameElement> {
 
 const handBack = () => screen.queryByRole("button", { name: "Hand back to Loft" })
 
+async function takeControl(frame: HTMLIFrameElement) {
+  screen.getByRole("button", { name: "Take control" }).click()
+  await waitFor(() => expect(frame.getAttribute("src")).toContain("control=1"))
+}
+
 test("a tab the desktop let in shows the hand-back banner and button", async () => {
   renderApp()
-  await openDesktop()
-  screen.getByRole("button", { name: "Take control" }).click()
-  reportDesktopControl("held")
+  const frame = await openDesktop()
+  await takeControl(frame)
+  reportDesktopControl("held", frame)
 
   expect(await screen.findByRole("button", { name: "Hand back to Loft" })).toBeTruthy()
   expect(screen.getByText("You're in control. Loft can look but won't click or type.")).toBeTruthy()
@@ -60,9 +67,9 @@ test("a tab the desktop let in shows the hand-back banner and button", async () 
 
 test("a tab refused the lock reads as watching, with Take control and no hand-back banner", async () => {
   renderApp()
-  await openDesktop()
-  screen.getByRole("button", { name: "Take control" }).click()
-  reportDesktopControl("refused")
+  const frame = await openDesktop()
+  await takeControl(frame)
+  reportDesktopControl("refused", frame)
 
   expect(await screen.findByText("Someone else is controlling this desktop.")).toBeTruthy()
   expect(screen.getByRole("button", { name: "Take control" })).toBeTruthy()
@@ -73,15 +80,15 @@ test("a tab refused the lock reads as watching, with Take control and no hand-ba
 test("a lock another tab holds never becomes this tab's control", async () => {
   const status = statusFor(true)
   renderApp(status.loftd)
-  await openDesktop()
+  const frame = await openDesktop()
   await waitFor(() => expect(status.polls()).toBeGreaterThan(0))
 
   expect(handBack()).toBeNull()
   expect(screen.queryByRole("region", { name: "Desktop control" })).toBeNull()
   expect(screen.getByRole("button", { name: "Take control" })).toBeTruthy()
 
-  screen.getByRole("button", { name: "Take control" }).click()
-  reportDesktopControl("refused")
+  await takeControl(frame)
+  reportDesktopControl("refused", frame)
   expect(await screen.findByText("Someone else is controlling this desktop.")).toBeTruthy()
   expect(handBack()).toBeNull()
 })
@@ -117,6 +124,57 @@ test("Take control asks the viewer again even when this tab already asked", asyn
 
   screen.getByRole("button", { name: "Take control" }).click()
   await waitFor(() => expect(frame.getAttribute("src")).toBe("/desktop/?control=1&attempt=2"))
+})
+
+test("watching is passive and a failed explicit desktop wake can be retried", async () => {
+  const first = Promise.withResolvers<Response>()
+  const second = Promise.withResolvers<Response>()
+  const requests: string[] = []
+  const desktop = createDesktopApi({ fetch: (url) => {
+    requests.push(url)
+    return requests.length === 1 ? first.promise : second.promise
+  } })
+  renderApp({ ...createTestLoftd({ delayScale: 0 }), desktop })
+  const frame = await openDesktop()
+  expect(requests).toEqual([])
+  screen.getByRole("button", { name: "Take control" }).click()
+  const pending = await screen.findByRole("button", { name: "Starting…" })
+  pending.click()
+  expect(requests).toEqual(["/desktop/wake"])
+  expect(frame.getAttribute("src")).toBe("/desktop/")
+
+  first.resolve(Response.json({ error: "cannot start desktop" }, { status: 503 }))
+  const retry = await screen.findByRole("button", { name: "Retry" })
+  expect(screen.getByRole("alert").textContent).toContain("Couldn't start the desktop.")
+  retry.click()
+  await waitFor(() => expect(requests).toEqual(["/desktop/wake", "/desktop/wake"]))
+  second.resolve(new Response(null, { status: 202 }))
+  await waitFor(() => expect(frame.getAttribute("src")).toBe("/desktop/?control=1&attempt=1"))
+})
+
+test("moving the desktop pane across layouts keeps one iframe and waits for its fresh control report", async () => {
+  setViewportWidth(1300)
+  renderApp()
+  const frame = await openDesktop()
+  screen.getByRole("button", { name: "Take control" }).click()
+  await waitFor(() => expect(frame.getAttribute("src")).toBe("/desktop/?control=1&attempt=1"))
+  reportDesktopControl("held", frame)
+  expect(await screen.findByRole("button", { name: "Hand back to Loft" })).toBeTruthy()
+
+  setViewportWidth(900)
+  window.dispatchEvent(new Event("resize"))
+  await waitFor(() => {
+    expect(document.querySelectorAll('iframe[title="Workspace desktop"]')).toHaveLength(1)
+    expect(screen.getByTitle("Workspace desktop").getAttribute("src")).toBe("/desktop/?control=1&attempt=2")
+    expect(handBack()).toBeNull()
+  })
+  const moved = screen.getByTitle("Workspace desktop") as HTMLIFrameElement
+  expect(moved).toBe(frame)
+  window.dispatchEvent(new MessageEvent("message", { data: desktopControlMessage("held", 1), origin: window.location.origin, source: moved.contentWindow }))
+  flush()
+  expect(handBack()).toBeNull()
+  reportDesktopControl("held", moved)
+  expect(await screen.findByRole("button", { name: "Hand back to Loft" })).toBeTruthy()
 })
 
 test("the workspace popover names the desktop's browser, never Browser on its own", async () => {
