@@ -221,6 +221,8 @@ Do NOT use `rounded-2xl` on UI frames or invent intermediate arbitrary radii.
 | Turn whose `turn` frame never arrived | **Lost the workspace connection mid-turn.** → **Reconnected. It's safe to ask the agent what happened.** |
 | ACP `available_commands` / slash command | **Skill** (*Weekly update*, "· From your admin") |
 | Remote MCP server / OAuth | Not shown: no connector surface exists until a connector policy does |
+| Remote MCP server / OAuth | Not shown: no connector surface exists until a connector policy does |
+| Gateway model id (`stub-openai-completions`, `claude-sonnet-4`) | The model's display name the admin set, with its one-line description in the picker row. The id is not a name: show it only when no name is set, and never as the label of the choice. |
 | Agent on `user` sign-in, ACP `authenticate` | **Sign in to \<Agent\>** — *uses your own account, not your workspace's* |
 | Vault locked and this browser has no key | **Sign in again** — *This browser doesn't have your \<Agent\> sign-in.* **Reset and sign in** — *This browser gets a new key, \<Agent\> signs in again from scratch, its local conversation history is deleted, and other browsers are signed out.* **Cancel** |
 | Tenant policy denies a hosted tool | **Not turned on for your workspace** — *Your admin decides which tools your workspace can use.* |

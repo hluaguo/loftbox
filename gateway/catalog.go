@@ -10,6 +10,7 @@ import (
 	"path"
 	"slices"
 	"strings"
+	"unicode/utf8"
 )
 
 //go:embed prices.json
@@ -42,15 +43,37 @@ func (c Cost) USD(u Usage) float64 {
 	return (float64(u.In)*rate.Input + float64(u.Out)*rate.Output + float64(u.CacheRead)*rate.CacheRead + float64(u.CacheWrite)*rate.CacheWrite) / 1e6
 }
 
+const (
+	MaxModelNameRunes        = 60
+	MaxModelDescriptionRunes = 200
+)
+
 type Model struct {
 	ID            string `json:"id"`
 	Provider      string `json:"provider"`
 	API           API    `json:"api"`
 	BaseURL       string `json:"baseUrl"`
+	Name          string `json:"name,omitempty"`
+	Description   string `json:"description,omitempty"`
 	Cost          *Cost  `json:"cost,omitempty"`
 	ContextWindow int64  `json:"contextWindow"`
 	MaxTokens     int64  `json:"maxTokens"`
 }
+
+func (m Model) labeled() Model {
+	m.Name = strings.TrimSpace(m.Name)
+	m.Description = strings.TrimSpace(m.Description)
+	return m
+}
+
+func (m Model) label() string {
+	if name := strings.TrimSpace(m.Name); name != "" {
+		return name
+	}
+	return m.ID
+}
+
+func (m Model) about() string { return strings.TrimSpace(m.Description) }
 
 func (m Model) validate() error {
 	switch {
@@ -60,6 +83,10 @@ func (m Model) validate() error {
 		return fmt.Errorf("model %s: api %q is not served", m.ID, m.API)
 	case !strings.HasPrefix(m.BaseURL, "https://") && !strings.HasPrefix(m.BaseURL, "http://"):
 		return fmt.Errorf("model %s: baseUrl %q must be an http(s) URL", m.ID, m.BaseURL)
+	case utf8.RuneCountInString(m.Name) > MaxModelNameRunes || strings.ContainsAny(m.Name, "\r\n"):
+		return fmt.Errorf("model %s: name must be one line of at most %d characters", m.ID, MaxModelNameRunes)
+	case utf8.RuneCountInString(m.Description) > MaxModelDescriptionRunes || strings.ContainsAny(m.Description, "\r\n"):
+		return fmt.Errorf("model %s: description must be one line of at most %d characters", m.ID, MaxModelDescriptionRunes)
 	}
 	if m.Cost == nil {
 		return nil

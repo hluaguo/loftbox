@@ -450,6 +450,29 @@ func (e *env) running(b *browser, account string) {
 	eventually(e.t, account+" running", func() bool { return e.vmState(b).State == portal.Running })
 }
 
+func (e *env) labelModel(b *browser, id, name, description string) {
+	e.t.Helper()
+	_, body := b.get("http://loft.test/api/admin/gateway/models")
+	var listed []gateway.Model
+	if err := json.Unmarshal([]byte(body), &listed); err != nil {
+		e.t.Fatalf("models: %s", body)
+	}
+	i := slices.IndexFunc(listed, func(m gateway.Model) bool { return m.ID == id })
+	if i < 0 {
+		e.t.Fatalf("no model %s in the catalog: %s", id, body)
+	}
+	listed[i].Name = name
+	listed[i].Description = description
+	raw, err := json.Marshal(listed[i])
+	if err != nil {
+		e.t.Fatal(err)
+	}
+	resp, body := b.doBody(http.MethodPut, "http://loft.test/api/admin/gateway/prices/"+url.PathEscape(id), string(raw), "Origin", "http://loft.test", "Content-Type", "application/json")
+	if resp.StatusCode != http.StatusOK {
+		e.t.Fatalf("label %s: %d %s", id, resp.StatusCode, body)
+	}
+}
+
 func TestSignInProvisionsAndForwardAuthRoutes(t *testing.T) {
 	e := newEnv(t, 2)
 	b := e.browser()
@@ -461,6 +484,7 @@ func TestSignInProvisionsAndForwardAuthRoutes(t *testing.T) {
 	if resp := b.auth("GET"); resp.StatusCode != http.StatusServiceUnavailable {
 		t.Fatalf("auth before wake: %d", resp.StatusCode)
 	}
+	e.labelModel(b, "stub-completions", "Loft Everyday", "General work")
 	resp, _ := b.get("http://ws.loft.test/auth", "X-Loftbox-Auth-Request", "1", "X-Forwarded-Method", "GET", "Accept", "text/html")
 	if resp.StatusCode != http.StatusFound || resp.Header.Get("Location") != "http://loft.test/wake" {
 		t.Fatalf("navigation before wake: %d %s", resp.StatusCode, resp.Header.Get("Location"))
@@ -486,6 +510,12 @@ func TestSignInProvisionsAndForwardAuthRoutes(t *testing.T) {
 	models, _ := os.ReadFile(filepath.Join(cfgDir, "models.json"))
 	if !strings.Contains(string(models), `"baseUrl":"http://gateway.internal/v1"`) {
 		t.Fatalf("models.json %s", models)
+	}
+	var shared []struct {
+		ID, Name, Description string
+	}
+	if err := json.Unmarshal(models, &shared); err != nil || len(shared) != 1 || shared[0].Name != "Loft Everyday" || shared[0].Description != "General work" {
+		t.Fatalf("models.json lost the admin's model label: %s", models)
 	}
 	agentsRaw, err := os.ReadFile(filepath.Join(cfgDir, "agents.json"))
 	if err != nil {
@@ -1127,14 +1157,26 @@ func TestAdminGatewayPricesAcceptASlashedModelID(t *testing.T) {
 	e := newEnv(t, 1)
 	b := e.browser()
 	b.enterWorkspace("alice")
-	price := `{"provider":"stub","api":"openai-completions","baseUrl":"http://127.0.0.1:1/v1","cost":{"input":1,"output":2,"cacheRead":0.1,"cacheWrite":1.25},"contextWindow":100,"maxTokens":10}`
+	price := `{"provider":"stub","api":"openai-completions","baseUrl":"http://127.0.0.1:1/v1","cost":{"input":1,"output":2,"cacheRead":0.1,"cacheWrite":1.25},"contextWindow":100,"maxTokens":10,"name":"Sonnet Everyday","description":"General work"}`
 	resp, body := b.doBody(http.MethodPut, "http://loft.test/api/admin/gateway/prices/anthropic%2Fclaude-sonnet-4-5", price, "Origin", "http://loft.test", "Content-Type", "application/json")
 	if resp.StatusCode != http.StatusOK {
 		t.Fatalf("price a model id with a slash: %d %s", resp.StatusCode, body)
 	}
 	resp, body = b.get("http://loft.test/api/admin/gateway/models")
-	if resp.StatusCode != http.StatusOK || !strings.Contains(body, `"id":"anthropic/claude-sonnet-4-5"`) {
-		t.Fatalf("slashed model id is not in the catalog: %d %s", resp.StatusCode, body)
+	if resp.StatusCode != http.StatusOK || !strings.Contains(body, `"id":"anthropic/claude-sonnet-4-5"`) || !strings.Contains(body, `"name":"Sonnet Everyday"`) || !strings.Contains(body, `"description":"General work"`) {
+		t.Fatalf("the catalog did not keep the slashed model's label: %d %s", resp.StatusCode, body)
+	}
+	long, err := json.Marshal(map[string]any{
+		"provider": "stub", "api": "openai-completions", "baseUrl": "http://127.0.0.1:1/v1",
+		"cost":          map[string]any{"input": 1, "output": 2, "cacheRead": 0.1, "cacheWrite": 1.25},
+		"contextWindow": 100, "maxTokens": 10, "name": strings.Repeat("n", 61),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp, body = b.doBody(http.MethodPut, "http://loft.test/api/admin/gateway/prices/anthropic%2Fclaude-sonnet-4-5", string(long), "Origin", "http://loft.test", "Content-Type", "application/json")
+	if resp.StatusCode != http.StatusBadRequest {
+		t.Fatalf("an overlong model name through the proxy: %d %s", resp.StatusCode, body)
 	}
 	resp, body = b.doBody(http.MethodDelete, "http://loft.test/api/admin/gateway/prices/anthropic%2Fclaude-sonnet-4-5", "", "Origin", "http://loft.test")
 	if resp.StatusCode != http.StatusNoContent {

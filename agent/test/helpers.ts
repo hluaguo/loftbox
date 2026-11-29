@@ -12,7 +12,7 @@ import { providerId } from "../src/models.ts";
 import { Store } from "../src/store.ts";
 
 export const modelList: GatewayModel[] = [
-  { id: "m1", api: "openai-completions", baseUrl: "http://gateway.internal/v1", contextWindow: 1000, maxTokens: 100, cost: { input: 1, output: 2, cacheRead: 0.1, cacheWrite: 1 } },
+  { id: "m1", name: "Loft M1", api: "openai-completions", baseUrl: "http://gateway.internal/v1", contextWindow: 1000, maxTokens: 100, cost: { input: 1, output: 2, cacheRead: 0.1, cacheWrite: 1 } },
 ];
 
 export async function tempDir(prefix: string): Promise<string> {

@@ -77,6 +77,8 @@ export type ModelPrice = {
 
 export type GatewayModel = {
   id: string
+  name?: string
+  description?: string
   provider: string
   api: string
   baseUrl: string
@@ -214,7 +216,7 @@ export function createAdminApi(options?: ApiOptions) {
         { method: "PUT", body: JSON.stringify({ priceUsd }) },
         options,
       ),
-    savePrice: (model: GatewayModel & { cost: ModelPrice }) =>
+    saveModel: (model: GatewayModel) =>
       requestJson<GatewayModel>(
         `/api/admin/gateway/prices/${encoded(model.id)}`,
         { method: "PUT", body: JSON.stringify(model) },

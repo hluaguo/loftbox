@@ -54,7 +54,10 @@ export function InlineAmount(props: {
   }
 
   return (
-    <span class={cls("inline-flex flex-col gap-0.5", props.align === "end" ? "items-end" : "items-start")}>
+    <span
+      class={cls("inline-flex flex-col gap-0.5", props.align === "end" ? "items-end" : "items-start")}
+      onClick={(event) => event.stopPropagation()}
+    >
       <Show
         when={editing()}
         fallback={
@@ -95,6 +98,96 @@ export function InlineAmount(props: {
             "h-6 w-20 rounded-lg border border-line-strong bg-surface px-1.5 text-[13px] tabular-nums text-ink",
             props.align === "end" && "text-end",
           )}
+        />
+      </Show>
+      <Show when={failed()}>
+        <span role="alert" class="text-xs text-danger">
+          {props.errorLabel}
+        </span>
+      </Show>
+    </span>
+  )
+}
+
+export function InlineText(props: {
+  label: string
+  value: string
+  placeholder: string
+  maxLength: number
+  onSave: (value: string) => Promise<void>
+  errorLabel: string
+}) {
+  const [editing, setEditing] = createSignal(false)
+  const [text, setText] = createSignal("")
+  const [pending, setPending] = createSignal(false)
+  const [failed, setFailed] = createSignal(false)
+
+  const begin = () => {
+    setText(props.value)
+    setFailed(false)
+    setEditing(true)
+  }
+
+  const stop = () => setEditing(false)
+
+  const commit = async () => {
+    const next = text().trim()
+    if (next === props.value) {
+      stop()
+      return
+    }
+    setPending(true)
+    try {
+      await props.onSave(next)
+      stop()
+      setFailed(false)
+    } catch {
+      stop()
+      setFailed(true)
+    } finally {
+      setPending(false)
+    }
+  }
+
+  return (
+    <span class="inline-flex min-w-0 flex-col gap-0.5" onClick={(event) => event.stopPropagation()}>
+      <Show
+        when={editing()}
+        fallback={
+          <Button
+            size="xs"
+            variant="ghost"
+            aria-label={`${props.label}, ${props.value === "" ? props.placeholder : props.value}`}
+            disabled={pending()}
+            class="-mx-1.5 justify-start px-1.5"
+            onClick={begin}
+          >
+            <Show when={props.value !== ""} fallback={<span class="text-ink-subtle">{props.placeholder}</span>}>
+              <span class="truncate text-ink">{props.value}</span>
+            </Show>
+          </Button>
+        }
+      >
+        <Input
+          aria-label={props.label}
+          value={text()}
+          maxlength={props.maxLength}
+          onValueChange={(value) => setText(value)}
+          onKeyDown={(event) => {
+            if (event.key === "Enter") {
+              event.preventDefault()
+              void commit()
+            }
+            if (event.key === "Escape") {
+              event.preventDefault()
+              stop()
+            }
+          }}
+          ref={(element) => {
+            element.focus()
+            element.select()
+          }}
+          class="h-6 w-40 rounded-lg border border-line-strong bg-surface px-1.5 text-[13px] text-ink"
         />
       </Show>
       <Show when={failed()}>

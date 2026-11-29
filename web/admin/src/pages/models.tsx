@@ -1,4 +1,4 @@
-import { InlineAmount, InlineRemove } from "../edit.tsx"
+import { InlineAmount, InlineRemove, InlineText } from "../edit.tsx"
 import { budget, spend, tenantLabel, tokens } from "../format.ts"
 import { gatewayHostedTools, hostedToolLabel } from "../hosted-tools.ts"
 import type { AdminApi, GatewayDefaults, GatewayKey, GatewayModel, HostedToolPrices, ModelPrice, TenantRow } from "../http.ts"
@@ -100,7 +100,12 @@ export function ModelsPage(props: { api: AdminApi }) {
   }
 
   const savePrice = async (model: GatewayModel, field: keyof ModelPrice, value: number) => {
-    const saved = await api.savePrice({ ...model, cost: { ...(model.cost ?? emptyPrice), [field]: value } })
+    const saved = await api.saveModel({ ...model, cost: { ...(model.cost ?? emptyPrice), [field]: value } })
+    replaceModel(saved)
+  }
+
+  const saveLabel = async (model: GatewayModel, field: { name?: string; description?: string }) => {
+    const saved = await api.saveModel({ ...model, ...field })
     replaceModel(saved)
   }
 
@@ -145,6 +150,34 @@ export function ModelsPage(props: { api: AdminApi }) {
 
   const columns: readonly Column<GatewayModel>[] = [
     { key: "model", header: "Model", cell: (model) => model.id },
+    {
+      key: "name",
+      header: "Name",
+      cell: (model) => (
+        <InlineText
+          label={`Name for ${model.id}`}
+          value={model.name ?? ""}
+          placeholder="Uses the id"
+          maxLength={60}
+          errorLabel="Couldn't save the name."
+          onSave={(value) => saveLabel(model, { name: value })}
+        />
+      ),
+    },
+    {
+      key: "description",
+      header: "Description",
+      cell: (model) => (
+        <InlineText
+          label={`Description for ${model.id}`}
+          value={model.description ?? ""}
+          placeholder="No description"
+          maxLength={200}
+          errorLabel="Couldn't save the description."
+          onSave={(value) => saveLabel(model, { description: value })}
+        />
+      ),
+    },
     { key: "provider", header: "Provider", cell: (model) => <span class="text-ink-muted">{model.provider}</span> },
     {
       key: "context",
@@ -204,7 +237,7 @@ export function ModelsPage(props: { api: AdminApi }) {
   return (
     <Page title="Models & budgets">
       <Show when={!loadError()} fallback={<LoadFailure message="Couldn't load models and budgets." onRetry={() => void load()} />}>
-        <Show when={models() && defaults()} fallback={<TableSkeleton label="Loading models…" columns={6} />}>
+        <Show when={models() && defaults()} fallback={<TableSkeleton label="Loading models…" columns={8} />}>
           <section
             aria-label="Defaults"
             class="mb-6 grid grid-cols-2 gap-px overflow-hidden rounded-xl border border-line bg-line sm:grid-cols-3"
@@ -276,8 +309,9 @@ export function ModelsPage(props: { api: AdminApi }) {
               <>
                 <div class="flex items-start gap-3 border-b border-line px-5 py-4">
                   <div class="min-w-0 flex-1">
-                    <DrawerTitle class="truncate text-base font-semibold text-ink">{model().id}</DrawerTitle>
+                    <DrawerTitle class="truncate text-base font-semibold text-ink">{model().name ?? model().id}</DrawerTitle>
                     <div class="truncate text-xs text-ink-subtle">
+                      {model().name ? `${model().id} · ` : ""}
                       {model().provider} · {tokens(model().contextWindow)} context
                     </div>
                   </div>

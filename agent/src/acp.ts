@@ -36,7 +36,7 @@ export function createAcpApp(opts: AcpServerOptions): { app: AgentApp; mcp: McpR
       category: "model",
       type: "select",
       currentValue: session.model,
-      options: opts.modelList.map((m) => ({ value: m.id, name: m.id })),
+      options: opts.modelList.map((m) => ({ value: m.id, name: m.name, description: m.description })),
     },
     {
       id: "mode",
