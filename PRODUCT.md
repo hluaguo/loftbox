@@ -298,7 +298,7 @@ Each agent runs as its own user, `agent-<name>`, so no agent can read another's 
 
 | Path | Behaviour |
 |---|---|
-| `/` | `web/workspace` (a placeholder page until the app is wired and built) |
+| `/` | `web/workspace`, built as `web-workspace` and embedded in `loftd`; a plain `go build` serves the placeholder page in `internal/guest/loftd/workspace/` |
 | `/acp/ws` | the workspace UI's session channel (§7.5) |
 | `/auth/<agent>/terminal?method=<id>` | a sign-in terminal for an agent on `user` sign-in: `loftd` looks up the method in the agent's own `authMethods`, refuses anything that isn't `type: "terminal"`, and sends its `args` and `env` to `loft-auth-<agent>.socket` (`Accept=yes`) in the first frame. When the process exits, `loftd` reconnects to the agent and tells every tab whether sign-in succeeded. |
 | `/terminal/ws` | a shell as `loft` in the workspace, through `loft-terminal.socket` (`Accept=yes`); `loftd pty` frames data and resize messages over the socket. Its environment (`/run/loft/terminal.env`) has the gateway variables and proxy credentials for identity `terminal`, so CLI agents without ACP also work there. |
