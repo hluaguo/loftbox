@@ -122,7 +122,7 @@ export function createAcpApp(opts: AcpServerOptions): { app: AgentApp; mcp: McpR
                 update: {
                   sessionUpdate: "tool_call",
                   toolCallId: tc.id,
-                  title: tc.name,
+                  title: toolCallTitle(tc.name, tc.arguments),
                   status: replayStatus(recordedCalls.get(tc.id)),
                   rawInput: tc.arguments,
                 },
@@ -198,6 +198,14 @@ export function createAcpApp(opts: AcpServerOptions): { app: AgentApp; mcp: McpR
       let notifyChain = Promise.resolve();
       const pendingPerms = new Set<Promise<void>>();
       const startedCalls = new Set<string>();
+      const titles = new Map<string, string>();
+      const titleFor = (callId: string, name: string, args: unknown): string => {
+        const known = titles.get(callId);
+        if (known !== undefined) return known;
+        const derived = toolCallTitle(name, args);
+        titles.set(callId, derived);
+        return derived;
+      };
       let turnError: string | undefined;
       let maxStepsHit = false;
       let truncated = false;
@@ -217,10 +225,11 @@ export function createAcpApp(opts: AcpServerOptions): { app: AgentApp; mcp: McpR
           pushUpdate({ sessionUpdate: "agent_thought_chunk", content: { type: "text", text: ev.delta } });
         } else if (ev.type === "approval") {
           startedCalls.add(ev.callId);
+          const title = titleFor(ev.callId, ev.name, ev.args);
           pushUpdate({
             sessionUpdate: "tool_call",
             toolCallId: ev.callId,
-            title: ev.name,
+            title,
             kind: ev.kind,
             status: "pending",
             rawInput: ev.args,
@@ -230,7 +239,7 @@ export function createAcpApp(opts: AcpServerOptions): { app: AgentApp; mcp: McpR
               await notifyChain;
               const res = await client.request("session/request_permission", {
                 sessionId: session.id,
-                toolCall: { toolCallId: ev.callId, title: ev.name, kind: ev.kind, rawInput: ev.args },
+                toolCall: { toolCallId: ev.callId, title, kind: ev.kind, rawInput: ev.args },
                 options: [
                   { optionId: "allow_once", name: "Allow once", kind: "allow_once" },
                   { optionId: "allow_always", name: "Always allow", kind: "allow_always" },
@@ -254,13 +263,14 @@ export function createAcpApp(opts: AcpServerOptions): { app: AgentApp; mcp: McpR
           pendingPerms.add(task);
           void task.finally(() => pendingPerms.delete(task));
         } else if (ev.type === "tool") {
+          const title = titleFor(ev.callId, ev.name, ev.args);
           if (ev.state === "running") {
             if (!startedCalls.has(ev.callId)) {
               startedCalls.add(ev.callId);
               pushUpdate({
                 sessionUpdate: "tool_call",
                 toolCallId: ev.callId,
-                title: ev.name,
+                title,
                 kind: ev.kind,
                 status: "in_progress",
                 rawInput: ev.args,
@@ -269,6 +279,7 @@ export function createAcpApp(opts: AcpServerOptions): { app: AgentApp; mcp: McpR
               pushUpdate({
                 sessionUpdate: "tool_call_update",
                 toolCallId: ev.callId,
+                title,
                 status: "in_progress",
               });
             }
@@ -278,7 +289,7 @@ export function createAcpApp(opts: AcpServerOptions): { app: AgentApp; mcp: McpR
               pushUpdate({
                 sessionUpdate: "tool_call",
                 toolCallId: ev.callId,
-                title: ev.name,
+                title,
                 kind: ev.kind,
                 status: "pending",
                 rawInput: ev.args,
@@ -287,6 +298,7 @@ export function createAcpApp(opts: AcpServerOptions): { app: AgentApp; mcp: McpR
             pushUpdate({
               sessionUpdate: "tool_call_update",
               toolCallId: ev.callId,
+              title,
               status: ev.state === "done" ? "completed" : "failed",
               ...(ev.outcome ? { content: ev.outcome.content.map(toAcpToolContent) } : {}),
             });
@@ -350,6 +362,57 @@ export async function serveAcp(opts: AcpServerOptions): Promise<void> {
   const conn = app.connect(stream);
   await conn.closed;
   mcp.closeAll();
+}
+
+const maxTitleText = 80;
+
+const fsVerbs: Record<string, string> = {
+  read: "Read",
+  list: "List",
+  search: "Search",
+  write: "Write",
+  edit: "Edit",
+  delete: "Delete",
+};
+
+export function toolCallTitle(name: string, args: unknown): string {
+  if (name === "shell") {
+    const command = stringArg(args, "command");
+    return command === undefined ? name : `Run \`${clip(oneLine(command))}\``;
+  }
+  if (name === "fs") {
+    const action = stringArg(args, "action");
+    const verb = action === undefined ? undefined : fsVerbs[action];
+    const target = stringArg(args, "path");
+    return verb === undefined || target === undefined ? name : `${verb} \`${clip(oneLine(target))}\``;
+  }
+  if (Object.keys(argsRecord(args) ?? {}).length === 0) return name;
+  return humanise(name) ?? name;
+}
+
+function argsRecord(args: unknown): Record<string, unknown> | undefined {
+  return typeof args === "object" && args !== null && !Array.isArray(args) ? (args as Record<string, unknown>) : undefined;
+}
+
+function stringArg(args: unknown, key: string): string | undefined {
+  const value = argsRecord(args)?.[key];
+  return typeof value === "string" && value.trim() !== "" ? value : undefined;
+}
+
+function humanise(name: string): string | undefined {
+  if (!/^[a-z0-9]+(?:[_-][a-z0-9]+)*$/.test(name)) return undefined;
+  const words = name.split(/[_-]/).filter((word) => word !== "");
+  const first = words[0];
+  if (first === undefined) return undefined;
+  return [first.charAt(0).toUpperCase() + first.slice(1), ...words.slice(1)].join(" ");
+}
+
+function oneLine(value: string): string {
+  return value.replace(/\s+/g, " ").trim();
+}
+
+function clip(value: string): string {
+  return value.length > maxTitleText ? `${value.slice(0, maxTitleText - 1)}…` : value;
 }
 
 function replayStatus(status: string | undefined): "completed" | "failed" {
