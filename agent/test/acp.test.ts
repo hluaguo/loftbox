@@ -44,8 +44,8 @@ rl.on("line", (line) => {
 `;
 
 const testModels: GatewayModel[] = [
-  { id: "m1", api: "openai-completions", baseUrl: "http://127.0.0.1:1", contextWindow: 1000, maxTokens: 100, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 } },
-  { id: "m2", api: "openai-completions", baseUrl: "http://127.0.0.1:1", contextWindow: 2000, maxTokens: 200, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 } },
+  { id: "m1", name: "m1", api: "openai-completions", baseUrl: "http://127.0.0.1:1", contextWindow: 1000, maxTokens: 100, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 } },
+  { id: "m2", name: "Loft Fast", description: "Everyday work", api: "openai-completions", baseUrl: "http://127.0.0.1:1", contextWindow: 2000, maxTokens: 200, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 } },
 ];
 
 test("ACP lifecycle: initialize, MCP computer_* tools, permissions, config options, cancel and session/load", async () => {
@@ -108,6 +108,15 @@ test("ACP lifecycle: initialize, MCP computer_* tools, permissions, config optio
     const created = await ctx.request<NewSessionResponse>("session/new", { cwd: wsDir, mcpServers: mcpCfg });
     createdSessionId = created.sessionId;
     assert.equal(created.configOptions?.length, 2);
+    const modelOptions = created.configOptions?.find((option) => option.id === "model");
+    assert.ok(modelOptions?.type === "select");
+    assert.deepEqual(
+      modelOptions.options.map((option) => ("value" in option ? [option.value, option.name, option.description] : null)),
+      [
+        ["m1", "m1", undefined],
+        ["m2", "Loft Fast", "Everyday work"],
+      ],
+    );
 
     faux.setResponses([
       fauxAssistantMessage([fauxToolCall("computer_screenshot", {})], { stopReason: "toolUse" }),

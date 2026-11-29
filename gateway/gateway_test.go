@@ -12,6 +12,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -782,6 +783,51 @@ func TestPriceOverrideCannotMoveAProviderKey(t *testing.T) {
 	}
 	if resp, body := h.do(h.control, "PUT", "/control/prices/acme-claude", h.admin, priced(h.upstream)); resp.StatusCode != 200 {
 		t.Fatalf("price override on the operator's base URL: %d %s", resp.StatusCode, body)
+	}
+}
+
+func TestModelLabelReachesTheModelsFile(t *testing.T) {
+	h := newHarness(t)
+	h.key(alice)
+	priced := func(extra map[string]any) map[string]any {
+		body := map[string]any{
+			"provider": "stub", "api": "openai-completions", "baseUrl": h.upstream + "/v1",
+			"cost":          map[string]any{"input": 1, "output": 1, "cacheRead": 0, "cacheWrite": 0},
+			"contextWindow": 10, "maxTokens": 5,
+		}
+		for k, v := range extra {
+			body[k] = v
+		}
+		return body
+	}
+	if resp, body := h.do(h.control, "PUT", "/control/prices/stub-completions", h.admin, priced(map[string]any{"name": "  Loft Fast  ", "description": "  Everyday work  "})); resp.StatusCode != 200 {
+		t.Fatalf("label a served model: %d %s", resp.StatusCode, body)
+	}
+	if resp, body := h.do(h.control, "PUT", "/control/prices/stub-responses", h.admin, priced(map[string]any{"name": strings.Repeat("long", 40)})); resp.StatusCode != 400 {
+		t.Fatalf("overlong name accepted: %d %s", resp.StatusCode, body)
+	}
+	resp, body := h.do(h.control, "GET", "/control/keys/"+string(alice)+"/models", h.admin, nil)
+	if resp.StatusCode != 200 {
+		t.Fatalf("%d %s", resp.StatusCode, body)
+	}
+	var models []struct {
+		ID, Name, Description string
+	}
+	if err := json.Unmarshal(body, &models); err != nil {
+		t.Fatal(err)
+	}
+	find := func(id string) (string, string) {
+		i := slices.IndexFunc(models, func(m struct{ ID, Name, Description string }) bool { return m.ID == id })
+		if i < 0 {
+			t.Fatalf("%s is not in models.json: %s", id, body)
+		}
+		return models[i].Name, models[i].Description
+	}
+	if name, description := find("stub-completions"); name != "Loft Fast" || description != "Everyday work" {
+		t.Fatalf("stub-completions is %q / %q in models.json", name, description)
+	}
+	if name, description := find("stub-messages"); name != "stub-messages" || description != "" {
+		t.Fatalf("an unlabelled model is %q / %q in models.json", name, description)
 	}
 }
 

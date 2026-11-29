@@ -33,7 +33,7 @@ async function gateway(status: number, body: unknown) {
 }
 
 async function gatewayAgent(baseUrl: string) {
-  const modelList: GatewayModel[] = [{ id: "m1", api: "openai-completions", baseUrl, contextWindow: 1000, maxTokens: 100, cost }];
+  const modelList: GatewayModel[] = [{ id: "m1", name: "Loft M1", api: "openai-completions", baseUrl, contextWindow: 1000, maxTokens: 100, cost }];
   const store = new Store(path.join(await tempDir("loft-gateway-"), "agent.db"));
   const agent = new Agent({ store, models: gatewayModels(modelList, "loft-key"), modelList, workspace: new Workspace(await tempDir("loft-gateway-ws-")) });
   return { agent, store };
@@ -84,7 +84,7 @@ test("an unknown model id is refused before any request", async () => {
 
 test("a gateway 429 keeps its status and text in the turn error the client sees", async () => {
   const server = await gateway(429, { error: { message: "Rate limit reached for m1. Please try again in 20s.", type: "rate_limit_error" } });
-  const modelList: GatewayModel[] = [{ id: "m1", api: "openai-completions", baseUrl: server.baseUrl, contextWindow: 1000, maxTokens: 100, cost }];
+  const modelList: GatewayModel[] = [{ id: "m1", name: "Loft M1", api: "openai-completions", baseUrl: server.baseUrl, contextWindow: 1000, maxTokens: 100, cost }];
   const workspaceDir = await tempDir("loft-gateway-ws-");
   const store = new Store(path.join(await tempDir("loft-gateway-"), "agent.db"));
   const agent = new Agent({ store, models: gatewayModels(modelList, "loft-key"), modelList, workspace: new Workspace(workspaceDir) });

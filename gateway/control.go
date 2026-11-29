@@ -355,6 +355,8 @@ type guestModel struct {
 	Provider      string `json:"provider"`
 	API           API    `json:"api"`
 	BaseURL       string `json:"baseUrl"`
+	Name          string `json:"name"`
+	Description   string `json:"description,omitempty"`
 	ContextWindow int64  `json:"contextWindow"`
 	MaxTokens     int64  `json:"maxTokens"`
 	Cost          Cost   `json:"cost"`
@@ -382,7 +384,7 @@ func (g *Gateway) tenantModels(w http.ResponseWriter, r *http.Request) {
 		if !ok || m.Cost == nil || !k.allows(id) || slices.ContainsFunc(out, func(x guestModel) bool { return x.ID == id }) {
 			continue
 		}
-		out = append(out, guestModel{ID: m.ID, Provider: m.Provider, API: m.API, BaseURL: m.API.guestBaseURL(g.guestURL), ContextWindow: m.ContextWindow, MaxTokens: m.MaxTokens, Cost: *m.Cost})
+		out = append(out, guestModel{ID: m.ID, Provider: m.Provider, API: m.API, BaseURL: m.API.guestBaseURL(g.guestURL), Name: m.label(), Description: m.about(), ContextWindow: m.ContextWindow, MaxTokens: m.MaxTokens, Cost: *m.Cost})
 	}
 	httpx.WriteJSON(w, http.StatusOK, out)
 }
@@ -419,6 +421,7 @@ func (g *Gateway) putPrice(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	m.ID = r.PathValue("model")
+	m = m.labeled()
 	if err := m.validate(); err != nil {
 		httpx.Error(w, http.StatusBadRequest, err.Error())
 		return

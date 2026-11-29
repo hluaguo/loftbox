@@ -96,6 +96,35 @@ test("models render with prices and an inline edit saves", async () => {
   await waitFor(() => expect(within(table).getByText("$4")).toBeTruthy())
 })
 
+test("the display name is edited in its cell and saved with the rest of the model", async () => {
+  const state = freshState()
+  const server = modelsServer(state)
+  render(() => <App api={server.api} />)
+  const table = await screen.findByRole("table", { name: "Models" })
+  expect(within(table).getByText("Uses the id")).toBeTruthy()
+  expect(within(table).getByText("No description")).toBeTruthy()
+
+  screen.getByRole("button", { name: "Name for claude-sonnet-4, Uses the id" }).click()
+  const name = await screen.findByRole("textbox", { name: "Name for claude-sonnet-4" })
+  expect(screen.queryByRole("dialog")).toBeNull()
+  fireEvent.input(name, { target: { value: "Loft Everyday" } })
+  await waitFor(() => expect((name as HTMLInputElement).value).toBe("Loft Everyday"))
+  fireEvent.keyDown(name, { key: "Enter" })
+
+  await waitFor(() => {
+    expect(server.calls.some((call) => call.method === "PUT" && call.url === "/api/admin/gateway/prices/claude-sonnet-4")).toBe(true)
+  })
+  const call = server.calls.find((row) => row.method === "PUT" && row.url === "/api/admin/gateway/prices/claude-sonnet-4")
+  if (!call) throw new Error("no label request")
+  const body = JSON.parse(call.body ?? "null") as GatewayModel
+  expect(body.name).toBe("Loft Everyday")
+  expect(body.cost).toEqual({ input: 3, output: 15, cacheRead: 0.3, cacheWrite: 3.75 })
+  await waitFor(() => expect(within(table).getByText("Loft Everyday")).toBeTruthy())
+
+  screen.getByRole("button", { name: "Open claude-sonnet-4" }).click()
+  expect(await screen.findByRole("dialog", { name: "Loft Everyday" })).toBeTruthy()
+})
+
 test("Escape cancels an inline edit and leaves the price alone", async () => {
   const server = modelsServer(freshState())
   render(() => <App api={server.api} />)

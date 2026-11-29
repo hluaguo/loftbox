@@ -221,6 +221,7 @@ Do NOT use `rounded-2xl` on UI frames or invent intermediate arbitrary radii.
 | Provider usage limit on a `user` agent | **Weekly limit reached · resets Monday 09:00** — the window and the reset exactly as the agent sent them; with neither, **Usage limit reached.** |
 | Turn whose `turn` frame never arrived | **Lost the workspace connection mid-turn.** → **Reconnected. It's safe to ask the agent what happened.** |
 | ACP `available_commands` / slash command | **Skill** (*Weekly update*, "· From your admin") |
+| Gateway model id (`stub-openai-completions`, `claude-sonnet-4`) | The model's display name the admin set, with its one-line description in the picker row. The id is not a name: show it only when no name is set, and never as the label of the choice. |
 | Remote MCP server / OAuth | **Connector** — **Connect** / **Signing in…** / **Connected** |
 | Agent on `user` sign-in, ACP `authenticate` | **Sign in to \<Agent\>** — *uses your own account, not your workspace's* |
 | Vault locked and this browser has no key | **Sign in again** — *This browser doesn't have your \<Agent\> sign-in.* **Reset and sign in** — *This browser gets a new key, \<Agent\> signs in again from scratch, its local conversation history is deleted, and other browsers are signed out.* **Cancel** |

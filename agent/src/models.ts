@@ -12,6 +12,8 @@ type ServedApi = (typeof servedApis)[number];
 
 export type GatewayModel = {
   id: string;
+  name: string;
+  description?: string;
   api: ServedApi;
   baseUrl: string;
   contextWindow: number;
@@ -29,13 +31,22 @@ export function parseModels(text: string): GatewayModel[] {
     throw new Error("models file must be a non-empty array");
   }
   return raw.map((entry: Record<string, unknown>, i) => {
-    const { id, api, baseUrl, contextWindow, maxTokens, cost } = entry;
+    const { id, name, description, api, baseUrl, contextWindow, maxTokens, cost } = entry;
     if (typeof id !== "string" || !isServed(api) || typeof baseUrl !== "string" || typeof contextWindow !== "number" || typeof maxTokens !== "number") {
       throw new Error(`models file entry ${i} needs id, a served api, baseUrl, contextWindow and maxTokens`);
     }
     const c = (cost ?? {}) as Record<string, unknown>;
     const price = (k: string) => (typeof c[k] === "number" ? (c[k] as number) : 0);
-    return { id, api, baseUrl, contextWindow, maxTokens, cost: { input: price("input"), output: price("output"), cacheRead: price("cacheRead"), cacheWrite: price("cacheWrite") } };
+    return {
+      id,
+      name: typeof name === "string" && name.trim() !== "" ? name : id,
+      description: typeof description === "string" && description.trim() !== "" ? description : undefined,
+      api,
+      baseUrl,
+      contextWindow,
+      maxTokens,
+      cost: { input: price("input"), output: price("output"), cacheRead: price("cacheRead"), cacheWrite: price("cacheWrite") },
+    };
   });
 }
 
@@ -46,7 +57,7 @@ export async function loadModels(file: string): Promise<GatewayModel[]> {
 export function toPiModel(m: GatewayModel): Model<Api> {
   return {
     id: m.id,
-    name: m.id,
+    name: m.name,
     api: m.api,
     provider: providerId,
     baseUrl: m.baseUrl,
