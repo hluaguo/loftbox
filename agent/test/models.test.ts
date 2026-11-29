@@ -24,8 +24,10 @@ test("a model carries the admin's display name and falls back to its id", () => 
   assert.equal(plain?.description, undefined);
   assert.equal(named?.name, "Loft Everyday");
   assert.equal(named?.description, "General work");
-  assert.equal(toPiModel(named!).name, "Loft Everyday");
-  assert.equal(toPiModel(plain!).name, "claude-x");
+  assert.ok(named);
+  assert.ok(plain);
+  assert.equal(toPiModel(named).name, "Loft Everyday");
+  assert.equal(toPiModel(plain).name, "claude-x");
 });
 
 test("malformed models files are refused", () => {

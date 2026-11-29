@@ -54,10 +54,7 @@ export function InlineAmount(props: {
   }
 
   return (
-    <span
-      class={cls("inline-flex flex-col gap-0.5", props.align === "end" ? "items-end" : "items-start")}
-      onClick={(event) => event.stopPropagation()}
-    >
+    <span class={cls("inline-flex flex-col gap-0.5", props.align === "end" ? "items-end" : "items-start")}>
       <Show
         when={editing()}
         fallback={
@@ -150,7 +147,7 @@ export function InlineText(props: {
   }
 
   return (
-    <span class="inline-flex min-w-0 flex-col gap-0.5" onClick={(event) => event.stopPropagation()}>
+    <span class="inline-flex min-w-0 flex-col gap-0.5">
       <Show
         when={editing()}
         fallback={

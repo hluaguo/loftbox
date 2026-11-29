@@ -45,7 +45,12 @@ export function DataTable<T>(props: {
             {(row) => (
               <tr
                 data-row={props.rowKey(row)}
-                onClick={() => { if (props.openOnRowPress) open(row) }}
+                onClick={(event) => {
+                  if (!props.openOnRowPress) return
+                  const target = event.target
+                  if (target instanceof Element && target.closest("button, a, input, textarea, select, [contenteditable]")) return
+                  open(row)
+                }}
                 class={cls("border-b border-line last:border-0", props.openOnRowPress && "cursor-pointer hover:bg-hover")}
               >
                 <For each={props.columns}>

@@ -1,5 +1,5 @@
 import type { DesktopControlPhase, WorkspaceStatus } from "@loftbox/shared/api"
-import { useDelayedValue, useDocumentEvent, useInterval, useTimeout } from "@loftbox/shared/effects"
+import { useDelayedValue, useDocumentEvent, useInterval, useTimeout, useTrackedEffect } from "@loftbox/shared/effects"
 import { Badge } from "@loftbox/shared/ui/badge"
 import { Button, IconButton } from "@loftbox/shared/ui/button"
 import { Icon, Spinner } from "@loftbox/shared/ui/icon"
@@ -7,7 +7,7 @@ import { useWorkspaceLayout } from "@loftbox/shared/ui/layout"
 import { SplitView } from "@loftbox/shared/ui/split"
 import { Button as BaseButton } from "@ui-sdk/solid/button"
 import { Dialog, DialogBackdrop, DialogContent, DialogTitle } from "@ui-sdk/solid/dialog"
-import { createEffect, createMemo, createSignal, createStore, Show } from "solid-js"
+import { createMemo, createSignal, createStore, Show } from "solid-js"
 import { useLoftd } from "./loftd-context.ts"
 import { needsYouReason, statusOf, vaultNeedsYou } from "./state/workspace.ts"
 import { createWorkspace, pendingPermission, type Prompt, type TimelineItem } from "./state/workspace.ts"
@@ -187,7 +187,7 @@ export function App() {
     if (session === null) return destination === null ? null : { task: null, agent: null, view: destination }
     return { task: session.id, agent: session.agent, view: destination }
   }
-  createEffect(
+  useTrackedEffect(
     () => ({ loaded: state.sessionsLoaded, sessions: state.sessions, place: place() }),
     (next) => {
       if (!placeRestored) {

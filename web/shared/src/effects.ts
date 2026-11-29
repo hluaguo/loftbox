@@ -64,6 +64,10 @@ export function useDelayedValue<T>(
   return shown
 }
 
+export function useTrackedEffect<T>(compute: () => T, effect: (value: T) => void): void {
+  createEffect(compute, effect)
+}
+
 export function useSubscription(subscribe: () => () => void): void {
   onCleanup(subscribe())
 }
