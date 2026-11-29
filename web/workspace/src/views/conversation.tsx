@@ -17,7 +17,7 @@ import { Textarea } from "@ui-sdk/solid/textarea"
 import { createMemo, createSignal, For, Match, Show, Switch } from "solid-js"
 import { useLoftd } from "../loftd-context.ts"
 import { changedInReply, type Prompt, type QueuedPrompt, type SessionUsage, type SessionView, type TimelineItem, unknownLine } from "../state/workspace.ts"
-import { DiffPreview, type WorkItem, WorkBlock } from "./activity.tsx"
+import { DiffPreview, stepAction, type WorkItem, WorkBlock } from "./activity.tsx"
 import { fileFormat, fileName, toolCommand } from "./format.ts"
 import { BlockedNotice, blockedBy, cardOf, HandoffCard, handoffOf, LimitNotice, QuestionCard, questionOf, ScopePopover } from "./cards.tsx"
 import { RichText } from "./rich-text.tsx"
@@ -329,6 +329,18 @@ const optionPill: Record<PermissionOption["kind"], string> = {
   reject_always: "ui-btn-ghost",
 }
 
+const designedAlways: Partial<Record<PermissionOption["kind"], string>> = {
+  allow_always: "Always allow in this task",
+  reject_always: "Always deny in this task",
+}
+
+const genericNames = new Set(["always allow", "always deny", "never allow"])
+
+export function permissionLabel(option: PermissionOption): string {
+  const designed = designedAlways[option.kind]
+  return designed && genericNames.has(option.name.trim().toLowerCase()) ? designed : option.name
+}
+
 export function PermissionCard(props: {
   item: Extract<TimelineItem, { kind: "permission" }>
   agent: string
@@ -347,15 +359,17 @@ export function PermissionCard(props: {
     return "No answer needed anymore"
   }
   const command = () => toolCommand(props.item.toolCall)
-  const subject = () => {
+  const action = () => stepAction(props.item.toolCall)?.[0]
+  const headlineAction = () =>
+    command() === null ? (action() ?? props.item.toolCall.title?.replace(/^./, (c) => c.toLowerCase())) : "run a command"
+  const settledAction = () => {
     const line = command()
-    return line === null ? props.item.toolCall.title : `run \`${line}\``
+    return line === null ? (action() ?? props.item.toolCall.title) : `run \`${line}\``
   }
   const settledText = () =>
     declined()
-      ? `You declined: ${subject()} — ${props.agent} will try another way or ask you.`
-      : `${outcome()}: ${subject()}`
-  const intent = () => (command() === null ? props.item.toolCall.title?.replace(/^./, (c) => c.toLowerCase()) : "run a command")
+      ? `You declined: ${settledAction()} — ${props.agent} will try another way or ask you.`
+      : `${outcome()}: ${settledAction()}`
   const scope = () => props.item.toolCall.locations?.[0]?.path
   const overflowOptions = () => props.item.options.length > INLINE_OPTIONS
   const inlineOptions = (): readonly PermissionOption[] => {
@@ -367,7 +381,9 @@ export function PermissionCard(props: {
   const menuItems = (): readonly MenuAction[] => {
     if (!overflowOptions()) return []
     const shown = new Set(inlineOptions().map((option) => option.optionId))
-    return props.item.options.filter((option) => !shown.has(option.optionId)).map((option) => ({ value: option.optionId, label: option.name }))
+    return props.item.options
+      .filter((option) => !shown.has(option.optionId))
+      .map((option) => ({ value: option.optionId, label: permissionLabel(option) }))
   }
   const diff = () =>
     props.item.toolCall.content?.find((c): c is Extract<ToolCallContent, { type: "diff" }> => c.type === "diff")
@@ -409,7 +425,7 @@ export function PermissionCard(props: {
             </span>
             <div class="flex min-w-0 flex-col">
               <span class="text-sm font-medium text-ink">
-                {props.agent} would like to {intent()}
+                {props.agent} would like to {headlineAction()}
               </span>
               <span class="text-xs text-ink-muted">Nothing changes until you choose. You can also type below to say what to do instead.</span>
             </div>
@@ -455,7 +471,7 @@ export function PermissionCard(props: {
                     optionPill[option.kind],
                   )}
                 >
-                  {option.name}
+                  {permissionLabel(option)}
                 </BaseButton>
               )}
             </For>
@@ -945,7 +961,7 @@ export function Composer(props: {
           }}
           class="block max-h-60 min-h-12 w-full resize-none bg-transparent px-4 pt-3.5 pb-1 text-sm/6 text-ink caret-accent outline-none placeholder:text-ink-subtle"
         />
-        <div class="flex items-center gap-1 px-2 pb-2">
+        <div data-composer="toolbar" class="flex min-w-0 flex-nowrap items-center gap-1 px-2 pb-2">
           <FileInputTrigger
             aria-label="Attach files"
             class="ui-button-frame ui-btn-ghost inline-flex size-7 items-center justify-center rounded-full select-none"
@@ -955,28 +971,32 @@ export function Composer(props: {
           <ToolsMenu commands={props.commands} onSkill={useSkill} />
           <Show when={mode()}>
             {(option) => (
-              <ChoiceSelect
-                label={option().name}
-                items={selectChoices(option())}
-                value={currentValue(option())}
-                onValueChange={(value) => props.onConfigure(option().id, value)}
-              />
-            )}
-          </Show>
-          <ScopePopover />
-          <div class="ms-auto flex items-center gap-1.5">
-            <Show when={contextWarning(props.usage)}>{(warning) => <span class="text-xs text-warning">{warning()}</span>}</Show>
-            <Show when={uploading().length > 0}>
-              <span class="text-xs text-ink-subtle">Uploading files…</span>
-            </Show>
-            <Show when={model()}>
-              {(option) => (
+              <div data-composer="mode" class="flex min-w-0 max-w-36 shrink [&>button]:min-w-0 [&>button>span:first-child]:truncate">
                 <ChoiceSelect
                   label={option().name}
                   items={selectChoices(option())}
                   value={currentValue(option())}
                   onValueChange={(value) => props.onConfigure(option().id, value)}
                 />
+              </div>
+            )}
+          </Show>
+          <ScopePopover />
+          <div class="ms-auto flex min-w-0 items-center gap-1.5">
+            <Show when={contextWarning(props.usage)}>{(warning) => <span class="text-xs text-warning">{warning()}</span>}</Show>
+            <Show when={uploading().length > 0}>
+              <span class="text-xs text-ink-subtle">Uploading files…</span>
+            </Show>
+            <Show when={model()}>
+              {(option) => (
+                <div data-composer="model" class="flex min-w-0 max-w-40 shrink justify-end [&>button]:min-w-0 [&>button>span:first-child]:truncate">
+                  <ChoiceSelect
+                    label={option().name}
+                    items={selectChoices(option())}
+                    value={currentValue(option())}
+                    onValueChange={(value) => props.onConfigure(option().id, value)}
+                  />
+                </div>
               )}
             </Show>
             <Show when={props.running}>

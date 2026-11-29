@@ -2,7 +2,8 @@ import type { Loftd, TerminalApi } from "@loftbox/shared/api"
 import { Badge } from "@loftbox/shared/ui/badge"
 import { Button } from "@loftbox/shared/ui/button"
 import { Segmented } from "@loftbox/shared/ui/segmented"
-import { cleanup, fireEvent, render, screen } from "@solidjs/testing-library"
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@solidjs/testing-library"
+import { createSignal } from "solid-js"
 import { expect, test } from "vitest"
 import { LoftdContext } from "../src/loftd-context.ts"
 import { HandoffCard } from "../src/views/cards.tsx"
@@ -265,6 +266,51 @@ function underlines(element: Element): readonly string[] {
     .filter((token) => token.startsWith("after:") || token.startsWith("data-selected:after:"))
     .toSorted()
 }
+
+test("the strip scrolls the selected tab into view, caps tab width and keeps its own scrollbar", async () => {
+  const scrolled: Element[] = []
+  const original = Element.prototype.scrollIntoView
+  Element.prototype.scrollIntoView = function scrollIntoView(...args: Parameters<Element["scrollIntoView"]>) {
+    scrolled.push(this)
+    return Reflect.apply(original, this, args)
+  }
+  try {
+    const firstSeven = ["notes.md", "table.csv", "chart.svg", "report.html", "data.bin", "doc.pdf", "letter.txt"]
+    const [files, setFiles] = createSignal(firstSeven)
+    const [active, setActive] = createSignal("letter.txt")
+    render(() => (
+      <LoftdContext value={createTestLoftd({ delayScale: 0 })}>
+        <MainTabs
+          title="Q3 sales summary"
+          files={files()}
+          active={active()}
+          onActive={setActive}
+          onClose={noop}
+          onShowInFiles={noop}
+          actions={<span />}
+          task={<p>Task conversation</p>}
+        />
+      </LoftdContext>
+    ))
+    const strip = screen.getByRole("tablist", { name: "Open in this task" })
+    await waitFor(() => expect(scrolled).toContain(within(strip).getByRole("tab", { name: /letter\.txt/ })))
+    expect(classes(strip)).toContain("overflow-x-auto")
+    expect(classes(strip).some((token) => token.includes("scrollbar-width:none"))).toBe(true)
+    for (const tab of within(strip).getAllByRole("tab")) expect(classes(tab)).toContain("max-w-40")
+
+    scrolled.length = 0
+    setFiles([...firstSeven, "sample.png"])
+    setActive("sample.png")
+    const eighth = await within(strip).findByRole("tab", { name: /sample\.png/ })
+    await waitFor(() => expect(scrolled).toContain(eighth))
+
+    const third = within(strip).getByRole("tab", { name: /chart\.svg/ })
+    fireEvent.click(third)
+    await waitFor(() => expect(scrolled).toContain(third))
+  } finally {
+    Element.prototype.scrollIntoView = original
+  }
+})
 
 test("the task and pane tabs share one underline implementation", async () => {
   render(() => (
