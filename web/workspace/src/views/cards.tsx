@@ -1,19 +1,16 @@
 import type { ToolCall } from "@agentclientprotocol/sdk"
-import type { Connector } from "@loftbox/shared/api"
-import { useSubscription } from "@loftbox/shared/effects"
 import { Badge } from "@loftbox/shared/ui/badge"
 import { Button, IconButton } from "@loftbox/shared/ui/button"
 import { cls } from "@loftbox/shared/ui/cls"
 import { ErrorNotice } from "@loftbox/shared/ui/error-notice"
-import { Icon, Spinner } from "@loftbox/shared/ui/icon"
+import { Icon } from "@loftbox/shared/ui/icon"
 import { Button as BaseButton } from "@ui-sdk/solid/button"
 import { Collapsible, CollapsiblePanel, CollapsibleTrigger } from "@ui-sdk/solid/collapsible"
 import { Popover, PopoverContent, PopoverTitle, PopoverTrigger } from "@ui-sdk/solid/popover"
 import { Radio, RadioGroup } from "@ui-sdk/solid/radio"
 import { Textarea } from "@ui-sdk/solid/textarea"
 import type { JSX } from "@solidjs/web"
-import { createSignal, For, Match, Show, Switch } from "solid-js"
-import { useLoftd } from "../loftd-context.ts"
+import { createSignal, For, Show } from "solid-js"
 
 export type QuestionOption = { readonly label: string; readonly description?: string; readonly recommended?: boolean }
 
@@ -31,7 +28,6 @@ export type QuestionCardData = {
 }
 
 export type Card =
-  | { readonly kind: "connect"; readonly connector: string }
   | { readonly kind: "handoff"; readonly reason: string }
   | { readonly kind: "question"; readonly data: QuestionCardData }
 
@@ -75,7 +71,6 @@ export function cardOf(call: ToolCall): Card | null {
   const card = call["_meta"]?.["loftbox/card"]
   if (typeof card !== "object" || card === null) return null
   const kind = Reflect.get(card, "kind")
-  if (kind === "connect") return { kind, connector: String(Reflect.get(card, "connector")) }
   if (kind === "handoff") return { kind, reason: String(Reflect.get(card, "reason")) }
   if (kind === "question") {
     const data = parseQuestionCard(Reflect.get(card, "data"))
@@ -87,11 +82,6 @@ export function cardOf(call: ToolCall): Card | null {
 export function questionOf(call: ToolCall): QuestionCardData | null {
   const card = cardOf(call)
   return card?.kind === "question" ? card.data : null
-}
-
-export function connectorOf(call: ToolCall): string | null {
-  const card = cardOf(call)
-  return card?.kind === "connect" ? card.connector : null
 }
 
 export function handoffOf(call: ToolCall): string | null {
@@ -111,69 +101,6 @@ function CardShell(props: { icon: JSX.Element; title: string; children: JSX.Elem
         <div class="flex shrink-0 items-center self-center">{props.action}</div>
       </Show>
     </section>
-  )
-}
-
-export function ConnectCard(props: { connector: string; agent: string; status: ToolCall["status"] }) {
-  const { connectors } = useLoftd()
-  const [connector, setConnector] = createSignal<Connector | null>(null)
-  const refresh = () => {
-    void connectors.list().then((all) => setConnector(all.find((c) => c.id === props.connector) ?? null))
-  }
-  useSubscription(() => {
-    refresh()
-    return connectors.subscribe(refresh)
-  })
-  const name = () => connector()?.name ?? props.connector
-  const state = () => (props.status === "completed" ? "connected" : (connector()?.state ?? "available"))
-  return (
-    <CardShell
-      label={`Connect ${name()}`}
-      icon={name().charAt(0)}
-      title={
-        state() === "connected"
-          ? `${name()} connected`
-          : state() === "needs-admin" || state() === "requested"
-            ? `${name()} isn't turned on for your workspace`
-            : `Connect ${name()} to continue`
-      }
-      action={
-        <Switch>
-          <Match when={state() === "available"}>
-            <Button size="sm" variant="primary" icon="external" onClick={() => connectors.connect(props.connector)}>
-              Connect
-            </Button>
-          </Match>
-          <Match when={state() === "connecting"}>
-            <span class="inline-flex items-center gap-1.5 text-xs text-ink-muted">
-              <Spinner class="size-3.5" />
-              Signing in…
-            </span>
-          </Match>
-          <Match when={state() === "needs-admin"}>
-            <Button size="sm" variant="secondary" onClick={() => connectors.requestAccess(props.connector)}>
-              Ask admin
-            </Button>
-          </Match>
-          <Match when={state() === "requested"}>
-            <span class="inline-flex items-center gap-1 text-xs text-ink-muted">
-              <Icon name="check" class="size-3.5" />
-              Asked
-            </span>
-          </Match>
-          <Match when={state() === "connected"}>
-            <Icon name="check" class="size-4 text-success" />
-          </Match>
-        </Switch>
-      }
-    >
-      <Switch fallback={`${props.agent} needs your ${name()} account. You sign in with ${name()}; ${props.agent} never sees your password.`}>
-        <Match when={state() === "connecting"}>Finish signing in in the new browser tab. {props.agent} continues by itself.</Match>
-        <Match when={state() === "connected"}>{props.status === "completed" ? `${props.agent} is using it for this task.` : `${props.agent} is continuing.`}</Match>
-        <Match when={state() === "needs-admin"}>Your admin decides which apps your workspace can use.</Match>
-        <Match when={state() === "requested"}>Your admin has been asked. You can keep working on something else.</Match>
-      </Switch>
-    </CardShell>
   )
 }
 
@@ -461,7 +388,7 @@ export function ScopePopover() {
           <li>
             Tasks in this workspace share your files (<span class="text-ink">Your files</span>).
           </li>
-          <li>Reaches tools in order: connected apps first, workspace browser next, desktop last.</li>
+          <li>Reaches tools in this order: the workspace browser first, the desktop last.</li>
         </ul>
       </PopoverContent>
     </Popover>
@@ -477,7 +404,7 @@ const TOOL_NAMES: Record<string, string> = {
   mcp_servers: "Remote apps through the provider",
 }
 
-export type Blocked = { readonly id: string; readonly title: string; readonly description: string; readonly askable: boolean }
+export type Blocked = { readonly id: string; readonly title: string; readonly description: string }
 
 export function blockedBy(message: string): Blocked | null {
   const tool = /\b(web_search|web_fetch|code_execution|file_search|remote_mcp|mcp_servers)\b.*not allowed/.exec(message)?.[1]
@@ -486,7 +413,6 @@ export function blockedBy(message: string): Blocked | null {
       id: `tool:${tool}`,
       title: `${TOOL_NAMES[tool] ?? tool} isn't turned on for your workspace`,
       description: "Your admin decides which tools your workspace can use. You can ask for it, or tell the agent to do it another way.",
-      askable: true,
     }
   }
   if (/loftbox_budget/.test(message)) {
@@ -495,46 +421,13 @@ export function blockedBy(message: string): Blocked | null {
       id: "budget",
       title: "Spending limit reached",
       description: reset ? `Work resumes ${reset}. Your admin can raise the limit sooner.` : "Your admin can raise the limit.",
-      askable: true,
     }
   }
   return null
 }
 
 export function BlockedNotice(props: { blocked: Blocked; details: string }) {
-  const { connectors } = useLoftd()
-  const [asked, setAsked] = createSignal(false)
-  return (
-    <ErrorNotice
-      message={props.blocked.title}
-      description={props.blocked.description}
-      details={props.details}
-      actions={
-        <Show when={props.blocked.askable}>
-          <Show
-            when={!asked()}
-            fallback={
-              <span class="inline-flex items-center gap-1 text-xs text-ink-muted">
-                <Icon name="check" class="size-3.5" />
-                Asked your admin
-              </span>
-            }
-          >
-            <Button
-              size="sm"
-              variant="secondary"
-              onClick={() => {
-                setAsked(true)
-                void connectors.requestAccess(props.blocked.id)
-              }}
-            >
-              Ask admin
-            </Button>
-          </Show>
-        </Show>
-      }
-    />
-  )
+  return <ErrorNotice message={props.blocked.title} description={props.blocked.description} details={props.details} />
 }
 
 export function LimitNotice(props: { line: string; details?: string; onTryAgain?: () => void }) {

@@ -7,8 +7,7 @@
     "./theme.css": "./src/theme/theme.css",
     "./effects": "./src/effects.ts",
     "./api": "./src/api/index.ts",
-    "./ui/*": "./src/ui/*.tsx",
-    "./stub": "./src/stub.ts"
+    "./ui/*": "./src/ui/*.tsx"
   },
   "dependencies": {
     "@agentclientprotocol/sdk": "2.12.0",

@@ -3,7 +3,6 @@ import { createSignal } from "solid-js"
 import { expect, test } from "vitest"
 import { LoftdContext } from "../src/loftd-context.ts"
 import { emptyView } from "../src/state/workspace.ts"
-import { Connectors } from "../src/views/connectors.tsx"
 import { Conversation, emptyDraft, Welcome } from "../src/views/conversation.tsx"
 import { MainTabs, TASK_TAB, VIEW_TAB } from "../src/views/main-tabs.tsx"
 import { RichText } from "../src/views/rich-text.tsx"
@@ -86,12 +85,6 @@ test("Settings has one page heading inside the task header", () => {
     },
   })
   expectOnePageHeading("Settings")
-})
-
-test("Connectors has one page heading inside the task header", async () => {
-  renderView({ active: VIEW_TAB, view: { label: "Connectors", body: () => <Connectors /> } })
-  await screen.findByRole("heading", { name: "Connectors" })
-  expectOnePageHeading("Connectors")
 })
 
 test("an open task names itself in its tab, not in a second heading", () => {

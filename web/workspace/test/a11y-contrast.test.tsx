@@ -52,7 +52,6 @@ test("the rail's secondary line reads on the row highlight", () => {
         sessions={[session]}
         activeId={null}
         drafting={false}
-        view={null}
         status={null}
         phase="live"
         statusOf={() => "idle"}

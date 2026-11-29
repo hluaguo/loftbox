@@ -33,7 +33,6 @@ function railHarness() {
         sessions={[session]}
         activeId={null}
         drafting={false}
-        view={null}
         status={null}
         phase="live"
         statusOf={() => (settled() ? "settled" : busy() ? "working" : "idle")}

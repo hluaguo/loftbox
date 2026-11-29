@@ -22,7 +22,7 @@ export function createFakeTerminal(fs: MemoryFs): TerminalApi {
       case "echo":
         return `${args.join(" ")}\n`
       default:
-        return `${name}: not available in the stubbed terminal\n`
+        return `${name}: not available in the test terminal\n`
     }
   }
   return {

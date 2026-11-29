@@ -289,17 +289,6 @@ test("a skill from the composer menu shows as a chip and sends as its command", 
   expect(sent.textContent).toContain("Meeting notes")
 })
 
-test("connectors open from the rail, can be connected, and blocked ones ask the admin", async () => {
-  renderApp()
-  ;(await screen.findByRole("button", { name: /Connectors/ })).click()
-  const connectors = await screen.findByRole("region", { name: "Connectors" })
-  within(connectors).getByRole("button", { name: "Connect HubSpot" }).click()
-  await waitFor(() => expect(within(connectors).getAllByText("Connected")).toHaveLength(2))
-  expect(within(connectors).getByText("Not turned on for your workspace")).toBeTruthy()
-  within(connectors).getByRole("button", { name: "Ask your admin for Salesforce" }).click()
-  expect(await within(connectors).findByText("Your admin has been asked")).toBeTruthy()
-})
-
 test("taking control of the desktop shows a hand-back bar above the composer", async () => {
   renderApp()
   ;(await openableTask(/Q3 sales summary/)).click()
@@ -312,39 +301,15 @@ test("taking control of the desktop shows a hand-back bar above the composer", a
   expect(screen.getByRole("button", { name: "Take control" })).toBeTruthy()
 })
 
-test("an agent that needs an app shows a connect card, and continues once connected", async () => {
-  renderApp()
-  await openableTask(/Q3 sales summary/)
-  await type("Which HubSpot deals need attention?")
-  screen.getByRole("button", { name: "Send" }).click()
-  const card = await screen.findByRole("region", { name: "Connect HubSpot" })
-  expect(within(card).getByText("Connect HubSpot to continue")).toBeTruthy()
-  const needsYou = await screen.findByRole("region", { name: "Needs you" })
-  expect(taskIn(needsYou, /HubSpot deals/)).toBeTruthy()
-  within(card).getByRole("button", { name: "Connect" }).click()
-  expect(await screen.findByText(/12 open deals/)).toBeTruthy()
-  expect(within(card).getByText("HubSpot connected")).toBeTruthy()
-})
-
-test("an app the admin hasn't turned on offers Ask admin in the conversation", async () => {
-  renderApp()
-  await openableTask(/Q3 sales summary/)
-  await type("Pull my Salesforce pipeline")
-  screen.getByRole("button", { name: "Send" }).click()
-  const card = await screen.findByRole("region", { name: "Connect Salesforce" })
-  expect(await screen.findByText(/I can't reach Salesforce from this workspace yet/)).toBeTruthy()
-  within(card).getByRole("button", { name: "Ask admin" }).click()
-  expect(await within(card).findByText("Asked")).toBeTruthy()
-})
-
 test("a tool the admin blocked explains who decides instead of showing the raw error", async () => {
   renderApp()
   await openableTask(/Q3 sales summary/)
   await type("Search the web for Contoso's latest news")
   screen.getByRole("button", { name: "Send" }).click()
-  expect(await screen.findByText("Web search isn't turned on for your workspace")).toBeTruthy()
-  screen.getByRole("button", { name: "Ask admin" }).click()
-  expect(await screen.findByText("Asked your admin")).toBeTruthy()
+  const notice = await screen.findByText("Web search isn't turned on for your workspace")
+  expect(notice).toBeTruthy()
+  expect(screen.getByText(/Your admin decides which tools your workspace can use/)).toBeTruthy()
+  expect(screen.queryByRole("button", { name: "Ask admin" })).toBeNull()
 })
 
 test("an agent can hand the desktop to the user to sign in, and continues after hand back", async () => {

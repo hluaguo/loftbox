@@ -1,12 +1,10 @@
 import type { WorkspaceStatus } from "@loftbox/shared/api"
 import { useDelayedValue, useDocumentEvent, useInterval, useTimeout } from "@loftbox/shared/effects"
-import { stubsOf } from "@loftbox/shared/stub"
 import { Badge } from "@loftbox/shared/ui/badge"
 import { Button, IconButton } from "@loftbox/shared/ui/button"
 import { Icon, Spinner } from "@loftbox/shared/ui/icon"
 import { useWorkspaceLayout } from "@loftbox/shared/ui/layout"
 import { SplitView } from "@loftbox/shared/ui/split"
-import { StubNotice } from "@loftbox/shared/ui/stub-notice"
 import { Button as BaseButton } from "@ui-sdk/solid/button"
 import { Dialog, DialogBackdrop, DialogContent, DialogTitle } from "@ui-sdk/solid/dialog"
 import { createMemo, createSignal, createStore, Show } from "solid-js"
@@ -14,7 +12,6 @@ import { useLoftd } from "./loftd-context.ts"
 import { needsYouReason, statusOf, vaultNeedsYou } from "./state/workspace.ts"
 import { createWorkspace, pendingPermission, type Prompt, type TimelineItem } from "./state/workspace.ts"
 import { savedFiles, type WorkItem } from "./views/activity.tsx"
-import { Connectors } from "./views/connectors.tsx"
 import { Conversation, type Draft, emptyDraft, Welcome } from "./views/conversation.tsx"
 import type { CiteSelection } from "./views/file-preview.tsx"
 import { type SideTab, SidePane } from "./views/side-pane.tsx"
@@ -349,7 +346,6 @@ export function App() {
 
   const viewTab = () => {
     const destination = view()
-    if (destination === "connectors") return { label: "Connectors", body: <Connectors /> }
     if (destination === "settings")
       return {
         label: "Settings",
@@ -396,7 +392,6 @@ export function App() {
             <Show when={activeAgent() && !activeAgent()?.default}>
               <Badge>{agentLabel()}</Badge>
             </Show>
-            <StubNotice stubs={stubsOf(loftd)} />
             <IconButton
               icon="panelRight"
               label={sideOpen() ? "Hide desktop and files" : "Show desktop and files"}
@@ -415,7 +410,6 @@ export function App() {
       sessions={state.sessions}
       activeId={view() ? null : state.activeId}
       drafting={view() === null && state.activeId === null}
-      view={view()}
       status={status()}
       phase={state.phase}
       statusOf={(session) => statusOf(state, session)}

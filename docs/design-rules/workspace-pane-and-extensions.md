@@ -2,7 +2,7 @@
 
 How Loftbox handles the right pane and its motion, the computer, files, connectors, admin permission, skills and artifacts. It follows the second round of the [Cindy study](cindy-study.md) (Cindy at `39078fc3`, 2026-11-28).
 
-Each section lists what Cindy does, what Loftbox does, and what is built. "Prototype" means the UI exists behind a `stubbed()` seam. "Needs a decision" means [PRODUCT.md](../../PRODUCT.md) has to change before a backend can be built. Rules that come from this page live in [DESIGN.md](DESIGN.md) §4–§6.
+Each section lists what Cindy does, what Loftbox does, and what is built. "Built" means the UI and the backend it talks to both run. "Needs a decision" means [PRODUCT.md](../../PRODUCT.md) has to change before a backend can be built, and until then no surface renders for it. Rules that come from this page live in [DESIGN.md](DESIGN.md) §4–§6.
 
 ---
 
@@ -12,11 +12,11 @@ Each section lists what Cindy does, what Loftbox does, and what is built. "Proto
 | --- | --- | --- | --- |
 | Right pane motion | 200 ms width slide, run only when the user toggles. Session switches change instantly. | Same rule. The pane stays mounted, so the desktop and terminal keep their connection. | Built |
 | Right pane contents | Tabs you add with `+` (file browser, browser, terminal, review, subagents, plugin panels). Pinned global tabs. Detach and maximize. | A fixed set: Desktop · Files · Terminal. No `+`, detach or maximize. Opened files go to the center (below). | Built |
-| Computer | Remote takeover mask replaces the composer, with "Take back". Inline Watch. | A **hand-back bar** above the composer while you hold the desktop, and a **Your turn on the desktop** card when the agent asks for you. | Prototype |
+| Computer | Remote takeover mask replaces the composer, with "Take back". Inline Watch. | A **hand-back bar** above the composer while you hold the desktop, and a **Your turn on the desktop** card when the agent asks for you. | Built |
 | Files and preview | Lightbox over the whole window with a per-type viewer (zoom, pages, find, source view). | **Center tabs beside the task**, kept per task. Markdown, tables, images, PDF, text, and sandboxed web pages. | Built |
 | Artifacts | "Artifact" label, "Open web preview", MCP App cards inside messages. | HTML deliverables open in a sandboxed preview. Interactive MCP App cards wait for connectors. | HTML built, MCP Apps need a decision |
-| Connectors | User-added remote MCP (URL, bearer token, headers) and plugin market trust labels. In-chat "connect account" card that ends the turn and resumes after OAuth. | Admin-curated catalog. Users only **Connect** (OAuth) or **Ask admin**, from the composer menu or an in-chat **Connect HubSpot to continue** card. They never see URLs or tokens. | Prototype |
-| Ask your admin | Organization skill distribution, per-plugin trust labels | One pattern for anything the admin controls: say who decides, offer **Ask admin**, then show **Asked**. Gateway refusals (hosted tools, budget) become plain notices with the raw error under Details. | Prototype |
+| Connectors | User-added remote MCP (URL, bearer token, headers) and plugin market trust labels. In-chat "connect account" card that ends the turn and resumes after OAuth. | Admin-curated catalog with one **Connect** action per app, and tokens kept on the host. | Not built: no surface until a connector policy exists in PRODUCT.md |
+| Ask your admin | Organization skill distribution, per-plugin trust labels | One pattern for anything the admin controls: say who decides, then one action. Gateway refusals (hosted tools, budget) are plain notices with the raw error under Details. | Not built: needs a decision (a request path with no backend would be a fake) |
 | Skills | SkillHub (install, import, org distribution), `/` palette | Skills are the agent's ACP `available_commands`. A **Skills** section in the composer menu, a skill chip, and admin-provided skills labelled | Built on real ACP, admin distribution needs a decision |
 
 ## Right pane motion
@@ -82,7 +82,7 @@ Cindy offers two paths: a **market** of plugins with trust labels (Cindy officia
 - **ACP fit:** connectors become entries in `session/new` `mcpServers`, next to `loftd computer-mcp`. So **a change applies to tasks you start next**, which the menu says outright. For a mid-task connection, use MCP's URL-mode elicitation (Cindy's `titleMcpUrl`, "Complete the request from {{server}}") as the in-chat card.
 - **P10 is a separate path:** provider-hosted `remote_mcp` stays refused. Connectors run through our own proxy, not the provider's.
 
-**Prototype:** `loftd.connectors` (`ConnectorsApi`: `list`, `subscribe`, `connect`, `requestAccess`) is stubbed with four apps. The catalog is a sidebar destination ([Navigation and settings](#navigation-and-settings-2026-11-28)); the composer menu that first held it keeps skills only. A destination lists each app with one action:
+**Not built:** there is no connector surface. `loftd` has no `connectors` member, the workspace has no catalog and no sidebar row for one, and no in-chat connect card renders, because nothing backs them. When a connector policy lands in PRODUCT.md, the catalog returns as a rail destination ([Navigation and settings](#navigation-and-settings-2026-11-28)) with one action per app:
 
 | State | Hint | Action |
 | --- | --- | --- |
@@ -97,11 +97,11 @@ Cindy offers two paths: a **market** of plugins with trust labels (Cindy officia
 There is one pattern for anything the admin controls: connectors, hosted tools (P10), agents, models, and budgets.
 
 1. **Say who decides, in plain words:** "Not turned on for your workspace", not "403", "policy" or "forbidden".
-2. **Offer one action:** **Ask admin**. Nothing is sent anywhere else; the request lands on the admin's Activity page.
+2. **One action, once a backend exists:** **Ask admin**. Nothing is sent anywhere else; the request lands on the admin's Activity page. Until that path exists the notice carries only the explanation, because a button that says **Asked** while sending nothing is a fake.
 3. **Confirm, then stop asking:** **Asked**, and the row stays quiet until the admin decides.
 4. **Never imply the user did something wrong**, and never show a way around it.
 
-The same copy should replace raw gateway errors. A `400` for a refused hosted tool, and `429 loftbox_budget`, become an `ErrorNotice` that says what is off, who can turn it on, and (for budgets) when it resets from `Retry-After`, with **Ask admin** as the action. PRINCIPLES.md "Evidence-grounded errors" already asks for this. **Needs a decision:** a portal `access_requests` table with `{tenant, user, kind, target, created, decided}` and an Activity page section. `requestAccess` is the client seam.
+The same copy should replace raw gateway errors. A `400` for a refused hosted tool, and `429 loftbox_budget`, become an `ErrorNotice` that says what is off, who can turn it on, and (for budgets) when it resets from `Retry-After`. PRINCIPLES.md "Evidence-grounded errors" already asks for this. **Needs a decision:** a portal `access_requests` table with `{tenant, user, kind, target, created, decided}` and an Activity page section, plus the client call the **Ask admin** action would make.
 
 ## Skills
 
@@ -115,7 +115,7 @@ Loftbox uses the protocol it already has. **ACP `available_commands_update` is t
 - **Why a menu and not only a `/` palette:** the slash convention is invisible to business users. The menu makes skills discoverable, and the slash still works for people who know it.
 - **Needs a decision:**
   - **Admin-distributed skills.** The portal would write a skill bundle into the config share at bind, as it does for `agents.json`. loft-agent would load it read-only and tag those commands `loftbox/source: admin`.
-  - **Replay for Home.** loftd should cache the latest `available_commands_update` per agent and send it after `sessions.list`, which the stub already does. Without that, Home shows skills only after a task has been opened.
+  - **Replay for Home.** loftd should cache the latest `available_commands_update` per agent and send it after `sessions.list`, which `loftd` already does. Without that, Home shows skills only after a task has been opened.
 
 ## Changes in this round
 
@@ -125,27 +125,26 @@ Loftbox uses the protocol it already has. **ACP `available_commands_update` is t
 | `shared/src/theme/theme.css` | `--motion-ease-move` |
 | `shared/src/ui/tabs.tsx` | Tab labels truncate at `max-w-40` |
 | `shared/src/ui/icon.tsx` | `plug`, `book`, `lock`, `external` |
-| `shared/src/api/protocol.ts` | `FilesApi.read`, `ConnectorsApi`, `Connector`, `ConnectorState` |
+| `shared/src/api/protocol.ts` | `FilesApi.read` |
 | `workspace/src/views/file-preview.tsx` | `FilePreview`, `previewKind`, `parseTable` |
 | `workspace/src/views/tools-menu.tsx` | `ToolsMenu`, skill helpers |
 | `workspace/src/views/conversation.tsx` | Skill chip in composer and sent messages, `TakeoverBanner`, tools menu in the toolbar |
 | `workspace/src/views/side-pane.tsx` | Preview tab, file names open the preview, desktop control lifted |
 | `workspace/src/app.tsx` | `toggleSide`, preview and control state, commands per agent |
 | `workspace/src/state/workspace.ts` | `available_commands_update` → `commands` |
-| `workspace/src/stub/connectors.ts` | Connectors stub; the scripted channel and fake clients that render the rest in tests moved to `workspace/test/fixtures/` |
 
 ## Navigation and settings (2026-11-28)
 
 Two placements in the current shell are wrong, and both come from the same mistake: an account-level thing and a workspace-level thing were put inside a task.
 
-### Connectors become a sidebar destination
+### Connectors wait for a policy
 
-Today the plug icon in the composer opens **Skills and connectors**. A workspace setting then looks like a per-message action, and its state lives where a user only looks while writing a prompt.
+A connector is a workspace setting, so it must never look like a per-message action in the composer. That rule holds for the next destination; no connector destination is built today.
 
-- The rail gets a nav group under the task sections and above the footer, one 32 px row per destination, starting with **Connectors** (`plug` icon, 13 px label, `2/4` in `text-xs tabular-nums text-ink-subtle` on the right). One row per destination, never a submenu; a new destination is a row here, not another menu in the composer.
+- The catalog, its rail row and its count were removed with the stub they rendered. The composer menu keeps **Skills** only, and no in-chat connect card renders, because nothing backs one. The composer plug icon no longer opens **Skills and connectors**.
+- When a connector policy lands in PRODUCT.md, the catalog returns as one 32 px row under the task sections and above the footer (`plug` icon, 13 px label, `2/4` in `text-xs tabular-nums text-ink-subtle` on the right), never a submenu. A new destination is a row here, not another menu in the composer.
+- A row opens the center pane as a view like a task, not a right-pane tab and not a dialog: the rail stays visible, and leaving the view returns to the previously active task. Nothing here is URL-routed, because tasks are not URL-routed either. The body is the admin-enabled catalog with the five states and copy already in [Connectors](#connectors).
 - Skills stay in the composer menu, because picking one inserts `/name ` into the draft: it is a writing action, not a place.
-- A row opens the center pane as a view like a task, not a right-pane tab and not a dialog: the rail stays visible, and leaving the view returns to the previously active task. Nothing here is URL-routed, because tasks are not URL-routed either. The body is the admin-enabled catalog with the five states and copy already in [Connectors](#connectors): connected, available, connecting, needs-admin, requested.
-- The composer menu keeps **Skills** only and drops its connectors half. The in-chat **Connect … to continue** card stays, because that is the mid-task path.
 - Why not the right pane: the pane is per task (Desktop · Files · Terminal, closed on start, remembers its tab), while a connector applies to tasks started next, which is what this document already says.
 
 ### Agent accounts move to user settings
@@ -169,27 +168,24 @@ The **Sign in to \<Agent\>** card renders above the conversation whenever the ac
 | Recent      (●)       |                                    |
 | Settled (N)           |                                    |
 | --------------------- |                                    |
-| Connectors       2/4  |                                    |
-| --------------------- |                                    |
 | Workspace · ⚙         |                                    |
 +-----------------------+------------------------------------+
 ```
 
-- Nav rows match `New task` and `Search tasks`: 32 px, `rounded-lg` on hover, active row `bg-hover text-ink`, 16 px `text-ink-subtle` icon, 13 px label.
+- Nav rows, when there is a destination, match `New task` and `Search tasks`: 32 px, `rounded-lg` on hover, active row `bg-hover text-ink`, 16 px `text-ink-subtle` icon, 13 px label. Settings is the footer gear, so today's rail has no destination group.
 - The footer keeps its fixed `h-10` footprint and its popover content (status, browser, storage, Reconnect) and adds the settings icon button.
-- Below 1024 px the drawer holds the same rail, nav rows and footer entries included.
-- Keyboard: the nav rows come before the footer in tab order; opening one moves focus to its heading, and leaving it returns focus to the row that opened it, after selecting the previously active task.
-- The tab strip gains a non-file tab for the open route (`Settings`, `Connectors`), which is not remembered per task and does not add to a task's file tabs.
+- Below 1024 px the drawer holds the same rail and footer entries.
+- Keyboard: nav rows come before the footer in tab order; opening one moves focus to its heading, and leaving it returns focus to the row that opened it, after selecting the previously active task.
+- The tab strip gains a non-file tab for the open route (`Settings`), which is not remembered per task and does not add to a task's file tabs.
 
 ### Changes in this round
 
 | Area | Change |
 | --- | --- |
-| `workspace/src/views/sidebar.tsx` | nav group with the Connectors row, footer settings button |
+| `workspace/src/views/sidebar.tsx` | footer settings button |
 | `workspace/src/views/settings.tsx` (new) | Settings view and its Agent accounts section, rendering `SignInCardBody` as a section row |
-| `workspace/src/views/connectors.tsx` (new) | Connectors route rendering the catalog states |
 | `workspace/src/views/sign-in.tsx` | card extracted from the task view; a one-line sign-in notice replaces it there |
-| `workspace/src/app.tsx` | route state for Settings and Connectors, tab strip entry, focus return |
+| `workspace/src/app.tsx` | route state for Settings, tab strip entry, focus return |
 | `workspace/src/views/tools-menu.tsx` | connectors removed from the composer menu |
 | `shared/src/ui/icon.tsx` | the `settings` gear path |
 | `workspace/test/` | route, focus-return and notice tests |
