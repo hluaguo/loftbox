@@ -46,12 +46,18 @@ type AgentStatus struct {
 }
 
 type SessionSummary struct {
-	ID      string    `json:"id"`
-	Agent   string    `json:"agent"`
-	Title   string    `json:"title"`
-	Created time.Time `json:"created"`
-	Updated time.Time `json:"updated"`
-	Busy    bool      `json:"busy"`
+	ID                string             `json:"id"`
+	Agent             string             `json:"agent"`
+	Title             string             `json:"title"`
+	Created           time.Time          `json:"created"`
+	Updated           time.Time          `json:"updated"`
+	Busy              bool               `json:"busy"`
+	PendingPermission *PendingPermission `json:"pendingPermission,omitempty"`
+}
+
+type PendingPermission struct {
+	RequestID string `json:"requestId"`
+	Title     string `json:"title,omitempty"`
 }
 
 type SessionSnapshot struct {
@@ -62,11 +68,13 @@ type SessionSnapshot struct {
 	Busy          bool
 	Updates       []json.RawMessage
 	PendingPerms  []PermissionPrompt
+	Pending       *PendingPermission
 }
 
 type PermissionPrompt struct {
 	ID        string             `json:"id"`
 	RequestID string             `json:"requestId"`
+	Title     string             `json:"title,omitempty"`
 	ToolCall  json.RawMessage    `json:"toolCall"`
 	Options   []PermissionOption `json:"options"`
 }
@@ -257,15 +265,35 @@ func (m *Manager) ListSessions() ([]SessionSummary, error) {
 			}
 		}
 		out = append(out, SessionSummary{
-			ID:      meta.ID,
-			Agent:   meta.Agent,
-			Title:   meta.Title,
-			Created: meta.Created,
-			Updated: meta.Updated,
-			Busy:    busy,
+			ID:                meta.ID,
+			Agent:             meta.Agent,
+			Title:             meta.Title,
+			Created:           meta.Created,
+			Updated:           meta.Updated,
+			Busy:              busy,
+			PendingPermission: m.pendingPermissionLocked(meta.ID),
 		})
 	}
 	return out, nil
+}
+
+func (m *Manager) pendingPermissionLocked(sessionID string) *PendingPermission {
+	for _, pp := range m.pendingPerms {
+		if pp.prompt.ID == sessionID {
+			return &PendingPermission{RequestID: pp.prompt.RequestID, Title: pp.prompt.Title}
+		}
+	}
+	return nil
+}
+
+func toolCallTitle(call json.RawMessage) string {
+	var parsed struct {
+		Title string `json:"title"`
+	}
+	if err := json.Unmarshal(call, &parsed); err != nil {
+		return ""
+	}
+	return parsed.Title
 }
 
 func (m *Manager) NewSession(ctx context.Context, agentName, title string) (SessionSnapshot, error) {
@@ -378,6 +406,7 @@ func (m *Manager) AttachSession(id string, sub *wsSubscriber) (SessionSnapshot, 
 		Busy:          ls.busy,
 		Updates:       sl.Updates,
 		PendingPerms:  pending,
+		Pending:       m.pendingPermissionLocked(id),
 	}, nil
 }
 
@@ -900,6 +929,7 @@ func (m *Manager) handleRequest(ctx context.Context, agentName, method string, p
 		prompt: PermissionPrompt{
 			ID:        ls.meta.ID,
 			RequestID: reqID,
+			Title:     toolCallTitle(req.ToolCall),
 			ToolCall:  req.ToolCall,
 			Options:   req.Options,
 		},

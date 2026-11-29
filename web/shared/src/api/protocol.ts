@@ -38,6 +38,11 @@ export type SessionMeta = {
 
 export type TurnStatus = "started" | "finished" | "cancelled" | "error"
 
+export type PendingPermission = {
+  readonly requestId: string
+  readonly title?: string
+}
+
 export type SessionSummary = {
   readonly id: string
   readonly agent: string
@@ -45,6 +50,7 @@ export type SessionSummary = {
   readonly created: string
   readonly updated: string
   readonly busy: boolean
+  readonly pendingPermission?: PendingPermission
 }
 
 export type ClientMessage =
@@ -70,6 +76,7 @@ export type ServerMessage =
       readonly modes?: unknown
       readonly models?: unknown
       readonly busy?: boolean
+      readonly pendingPermission?: PendingPermission
     }
   | { readonly type: "update"; readonly id: string; readonly update: SessionUpdate }
   | {
