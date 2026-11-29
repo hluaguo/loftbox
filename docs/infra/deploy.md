@@ -1,11 +1,11 @@
 # Deploy
 
-Loftbox deploys to one x86_64 Linux machine with KVM that the operator reaches as root over SSH. `PRODUCT.md` §9–§11 records the behaviour; this page is the operator's view of `loftdev`.
+Loftbox deploys to one x86_64 Linux machine with KVM that the operator reaches as root over SSH. `PRODUCT.md` §9–§11 records the behaviour; this page is the operator's view of `loftbox`.
 
 ## `init`
 
 ```bash
-loftdev init -ssh root@203.0.113.10 -domain loft.example.com \
+loftbox init -ssh root@203.0.113.10 -domain loft.example.com \
   -email ops@example.com -google-client-id <id> -ssh-allow 198.51.100.0/24 \
   -disk /dev/disk/by-id/<disk>
 ```
@@ -17,8 +17,8 @@ What `init` does not check, and what the first deploy therefore assumes: that th
 ## Secrets
 
 ```bash
-loftdev secrets set oidc-google        # value on stdin
-loftdev secrets set provider-anthropic
+loftbox secrets set oidc-google        # value on stdin
+loftbox secrets set provider-anthropic
 ```
 
 The value is written straight to `/etc/loftbox/secrets/` on the target through `umask 077 && cat > … && mv`, so the file lands mode 0600 inside a 0700 directory. It never touches `deploy/`, git or the Nix store (P7). Names are `oidc-<provider>` and `provider-<name>` only. Every provider whose `clientSecretFile` sits in that directory — the default, `preset = "dex"` included — is loaded through `LoadCredential` and read from `/run/credentials/loftbox-portal.service/`, so a declared dex provider gets its secret through the same path as a Google one; a `*File` outside that directory is read by the portal directly, which is how sops-nix or agenix supply it.
@@ -27,7 +27,7 @@ Generated secrets (`gateway-admin.token`, `egress-policy.token`, `egress-identit
 
 ## `deploy` and `rollback`
 
-`deploy` is idempotent. On the first run it kexecs the target into a pinned NixOS installer through nixos-anywhere, partitions with disko (never reformatting a disk labelled `loftbox-data`), installs, and reboots. The switch from install to rebuild is `test -d /etc/loftbox`, so a first install that died before that directory existed leaves a host with a `loftbox-data` partition that the next run refuses to reformat and cannot rebuild. `loftdev deploy -force -reason "<why>"` is the way out: it may only be used with a reason, the reason is printed before the install, and it changes nothing else — the rebuild path, the disk-label check's other behaviour and the TLS probes are the same. Without `-reason` the flag is refused with `deploy -force needs -reason: it reformats the disk labelled loftbox-data, which destroys every tenant volume on it, so the run has to print why. Nothing was done`, and nothing is run. Later runs are `nix run --inputs-from . nixpkgs#nixos-rebuild -- switch --flake deploy/<name>#host --target-host <host> --build-host <host>`: the flake is evaluated in this checkout, the derivation is copied to the target and built there, so the target needs the build space and this checkout needs no Linux builder.
+`deploy` is idempotent. On the first run it kexecs the target into a pinned NixOS installer through nixos-anywhere, partitions with disko (never reformatting a disk labelled `loftbox-data`), installs, and reboots. The switch from install to rebuild is `test -d /etc/loftbox`, so a first install that died before that directory existed leaves a host with a `loftbox-data` partition that the next run refuses to reformat and cannot rebuild. `loftbox deploy -force -reason "<why>"` is the way out: it may only be used with a reason, the reason is printed before the install, and it changes nothing else — the rebuild path, the disk-label check's other behaviour and the TLS probes are the same. Without `-reason` the flag is refused with `deploy -force needs -reason: it reformats the disk labelled loftbox-data, which destroys every tenant volume on it, so the run has to print why. Nothing was done`, and nothing is run. Later runs are `nix run --inputs-from . nixpkgs#nixos-rebuild -- switch --flake deploy/<name>#host --target-host <host> --build-host <host>`: the flake is evaluated in this checkout, the derivation is copied to the target and built there, so the target needs the build space and this checkout needs no Linux builder.
 
 Either way it finishes only when `https://<domain>/healthz` answers 200 and `https://ws.<domain>/_loftbox/enter` answers 302 over TLS: the first proves the portal is up, the second proves Caddy's `/_loftbox/*` route reaches the portal on the second hostname, and neither needs a session or changes state. The statuses are exact — a 403 from `forward_auth` on that path is a failure, not a success — and each probe polls every two seconds for ten minutes.
 

@@ -31,15 +31,15 @@ export function Segmented(props: {
       onValueChange={(value) => {
         if (typeof value === "string") props.onValueChange(value)
       }}
-      class={cls("relative isolate inline-flex items-center gap-0.5 rounded-full bg-segmented-track", density().track)}
+      class={cls("relative isolate inline-flex items-center gap-0.5 rounded-lg bg-segmented-track", density().track)}
     >
-      <SegmentedControlIndicator class="absolute top-(--segmented-control-indicator-top) left-(--segmented-control-indicator-left) -z-10 h-(--segmented-control-indicator-height) w-(--segmented-control-indicator-width) rounded-full border border-line bg-raised shadow-segmented transition-[left,top,width,height] duration-150 motion-reduce:transition-none" />
+      <SegmentedControlIndicator class="absolute top-(--segmented-control-indicator-top) left-(--segmented-control-indicator-left) -z-10 h-(--segmented-control-indicator-height) w-(--segmented-control-indicator-width) rounded-md bg-raised shadow-segmented transition-[left,top,width,height] duration-150 motion-reduce:transition-none" />
       <For each={props.items}>
         {(item) => (
           <SegmentedControlItem
             value={item.value}
             class={cls(
-              "rounded-full font-medium text-ink-muted transition-[color,background-color,transform] duration-150 hover:text-ink active:scale-[0.98] data-checked:text-ink motion-reduce:transition-none motion-reduce:active:scale-100",
+              "rounded-md font-medium text-ink-muted transition-[color,background-color,transform] duration-150 hover:text-ink active:scale-[0.98] data-checked:text-ink motion-reduce:transition-none motion-reduce:active:scale-100",
               density().item,
             )}
           >

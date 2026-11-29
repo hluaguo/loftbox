@@ -86,7 +86,7 @@ function offGrid(container: HTMLElement): readonly string[] {
 test("every radius named by the review resolves to a governed tier", async () => {
   renderMainTabs({ files: ["q3-sales-summary.md"], active: TASK_TAB })
   expect(classes(screen.getByText("MD"))).toContain("rounded-lg")
-  expect(classes(screen.getByRole("button", { name: "Close q3-sales-summary.md" }))).toContain("rounded-full")
+  expect(classes(screen.getByRole("button", { name: "Close q3-sales-summary.md" }))).toContain("rounded-md")
   cleanup()
 
   renderSidePane({ tab: "files" })
@@ -321,12 +321,12 @@ test("the strip scrolls the selected tab into view, caps tab width and keeps its
   }
 })
 
-test("the task and pane tabs share one underline implementation", async () => {
+test("the task and pane tabs share one pill implementation", async () => {
   render(() => (
     <LoftdContext value={createTestLoftd({ delayScale: 0 })}>
       <MainTabs
         title="Q3 sales summary"
-        files={[]}
+        files={["q3-sales-summary.md"]}
         active={TASK_TAB}
         onActive={noop}
         onClose={noop}
@@ -361,8 +361,17 @@ test("the task and pane tabs share one underline implementation", async () => {
   expect(indicators(paneList).length).toBe(1)
   expect(classes(paneIndicator)).toEqual(classes(taskIndicator))
   expect(classes(paneIndicator)).toContain("ui-tab-indicator")
-  expect(classes(paneIndicator)).toContain("bg-ink")
-  expect(classes(paneIndicator)).toContain("h-0.5")
-  expect(classes(paneIndicator)).toContain("rounded-full")
+  expect(classes(paneIndicator)).toContain("bg-hover")
+  expect(classes(paneIndicator)).toContain("h-7")
+  expect(classes(paneIndicator)).toContain("rounded-lg")
   expect(classes(paneIndicator)).toContain("motion-reduce:transition-none")
+})
+
+test("a task with nothing else open reads as a title, not a tab strip of one", () => {
+  renderMainTabs({ files: [], active: TASK_TAB })
+  const list = screen.getByRole("tablist", { name: "Open in this task" })
+  expect(indicators(list)).toEqual([])
+  cleanup()
+  renderMainTabs({ files: ["q3-sales-summary.md"], active: TASK_TAB })
+  expect(indicators(screen.getByRole("tablist", { name: "Open in this task" })).length).toBe(1)
 })

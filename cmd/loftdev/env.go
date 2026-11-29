@@ -3,7 +3,6 @@ package main
 import (
 	"bytes"
 	"context"
-	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -11,6 +10,8 @@ import (
 	"path/filepath"
 	"strings"
 	"time"
+
+	"loftbox/internal/shared/reporoot"
 )
 
 const vetMemLimit = "2GiB"
@@ -23,27 +24,12 @@ type env struct {
 	stderr  io.Writer
 }
 
-func findRoot(dir string) (string, error) {
-	for {
-		if _, err := os.Stat(filepath.Join(dir, "flake.nix")); err == nil {
-			if _, err := os.Stat(filepath.Join(dir, "go.mod")); err == nil {
-				return dir, nil
-			}
-		}
-		parent := filepath.Dir(dir)
-		if parent == dir {
-			return "", errors.New("not inside the loftbox repository (no flake.nix and go.mod above the working directory)")
-		}
-		dir = parent
-	}
-}
-
 func newEnv() (*env, error) {
 	wd, err := os.Getwd()
 	if err != nil {
 		return nil, fmt.Errorf("working directory: %w", err)
 	}
-	root, rootErr := findRoot(wd)
+	root, rootErr := reporoot.Find(wd)
 	nix := []string{"nix"}
 	if v := strings.Fields(os.Getenv("LOFTDEV_NIX")); len(v) > 0 {
 		nix = v

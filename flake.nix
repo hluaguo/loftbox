@@ -118,7 +118,16 @@
             };
         in
         {
-          dev = host [ ./nix/modules/targets/dev-vm.nix ];
+          dev = lib.nixosSystem {
+            system = "x86_64-linux";
+            modules = [
+              (import ./nix/modules/host {
+                inherit self microvm;
+                fixtures = import ./cmd/loftdev/fixtures.nix;
+              })
+              ./nix/modules/targets/dev-vm.nix
+            ];
+          };
           example-google = host [
             self.nixosModules.targets.ssh
             ./examples/google.nix

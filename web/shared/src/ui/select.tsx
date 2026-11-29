@@ -28,20 +28,20 @@ export function ChoiceSelect(props: {
     >
       <SelectLabel class="sr-only">{props.label}</SelectLabel>
       <SelectTrigger
-        class="group/select inline-flex h-7 items-center gap-1.5 rounded-full px-2.5 text-[13px] font-medium text-ink-muted transition-colors hover:bg-hover hover:text-ink data-open:bg-hover data-open:text-ink"
+        class="group/select inline-flex h-7 items-center gap-1 rounded-lg px-2 text-[13px] text-ink-muted transition-colors hover:bg-hover hover:text-ink data-open:bg-hover data-open:text-ink"
       >
         <SelectValue />
         <Icon name="chevronDown" class="size-3.5 transition-transform duration-(--motion-fast) group-data-open/select:rotate-180 motion-reduce:transition-none" />
       </SelectTrigger>
       <SelectContent
         sideOffset={6}
-        class="ui-popover-motion min-w-56 rounded-xl border border-line bg-raised p-1 text-ink shadow-pop"
+        class="ui-popover-motion min-w-56 rounded-xl border border-edge bg-raised p-1 text-ink shadow-pop"
       >
         <For each={props.items}>
           {(item) => (
             <SelectItem
               value={item.value}
-              class="group/item flex cursor-default items-start gap-2 rounded-lg px-2 py-1 text-[13px]/5 data-highlighted:bg-hover"
+              class="group/item flex cursor-default items-start gap-2 rounded-lg px-2 py-1 text-[13px]/5 transition-colors data-highlighted:bg-hover"
             >
               <span class="flex min-w-0 flex-1 flex-col">
                 <span class="font-normal group-data-selected/item:font-medium">{item.label}</span>

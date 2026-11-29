@@ -15,6 +15,12 @@ for (const mode of modes) {
     }
   })
 
+  test(`the ${mode} resting edge steps from hairline to edge to focused edge`, () => {
+    expect(ratioOf(colors, "edge", "raised")).toBeGreaterThan(ratioOf(colors, "line", "raised"))
+    expect(ratioOf(colors, "edge-focus", "raised")).toBeGreaterThan(ratioOf(colors, "edge", "raised"))
+    expect(ratioOf(colors, "edge-focus", "raised")).toBeLessThan(ratioOf(colors, "line-strong", "raised"))
+  })
+
   test(`the ${mode} structural hairline stays quieter than a control edge`, () => {
     expect(ratioOf(colors, "line", "surface")).toBeLessThan(2)
     expect(ratioOf(colors, "line-focus", "raised")).toBeGreaterThan(ratioOf(colors, "line-strong", "raised"))

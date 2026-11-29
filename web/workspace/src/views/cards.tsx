@@ -91,8 +91,8 @@ export function handoffOf(call: ToolCall): string | null {
 
 function CardShell(props: { icon: JSX.Element; title: string; children: JSX.Element; label: string; action?: JSX.Element }) {
   return (
-    <section aria-label={props.label} class="flex items-start gap-3 rounded-xl border border-line bg-raised p-3">
-      <span class="grid size-8 shrink-0 place-items-center rounded-lg bg-sunken text-sm font-semibold text-ink-muted">{props.icon}</span>
+    <section aria-label={props.label} class="ui-enter flex items-start gap-3 rounded-2xl border border-edge bg-raised p-4 shadow-card">
+      <span class="grid size-5 shrink-0 place-items-center text-ink-muted">{props.icon}</span>
       <div class="flex min-w-0 flex-1 flex-col gap-0.5">
         <span class="text-[13px] font-medium text-ink">{props.title}</span>
         <span class="text-xs/5 text-ink-muted">{props.children}</span>
@@ -212,7 +212,7 @@ export function QuestionCard(props: {
     <Show
       when={!settled()}
       fallback={
-        <section aria-label={`Answered question from ${props.agent}`} class="flex flex-col gap-2 rounded-xl border border-line bg-raised px-4 py-3">
+        <section aria-label={`Answered question from ${props.agent}`} class="flex flex-col gap-2 rounded-2xl border border-line px-4 py-3">
           <For each={questions()}>
             {(question, index) => (
               <div class="flex flex-col gap-0.5">
@@ -233,7 +233,7 @@ export function QuestionCard(props: {
       }
     >
       <Show when={minimized()}>
-        <div class="flex h-11 items-center gap-2 rounded-xl border border-line bg-raised px-4">
+        <div class="flex h-11 items-center gap-2 rounded-2xl border border-edge bg-raised px-4 shadow-card">
           <Icon name="chat" class="size-3.5 text-ink-subtle" />
           <span class="min-w-0 truncate text-[13px] text-ink">
             Question pending{total() > 1 ? ` · ${step() + 1} / ${total()}` : ""}
@@ -254,7 +254,7 @@ export function QuestionCard(props: {
       <div class={cls(minimized() && "hidden")}>
         <section
           aria-label={props.data.header ?? `Question from ${props.agent}`}
-          class="flex flex-col gap-3 rounded-xl border border-line bg-raised px-4 py-3"
+          class="ui-enter flex flex-col gap-3 rounded-2xl border border-edge bg-raised p-4 shadow-card"
         >
           <div class="flex items-center gap-2">
             <Show when={props.data.header}>{(header) => <Badge tone="outline" size="xs">{header()}</Badge>}</Show>
@@ -277,8 +277,8 @@ export function QuestionCard(props: {
           <Show when={current()}>
             {(question) => (
               <>
-                <p class="text-[13px]/5 text-ink">{question().prompt}</p>
-                <div class="flex flex-col rounded-xl border border-line p-1">
+                <p class="text-sm font-medium text-ink">{question().prompt}</p>
+                <div class="-mx-2 flex flex-col">
                   <RadioGroup
                     aria-label="Answer choices"
                     value={chosen() ?? null}
@@ -376,12 +376,12 @@ export function ScopePopover() {
     <Popover>
       <PopoverTrigger
         aria-label="Your workspace only"
-        class="inline-flex h-7 shrink-0 items-center gap-1.5 rounded-full px-2.5 text-xs text-ink-muted transition-colors hover:bg-hover hover:text-ink motion-reduce:transition-none"
+        class="inline-flex h-7 shrink-0 items-center gap-1.5 rounded-lg px-2 text-[13px] text-ink-muted transition-colors hover:bg-hover hover:text-ink motion-reduce:transition-none"
       >
         <Icon name="folder" class="size-3.5" />
         Your workspace only
       </PopoverTrigger>
-      <PopoverContent side="top" align="start" sideOffset={6} class="ui-popover-motion w-80 rounded-xl border border-line bg-raised p-4 text-ink shadow-pop">
+      <PopoverContent side="top" align="start" sideOffset={6} class="ui-popover-motion w-80 rounded-xl border border-edge bg-raised p-4 text-ink shadow-pop">
         <PopoverTitle class="text-sm font-semibold">Your workspace only</PopoverTitle>
         <ul class="mt-2 flex flex-col gap-2 text-xs/5 text-ink-muted">
           <li>Works only inside your workspace files — never your own computer or other people's workspaces.</li>
@@ -449,7 +449,7 @@ export function LimitNotice(props: { line: string; details?: string; onTryAgain?
             <Show when={props.details}>
               {(details) => (
                 <Collapsible open={open()} onOpenChange={setOpen} class="contents">
-                  <CollapsibleTrigger class="ui-button-frame ui-btn-ghost inline-flex h-7 items-center gap-1 rounded-full px-2.5 text-xs font-medium select-none">
+                  <CollapsibleTrigger class="ui-button-frame ui-btn-ghost inline-flex h-7 items-center gap-1 rounded-lg px-2.5 text-xs font-medium select-none">
                     <Icon name="chevronRight" class={cls("size-3.5 transition-transform duration-150 motion-reduce:transition-none", open() && "rotate-90")} />
                     {open() ? "Hide details" : "Details"}
                   </CollapsibleTrigger>

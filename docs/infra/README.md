@@ -13,5 +13,5 @@ How Loftbox is built, checked and shipped. Deployment and lint are recorded in `
 
 Two rules hold everywhere:
 
-- **Never commit `.lab/`, `.lab-ssh/` or any secret.** Secrets go through `loftdev secrets set`, never into `deploy/` and never into the Nix store (P7).
+- **Never commit `.lab/`, `.lab-ssh/` or any secret.** Secrets go through `loftbox secrets set`, never into `deploy/` and never into the Nix store (P7).
 - **A recurring mistake becomes a check, not a paragraph.** A `loftbox-vet` analyzer, a `loft-oxlint` rule with a fixture, a Go test, or a Nix assertion. Never a new bullet in this directory.

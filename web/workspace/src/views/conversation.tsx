@@ -21,7 +21,8 @@ import { DiffPreview, stepAction, type WorkItem, WorkBlock } from "./activity.ts
 import { fileFormat, fileName, toolCommand } from "./format.ts"
 import { BlockedNotice, blockedBy, cardOf, HandoffCard, handoffOf, LimitNotice, QuestionCard, questionOf, ScopePopover } from "./cards.tsx"
 import { RichText } from "./rich-text.tsx"
-import { SKILL_PREFIX, skillIn, skillName, skillTitle, ToolsMenu, withoutSkill } from "./tools-menu.tsx"
+import { appPrompt, type CatalogApp, withPrompt } from "../state/apps.ts"
+import { SKILL_PREFIX, skillIn, skillName, skillTitle, type ToolApps, ToolsMenu, withoutSkill } from "./tools-menu.tsx"
 
 type FindMatch = { readonly element: HTMLElement }
 
@@ -120,13 +121,13 @@ export function toBlocks(items: readonly TimelineItem[]): Block[] {
   const blocks: Block[] = []
   let turnWork: WorkItem[] = []
   let boundary: number | null = null
-  const closeTurn = (key: string) => {
+  const closeTurn = () => {
     const changed = changedInReply(turnWork)
-    if (changed.files.length > 0 || changed.partial) blocks.push({ kind: "files", key: `files-${key}`, paths: changed.files, partial: changed.partial })
+    if (changed.files.length > 0 || changed.partial) blocks.push({ kind: "files", key: `files-${turnWork[0]?.key ?? "turn"}`, paths: changed.files, partial: changed.partial })
     turnWork = []
   }
   for (const item of items) {
-    if (item.kind === "user") closeTurn(item.key)
+    if (item.kind === "user") closeTurn()
     if ((item.kind === "tool" && !cardOf(item.call)) || item.kind === "thought") {
       turnWork.push(item)
       const last = blocks.at(-1)
@@ -137,7 +138,7 @@ export function toBlocks(items: readonly TimelineItem[]): Block[] {
       boundary = item.at
     }
   }
-  closeTurn("end")
+  closeTurn()
   return blocks
 }
 
@@ -163,23 +164,27 @@ function only<K extends TimelineItem["kind"]>(item: TimelineItem, kind: K): Extr
   return item.kind === kind ? (item as Extract<TimelineItem, { kind: K }>) : false
 }
 
+function blockOf<K extends Block["kind"]>(block: Block, kind: K): Extract<Block, { kind: K }> | false {
+  return block.kind === kind ? (block as Extract<Block, { kind: K }>) : false
+}
+
+function segmentOf<K extends Segment["kind"]>(segment: Segment, kind: K): Extract<Segment, { kind: K }> | false {
+  return segment.kind === kind ? (segment as Extract<Segment, { kind: K }>) : false
+}
+
+function itemOf(block: Block): TimelineItem | false {
+  return block.kind === "item" && block.item
+}
+
 function replyText(blocks: readonly Block[]): string {
   return blocks
     .flatMap((block) => (block.kind === "item" && block.item.kind === "agent" ? [block.item.text.trim()] : []))
     .join("\n\n")
 }
 
-function AgentMark() {
-  return (
-    <span class="grid size-7 shrink-0 place-items-center rounded-full bg-accent-soft text-accent-ink select-none">
-      <Icon name="spark" class="size-3.5" />
-    </span>
-  )
-}
-
 function FileChip(props: { path: string; onRemove?: () => void }) {
   return (
-    <li class="inline-flex h-7 max-w-full items-center gap-1.5 rounded-lg border border-line bg-sunken ps-2 pe-0.5 text-xs text-ink">
+    <li class="inline-flex h-7 max-w-full items-center gap-1.5 rounded-lg bg-chip ps-2 pe-0.5 text-xs text-ink">
       <Icon name="file" class="size-3.5 text-ink-subtle" />
       <span class="min-w-0 truncate">{fileName(props.path)}</span>
       <Show when={props.onRemove} fallback={<span class="w-1.5" />}>
@@ -191,7 +196,7 @@ function FileChip(props: { path: string; onRemove?: () => void }) {
 
 function QuoteChip(props: { quote: QuoteRef; onRemove: () => void }) {
   return (
-    <li class="inline-flex h-7 max-w-full items-center gap-1.5 rounded-lg border border-line bg-sunken ps-2 pe-0.5 text-xs text-ink">
+    <li class="inline-flex h-7 max-w-full items-center gap-1.5 rounded-lg bg-chip ps-2 pe-0.5 text-xs text-ink">
       <Icon name="chat" class="size-3.5 text-ink-subtle" />
       <span class="min-w-0 truncate">{excerptOf(props.quote.text, 60)}</span>
       <Show when={props.quote.source}>{(source) => <span class="shrink-0 text-ink-subtle">· {source()}</span>}</Show>
@@ -213,7 +218,7 @@ export function UserMessage(props: { item: Extract<TimelineItem, { kind: "user" 
   const long = () => body().split("\n").length > LONG_LINES || body().length > LONG_CHARS
   const clamped = () => long() && !expanded()
   return (
-    <div class="ms-auto flex max-w-xl flex-col items-end gap-1.5">
+    <div class="ui-enter ms-auto flex max-w-[80%] flex-col items-end gap-1.5">
       <Show when={props.item.attachments.length > 0}>
         <ul aria-label="Attached files" class="flex flex-wrap justify-end gap-1.5">
           <For each={props.item.attachments}>{(path) => <FileChip path={path} />}</For>
@@ -234,7 +239,7 @@ export function UserMessage(props: { item: Extract<TimelineItem, { kind: "user" 
       <Show when={body().trim()}>
         <div
           class={cls(
-            "rounded-xl border border-line bg-raised px-3.5 py-2 text-sm/6 whitespace-pre-wrap text-ink",
+            "rounded-2xl bg-chip px-4 py-2 text-sm/6 whitespace-pre-wrap text-ink",
             clamped() && "max-h-60 overflow-hidden",
           )}
         >
@@ -265,13 +270,10 @@ function Deliverables(props: { paths: readonly string[]; partial: boolean; onOpe
   const heading = () =>
     props.paths.length === 1 ? "File from this reply" : props.paths.length > 1 ? `${props.paths.length} files from this reply` : "Changed in this reply"
   return (
-    <section aria-label={heading()} class="flex flex-col rounded-xl border border-line bg-raised p-1">
-      <h2 class="px-2.5 pt-1.5 pb-1 text-xs font-medium text-ink-subtle">{heading()}</h2>
-      <Show when={props.partial}>
-        <p class="px-2.5 pb-1.5 text-xs text-ink-muted">Some files changed in this reply may not be listed here.</p>
-      </Show>
+    <section aria-label={heading()} class="flex flex-col gap-2">
+      <h2 class="text-xs text-ink-subtle">{heading()}</h2>
       <Show when={props.paths.length > 0}>
-        <ul class="flex flex-col">
+        <ul class="flex flex-col rounded-xl border border-line p-1">
           <For each={shown()}>
             {(path) => (
               <li class="group flex items-center gap-1 rounded-lg pe-1.5 transition-colors hover:bg-hover motion-reduce:transition-none">
@@ -280,7 +282,7 @@ function Deliverables(props: { paths: readonly string[]; partial: boolean; onOpe
                   onClick={() => props.onOpen(path)}
                   class="flex min-w-0 flex-1 items-center gap-3 rounded-lg px-2 py-1.5 text-start"
                 >
-                  <span class="grid size-9 shrink-0 place-items-center rounded-lg bg-accent-soft text-[10px] font-semibold tracking-wide text-accent-ink">
+                  <span class="grid size-9 shrink-0 place-items-center rounded-lg bg-chip text-[10px] font-semibold tracking-wide text-ink-muted">
                     {fileFormat(path).tag}
                   </span>
                   <span class="flex min-w-0 flex-col">
@@ -294,7 +296,7 @@ function Deliverables(props: { paths: readonly string[]; partial: boolean; onOpe
                   href={files.downloadUrl(path)}
                   download={fileName(path)}
                   aria-label={`Download ${path}`}
-                  class="ui-button-frame ui-btn-ghost grid size-7 shrink-0 place-items-center rounded-full opacity-0 group-hover:opacity-100 focus-visible:opacity-100 [@media(hover:none)]:opacity-100"
+                  class="ui-button-frame ui-btn-ghost grid size-7 shrink-0 place-items-center rounded-lg opacity-0 group-hover:opacity-100 focus-visible:opacity-100 [@media(hover:none)]:opacity-100"
                 >
                   <Icon name="download" />
                 </a>
@@ -304,9 +306,12 @@ function Deliverables(props: { paths: readonly string[]; partial: boolean; onOpe
         </ul>
       </Show>
       <Show when={props.paths.length > 3}>
-        <Button size="xs" variant="ghost" class="ms-1.5 mt-0.5 mb-1 w-fit" onClick={() => setAll(!all())}>
+        <Button size="xs" variant="ghost" class="-ms-2 w-fit" onClick={() => setAll(!all())}>
           {all() ? "Show less" : `Show ${props.paths.length - 3} more`}
         </Button>
+      </Show>
+      <Show when={props.partial}>
+        <p class="text-xs text-ink-muted">Some files changed in this reply may not be listed here.</p>
       </Show>
     </section>
   )
@@ -370,7 +375,10 @@ export function PermissionCard(props: {
     declined()
       ? `You declined: ${settledAction()} — ${props.agent} will try another way or ask you.`
       : `${outcome()}: ${settledAction()}`
-  const scope = () => props.item.toolCall.locations?.[0]?.path
+  const scope = () => {
+    const path = props.item.toolCall.locations?.[0]?.path
+    return path === diff()?.path ? undefined : path
+  }
   const overflowOptions = () => props.item.options.length > INLINE_OPTIONS
   const inlineOptions = (): readonly PermissionOption[] => {
     if (!overflowOptions()) return props.item.options
@@ -391,7 +399,7 @@ export function PermissionCard(props: {
     <Show
       when={!settled()}
       fallback={
-        <div class="flex items-center gap-2 px-0.5 text-[13px] text-ink-muted">
+        <div class="flex items-center gap-2 text-[13px] text-ink-muted">
           <Icon name={allowed() ? "check" : "close"} class={cls("size-3.5", allowed() ? "text-success" : "text-ink-subtle")} />
           <span class="min-w-0 break-words">{settledText()}</span>
         </div>
@@ -400,7 +408,7 @@ export function PermissionCard(props: {
       <Show
         when={!collapsed()}
         fallback={
-          <div class="flex h-11 items-center gap-2 rounded-xl border border-line-strong bg-raised px-4">
+          <div class="flex h-11 items-center gap-2 rounded-2xl border border-edge bg-raised px-4 shadow-card">
             <Icon name="hand" class="size-3.5 text-accent" />
             <span class="min-w-0 truncate text-[13px] text-ink">Approval needed</span>
             <Button
@@ -418,17 +426,12 @@ export function PermissionCard(props: {
           </div>
         }
       >
-        <section aria-label="Approval needed" class="ui-hairline-beam ui-enter flex flex-col gap-3 rounded-xl border border-line-strong bg-raised p-4">
-          <div class="flex items-start gap-3">
-            <span class="grid size-8 shrink-0 place-items-center rounded-lg bg-accent-soft text-accent-ink">
-              <Icon name="hand" />
+        <section aria-label="Approval needed" class="ui-hairline-beam ui-enter flex flex-col gap-3 rounded-2xl border border-edge bg-raised p-4 shadow-card">
+          <div class="flex min-w-0 flex-col gap-1">
+            <span class="text-sm font-medium text-ink">
+              {props.agent} would like to {headlineAction()}
             </span>
-            <div class="flex min-w-0 flex-col">
-              <span class="text-sm font-medium text-ink">
-                {props.agent} would like to {headlineAction()}
-              </span>
-              <span class="text-xs text-ink-muted">Nothing changes until you choose. You can also type below to say what to do instead.</span>
-            </div>
+            <span class="text-xs text-ink-muted">Nothing changes until you choose. You can also type below to say what to do instead.</span>
           </div>
           <Show when={command()}>
             {(line) => (
@@ -467,7 +470,7 @@ export function PermissionCard(props: {
                     setCollapsed(true)
                   }}
                   class={cls(
-                    "ui-button-frame inline-flex h-7 items-center justify-center gap-1.5 rounded-full px-3 text-[13px] font-medium select-none",
+                    "ui-button-frame inline-flex h-7 items-center justify-center gap-1.5 rounded-lg px-3 text-[13px] font-medium select-none",
                     optionPill[option.kind],
                   )}
                 >
@@ -481,7 +484,7 @@ export function PermissionCard(props: {
                 items={menuItems()}
                 onAction={(value) => props.onAnswer(value)}
                 trigger={
-                  <span class="ui-button-frame ui-btn-ghost inline-flex h-7 items-center gap-1.5 rounded-full px-3 text-[13px] font-medium select-none">
+                  <span class="ui-button-frame ui-btn-ghost inline-flex h-7 items-center gap-1.5 rounded-lg px-3 text-[13px] font-medium select-none">
                     <Icon name="more" class="size-3.5" />
                     More
                   </span>
@@ -559,122 +562,119 @@ function Turn(props: {
       .some((block) => block.kind === "item" && block.item.kind === "agent" && block.item.text.trim().length > 0)
   const canContinue = () => props.onContinue !== undefined && props.blocks.some((block) => block.kind === "work")
   return (
-    <div class="group/turn flex gap-3">
-      <AgentMark />
-      <div class="flex min-w-0 flex-1 flex-col gap-3 pt-0.5" data-turn-prose="true">
-        <For each={props.blocks}>
-          {(block, index) => (
-            <Switch>
-              <Match when={block.kind === "work" && block}>
-                {(work) => (
-                  <WorkBlock
-                    items={work().items}
-                    agent={props.agent}
-                    startedAt={work().startedAt}
-                    live={props.live && index() === props.blocks.length - 1}
-                    waiting={props.live && hasPendingDecision()}
-                    onWatch={props.onWatch}
-                  />
-                )}
-              </Match>
-              <Match when={block.kind === "files" && block}>
-                {(files) => <Deliverables paths={files().paths} partial={files().partial} onOpen={props.onOpenFile} />}
-              </Match>
-              <Match when={block.kind === "item" && block.item}>
-                {(item) => (
-                  <Switch>
-                    <Match when={only(item(), "agent")}>{(agent) => <RichText source={agent().text} />}</Match>
-                    <Match when={only(item(), "permission")}>
-                      {(permission) => (
-                        <PermissionCard
-                          item={permission()}
-                          agent={props.agent}
-                          onAnswer={(optionId) => props.onAnswer(permission().requestId, optionId)}
-                        />
-                      )}
-                    </Match>
-                    <Match when={item().kind === "stopped"}>
-                      <div class="px-0.5 text-xs text-ink-subtle">You stopped this reply.</div>
-                    </Match>
-                    <Match when={only(item(), "tool")}>
-                      {(tool) => (
-                        <Switch>
-                          <Match when={questionOf(tool().call)}>
-                            {(data) => (
-                              <QuestionCard data={data()} agent={props.agent} status={tool().call.status} onSubmit={props.onAnswerQuestion} />
-                            )}
-                          </Match>
-                          <Match when={handoffOf(tool().call)}>
-                            {(reason) => (
-                              <HandoffCard
-                                reason={reason()}
-                                agent={props.agent}
-                                status={tool().call.status}
-                                control={props.control}
-                                onTakeControl={props.onTakeControl}
-                              />
-                            )}
-                          </Match>
-                        </Switch>
-                      )}
-                    </Match>
-                    <Match when={only(item(), "limit")}>
-                      {(limit) => (
-                        <LimitNotice
-                          line={limit().line}
-                          details={limit().details.length > 0 ? limit().details : undefined}
-                          onTryAgain={props.last && !props.live ? () => props.onRetry() : undefined}
-                        />
-                      )}
-                    </Match>
-                    <Match when={blockedBy(errorText(item()))}>
-                      {(blocked) => <BlockedNotice blocked={blocked()} details={errorText(item())} />}
-                    </Match>
-                    <Match when={only(item(), "error")}>
-                      {(error) => (
-                        <div class="flex flex-col gap-2">
-                          <Show when={stoppedEarly(index())}>
-                            <p class="px-0.5 text-xs text-ink-subtle">This reply stopped early</p>
-                          </Show>
-                          <ErrorNotice
-                            message={error().message}
-                            actions={
-                              <Show when={props.last && !props.live}>
-                                <Show
-                                  when={canContinue()}
-                                  fallback={
-                                    <Button size="sm" variant="secondary" icon="refresh" onClick={() => props.onRetry()}>
-                                      Send again
-                                    </Button>
-                                  }
-                                >
-                                  <Button size="sm" variant="secondary" icon="chevronRight" onClick={() => props.onContinue?.()}>
-                                    Continue task
+    <div class="group/turn ui-enter flex min-w-0 flex-col gap-3" data-turn-prose="true">
+      <For each={props.blocks} keyed={(block) => block.key}>
+        {(block, index) => (
+          <Switch>
+            <Match when={blockOf(block(), "work")}>
+              {(work) => (
+                <WorkBlock
+                  items={work().items}
+                  agent={props.agent}
+                  startedAt={work().startedAt}
+                  live={props.live && index() === props.blocks.length - 1}
+                  waiting={props.live && hasPendingDecision()}
+                  onWatch={props.onWatch}
+                />
+              )}
+            </Match>
+            <Match when={blockOf(block(), "files")}>
+              {(files) => <Deliverables paths={files().paths} partial={files().partial} onOpen={props.onOpenFile} />}
+            </Match>
+            <Match when={itemOf(block())}>
+              {(item) => (
+                <Switch>
+                  <Match when={only(item(), "agent")}>{(agent) => <RichText source={agent().text} />}</Match>
+                  <Match when={only(item(), "permission")}>
+                    {(permission) => (
+                      <PermissionCard
+                        item={permission()}
+                        agent={props.agent}
+                        onAnswer={(optionId) => props.onAnswer(permission().requestId, optionId)}
+                      />
+                    )}
+                  </Match>
+                  <Match when={item().kind === "stopped"}>
+                    <div class="text-xs text-ink-subtle">You stopped this reply.</div>
+                  </Match>
+                  <Match when={only(item(), "tool")}>
+                    {(tool) => (
+                      <Switch>
+                        <Match when={questionOf(tool().call)}>
+                          {(data) => (
+                            <QuestionCard data={data()} agent={props.agent} status={tool().call.status} onSubmit={props.onAnswerQuestion} />
+                          )}
+                        </Match>
+                        <Match when={handoffOf(tool().call)}>
+                          {(reason) => (
+                            <HandoffCard
+                              reason={reason()}
+                              agent={props.agent}
+                              status={tool().call.status}
+                              control={props.control}
+                              onTakeControl={props.onTakeControl}
+                            />
+                          )}
+                        </Match>
+                      </Switch>
+                    )}
+                  </Match>
+                  <Match when={only(item(), "limit")}>
+                    {(limit) => (
+                      <LimitNotice
+                        line={limit().line}
+                        details={limit().details.length > 0 ? limit().details : undefined}
+                        onTryAgain={props.last && !props.live ? () => props.onRetry() : undefined}
+                      />
+                    )}
+                  </Match>
+                  <Match when={blockedBy(errorText(item()))}>
+                    {(blocked) => <BlockedNotice blocked={blocked()} details={errorText(item())} />}
+                  </Match>
+                  <Match when={only(item(), "error")}>
+                    {(error) => (
+                      <div class="flex flex-col gap-2">
+                        <Show when={stoppedEarly(index())}>
+                          <p class="text-xs text-ink-subtle">This reply stopped early</p>
+                        </Show>
+                        <ErrorNotice
+                          message={error().message}
+                          actions={
+                            <Show when={props.last && !props.live}>
+                              <Show
+                                when={canContinue()}
+                                fallback={
+                                  <Button size="sm" variant="secondary" icon="refresh" onClick={() => props.onRetry()}>
+                                    Send again
                                   </Button>
-                                </Show>
+                                }
+                              >
+                                <Button size="sm" variant="secondary" icon="chevronRight" onClick={() => props.onContinue?.()}>
+                                  Continue task
+                                </Button>
                               </Show>
-                            }
-                          />
-                        </div>
-                      )}
-                    </Match>
-                  </Switch>
-                )}
-              </Match>
-            </Switch>
+                            </Show>
+                          }
+                        />
+                      </div>
+                    )}
+                  </Match>
+                </Switch>
+              )}
+            </Match>
+          </Switch>
+        )}
+      </For>
+      <Show when={!props.live && text()}>
+        <div
+          class={cls(
+            "-mt-1 -mb-3 -ms-1.5 transition-opacity duration-150 motion-reduce:transition-none",
+            props.last ? "opacity-100" : "opacity-0 group-hover/turn:opacity-100 focus-within:opacity-100",
           )}
-        </For>
-        <Show when={!props.live && text()}>
-          <div
-            class={cls(
-              "-mt-1 -ms-1 transition-opacity duration-150 motion-reduce:transition-none",
-              props.last ? "opacity-100" : "opacity-0 group-hover/turn:opacity-100 focus-within:opacity-100",
-            )}
-          >
-            <ReplyActions text={text()} />
-          </div>
-        </Show>
-      </div>
+        >
+          <ReplyActions text={text()} />
+        </div>
+      </Show>
     </div>
   )
 }
@@ -685,10 +685,10 @@ function PlanPill(props: { entries: readonly PlanEntry[]; expired: boolean }) {
     return active >= 0 ? active : props.entries.findIndex((e) => e.status === "pending")
   }
   return (
-    <Collapsible class="group/plan rounded-xl border border-line bg-raised">
+    <Collapsible class="group/plan">
       <CollapsibleTrigger
         class={cls(
-          "flex h-9 w-full items-center gap-2 rounded-xl px-3 text-start text-[13px] transition-colors motion-reduce:transition-none",
+          "flex h-9 w-full items-center gap-2 px-3 text-start text-[13px] transition-colors focus-visible:-outline-offset-2 motion-reduce:transition-none",
           !props.expired && "hover:bg-hover",
         )}
       >
@@ -713,7 +713,7 @@ function PlanPill(props: { entries: readonly PlanEntry[]; expired: boolean }) {
         />
       </CollapsibleTrigger>
       <CollapsiblePanel class="ui-collapsible-panel">
-        <ol class="flex flex-col gap-1.5 px-3 pt-0.5 pb-2.5">
+        <ol class="flex flex-col gap-2 px-3 pt-1 pb-3">
           <For each={props.entries}>
             {(entry) => (
               <li class="flex items-center gap-2 text-[13px]">
@@ -745,14 +745,14 @@ function QueuePanel(props: {
   onSendNow: (key: string) => void
 }) {
   return (
-    <section aria-label="Queued messages" class="ui-enter flex flex-col rounded-xl border border-line bg-raised p-1">
-      <p class="px-2.5 pt-1 pb-0.5 text-xs text-ink-subtle">
+    <section aria-label="Queued messages" class="ui-enter flex flex-col p-1">
+      <p class="px-2 pt-1 pb-0.5 text-xs text-ink-subtle">
         {props.running ? `Sends when ${props.agent} finishes` : "Not sent yet"}
       </p>
       <ul class="flex flex-col">
         <For each={props.queue}>
           {(queued, index) => (
-            <li class="flex min-w-0 items-center gap-2 rounded-lg py-0.5 ps-2.5 pe-0.5 text-[13px]">
+            <li class="flex min-w-0 items-center gap-2 rounded-lg py-0.5 ps-2 pe-0.5 text-[13px]">
               <Icon name="send" class="size-3.5 text-ink-subtle" />
               <span class="min-w-0 flex-1 truncate text-ink">{queued.text || `${queued.attachments.length} attached files`}</span>
               <Show when={!props.running && index() === 0}>
@@ -805,6 +805,7 @@ export function Composer(props: {
   onCancel: () => void
   onConfigure: (configId: string, value: string) => void
   commands: readonly AvailableCommand[]
+  apps?: ToolApps
   placeholder?: string
   autofocus?: boolean
   textareaRef?: (element: HTMLTextAreaElement) => void
@@ -875,6 +876,10 @@ export function Composer(props: {
     props.onDraft(keepQuotes({ text: `/${command.name} ${rest}`, attachments: props.draft.attachments }))
     textarea()?.focus()
   }
+  const useApp = (app: CatalogApp) => {
+    props.onDraft(keepQuotes({ text: withPrompt(props.draft.text, appPrompt(app)), attachments: props.draft.attachments }))
+    textarea()?.focus()
+  }
   const model = () => props.config.find((o) => o.category === "model" && o.type === "select")
   const mode = () => props.config.find((o) => o.category === "mode" && o.type === "select")
   const cycleMode = (): { readonly id: string; readonly value: string } | null => {
@@ -890,11 +895,11 @@ export function Composer(props: {
     <FileInput aria-label="Attach files" multiple value={[]} onValueChange={(picked) => attach(picked)}>
       <FileInputDropzone
         pasteTarget={() => textarea()}
-        class="group/drop relative block rounded-xl border border-line-strong bg-raised transition-colors focus-within:border-line-focus data-dragging:border-accent data-dragging:bg-accent-soft motion-reduce:transition-none"
+        class="group/drop relative block rounded-2xl border border-edge bg-raised shadow-card transition-colors focus-within:border-edge-focus data-dragging:border-accent data-dragging:bg-accent-soft motion-reduce:transition-none"
       >
         <span
           aria-hidden="true"
-          class="ui-hairline-beam pointer-events-none invisible absolute inset-0 rounded-xl group-data-dragging/drop:visible"
+          class="ui-hairline-beam pointer-events-none invisible absolute inset-0 rounded-2xl group-data-dragging/drop:visible"
         />
         <Show when={skill()}>
           {(command) => (
@@ -922,7 +927,7 @@ export function Composer(props: {
           <ul aria-label="Uploading files" class="flex flex-wrap gap-1.5 px-3 pt-3">
             <For each={uploading()}>
               {(name) => (
-                <li class="inline-flex h-7 max-w-full items-center gap-1.5 rounded-lg border border-line bg-sunken px-2 text-xs text-ink-muted">
+                <li class="inline-flex h-7 max-w-full items-center gap-1.5 rounded-lg bg-chip px-2 text-xs text-ink-muted">
                   <Spinner class="size-3.5" />
                   Uploading {name}
                 </li>
@@ -964,16 +969,16 @@ export function Composer(props: {
               send()
             }
           }}
-          class="block max-h-60 min-h-12 w-full resize-none bg-transparent px-4 pt-3.5 pb-1 text-sm/6 text-ink caret-accent outline-none placeholder:text-ink-subtle"
+          class="block max-h-60 min-h-12 w-full resize-none bg-transparent px-4 pt-4 pb-1 text-sm/6 text-ink caret-accent outline-none placeholder:text-ink-subtle"
         />
-        <div data-composer="toolbar" class="flex min-w-0 flex-nowrap items-center gap-1 px-2 pb-2">
+        <div data-composer="toolbar" class="flex min-w-0 flex-nowrap items-center gap-0.5 px-2 pb-2">
           <FileInputTrigger
             aria-label="Attach files"
-            class="ui-button-frame ui-btn-ghost inline-flex size-7 items-center justify-center rounded-full select-none"
+            class="ui-button-frame ui-btn-ghost inline-flex size-7 items-center justify-center rounded-lg select-none"
           >
             <Icon name="plus" />
           </FileInputTrigger>
-          <ToolsMenu commands={props.commands} onSkill={useSkill} />
+          <ToolsMenu commands={props.commands} apps={props.apps} onSkill={useSkill} onApp={useApp} />
           <Show when={mode()}>
             {(option) => (
               <div data-composer="mode" class="flex min-w-0 max-w-36 shrink [&>button]:min-w-0 [&>button>span:first-child]:truncate">
@@ -1005,14 +1010,15 @@ export function Composer(props: {
               )}
             </Show>
             <Show when={props.running}>
-              <IconButton icon="stop" label="Stop" variant="secondary" size="sm" onClick={() => props.onCancel()} />
+              <IconButton icon="stop" label="Stop" variant="secondary" shape="round" size="md" onClick={() => props.onCancel()} />
             </Show>
             <Show when={!props.running || ready()}>
               <IconButton
                 icon="send"
                 label={props.running ? "Queue message" : "Send"}
-                variant="primary"
-                size="sm"
+                variant={ready() ? "primary" : "subtle"}
+                shape="round"
+                size="md"
                 disabled={!ready()}
                 onClick={send}
               />
@@ -1034,10 +1040,8 @@ export function Composer(props: {
 
 function TakeoverBanner(props: { agent: string; onHandBack: () => void }) {
   return (
-    <section aria-label="Desktop control" class="ui-enter flex items-center gap-3 rounded-xl border border-line bg-warning-soft px-3 py-2">
-      <span class="grid size-7 shrink-0 place-items-center rounded-full bg-raised text-warning">
-        <Icon name="hand" class="size-3.5" />
-      </span>
+    <section aria-label="Desktop control" class="ui-enter flex items-center gap-3 bg-warning-soft py-2 ps-3 pe-2">
+      <Icon name="hand" class="text-warning" />
       <span class="flex min-w-0 flex-1 flex-col">
         <span class="text-[13px] font-medium text-ink">You're using the desktop</span>
         <span class="text-xs text-ink-muted">{props.agent} can look but won't click or type until you hand it back.</span>
@@ -1066,6 +1070,7 @@ export function Conversation(props: {
   onWatch: () => void
   awaitingApproval: boolean
   commands: readonly AvailableCommand[]
+  apps?: ToolApps
   takeover: boolean
   onHandBack: () => void
   onTakeControl: () => void
@@ -1114,6 +1119,8 @@ export function Conversation(props: {
     if (total === 0) return "No matches"
     return `${Math.min(findAt(), total - 1) + 1} of ${total}`
   }
+  const awaitingFirst = () => props.running && segments().at(-1)?.kind === "user"
+  const tray = () => props.view.queue.length > 0 || Boolean(props.view.plan) || props.takeover
   const segments = createMemo(() => toSegments(toBlocks(props.view.items)))
   const stick = useStickToBottom(scroller, () => JSON.stringify(props.view.items.at(-1) ?? null) + props.view.items.length)
   const answerQuestion = (text: string) => {
@@ -1152,16 +1159,16 @@ export function Conversation(props: {
         <div
           ref={setScroller}
           role="presentation"
-          class="min-h-0 flex-1 overflow-y-auto"
+          class="ui-scroll-fade min-h-0 flex-1 overflow-y-auto [scrollbar-gutter:stable_both-edges]"
           onPointerUp={() => captureSelection()}
           onScroll={() => setCited(null)}
         >
-          <div class="mx-auto flex max-w-3xl flex-col gap-6 px-6 py-8">
-            <For each={segments()}>
+          <div class="mx-auto flex max-w-3xl flex-col gap-6 px-6 pt-6 pb-10">
+            <For each={segments()} keyed={(segment) => segment.key}>
               {(segment, index) => (
                 <Switch>
-                  <Match when={segment.kind === "user" && segment}>{(user) => <UserMessage item={user().item} />}</Match>
-                  <Match when={segment.kind === "turn" && segment}>
+                  <Match when={segmentOf(segment(), "user")}>{(user) => <UserMessage item={user().item} />}</Match>
+                  <Match when={segmentOf(segment(), "turn")}>
                     {(turn) => (
                       <Turn
                         blocks={turn().blocks}
@@ -1182,9 +1189,15 @@ export function Conversation(props: {
                 </Switch>
               )}
             </For>
+            <Show when={awaitingFirst()}>
+              <p class="ui-enter flex min-h-7 items-center gap-2 text-[13px] text-ink-muted">
+                <Spinner class="size-3.5 text-ink-muted" />
+                <span class="ui-shimmer-text">Working…</span>
+              </p>
+            </Show>
             <Show when={props.view.outcomeUnknown}>
               {(outcome) => (
-                <output data-outcome={outcome().reconnected ? "reconnected" : "lost"} class="ps-10 text-xs text-ink-muted">
+                <output data-outcome={outcome().reconnected ? "reconnected" : "lost"} class="text-xs text-ink-muted">
                   {unknownLine(outcome())}
                 </output>
               )}
@@ -1192,7 +1205,7 @@ export function Conversation(props: {
           </div>
         </div>
         <Show when={findOpen()}>
-          <div class="ui-enter absolute end-3 top-2 z-10 flex items-center gap-2 rounded-xl border border-line bg-raised px-2 py-1 shadow-pop">
+          <div class="ui-enter absolute end-3 top-2 z-10 flex items-center gap-2 rounded-xl border border-edge bg-raised px-2 py-1 shadow-pop">
             <Icon name="search" class="size-3.5 text-ink-subtle" />
             <Input
               ref={(element: HTMLInputElement) => {
@@ -1237,7 +1250,7 @@ export function Conversation(props: {
               <BaseButton
                 onMouseDown={(event: MouseEvent) => event.preventDefault()}
                 onClick={() => cite(text())}
-                class="ui-button-frame ui-btn-secondary pointer-events-auto inline-flex h-7 items-center gap-1.5 rounded-full px-3 text-[13px] font-medium select-none"
+                class="ui-button-frame ui-btn-secondary pointer-events-auto inline-flex h-7 items-center gap-1.5 rounded-lg px-3 text-[13px] font-medium select-none"
               >
                 <Icon name="chat" class="size-3.5" />
                 Cite in composer
@@ -1246,38 +1259,45 @@ export function Conversation(props: {
           )}
         </Show>
       </div>
-      <div class="mx-auto flex w-full max-w-3xl flex-col gap-2 px-6 pb-5">
-        <Show when={props.view.queue.length > 0}>
-          <QueuePanel
-            queue={props.view.queue}
+      <div class="shrink-0 overflow-hidden pt-1 [scrollbar-gutter:stable_both-edges]">
+        <div class="mx-auto flex w-full max-w-3xl flex-col px-6 pb-4">
+          <Show when={tray()}>
+            <div data-composer="tray" class="mx-4 flex flex-col divide-y divide-line overflow-clip rounded-t-xl border border-b-0 border-line bg-sunken">
+              <Show when={props.view.queue.length > 0}>
+                <QueuePanel
+                  queue={props.view.queue}
+                  agent={props.agent}
+                  running={props.running}
+                  onRemove={props.onUnqueue}
+                  onSendNow={props.onSendQueued}
+                />
+              </Show>
+              <Show when={props.view.plan}>{(entries) => <PlanPill entries={entries()} expired={props.view.planExpired} />}</Show>
+              <Show when={props.takeover}>
+                <TakeoverBanner agent={props.agent} onHandBack={props.onHandBack} />
+              </Show>
+            </div>
+          </Show>
+          <Composer
+            commands={props.commands}
+            apps={props.apps}
             agent={props.agent}
             running={props.running}
-            onRemove={props.onUnqueue}
-            onSendNow={props.onSendQueued}
+            config={props.view.config}
+            usage={props.view.usage}
+            draft={props.draft}
+            onDraft={props.onDraft}
+            onSend={props.onSend}
+            onCancel={props.onCancel}
+            onConfigure={props.onConfigure}
+            placeholder={props.awaitingApproval ? `Or tell ${props.agent} what to do instead…` : undefined}
+            autofocus
+            textareaRef={(element) => {
+              composerArea = element
+              props.composerRef?.(element)
+            }}
           />
-        </Show>
-        <Show when={props.view.plan}>{(entries) => <PlanPill entries={entries()} expired={props.view.planExpired} />}</Show>
-        <Show when={props.takeover}>
-          <TakeoverBanner agent={props.agent} onHandBack={props.onHandBack} />
-        </Show>
-        <Composer
-          commands={props.commands}
-          agent={props.agent}
-          running={props.running}
-          config={props.view.config}
-          usage={props.view.usage}
-          draft={props.draft}
-          onDraft={props.onDraft}
-          onSend={props.onSend}
-          onCancel={props.onCancel}
-          onConfigure={props.onConfigure}
-          placeholder={props.awaitingApproval ? `Or tell ${props.agent} what to do instead…` : undefined}
-          autofocus
-          textareaRef={(element) => {
-            composerArea = element
-            props.composerRef?.(element)
-          }}
-        />
+        </div>
       </div>
     </div>
   )
@@ -1301,20 +1321,23 @@ const BATCH = 3
 export function Welcome(props: {
   agent: string
   commands: readonly AvailableCommand[]
+  apps?: ToolApps
   draft: Draft
   onDraft: (draft: Draft) => void
   onSend: (prompt: Prompt) => void
+  composerRef?: (element: HTMLTextAreaElement) => void
 }) {
   const [offset, setOffset] = createSignal(0)
   const [preview, setPreview] = createSignal<string | null>(null)
   let textarea: HTMLTextAreaElement | undefined
   const batch = () => Array.from({ length: BATCH }, (_, i) => SUGGESTIONS[(offset() + i) % SUGGESTIONS.length]).filter((s): s is Suggestion => s !== undefined)
   return (
-    <div class="flex min-h-0 flex-1 flex-col items-center overflow-y-auto px-6 pt-[18vh] pb-16">
-      <div class="flex w-full max-w-2xl flex-col gap-6">
-        <h1 class="text-center text-2xl font-medium tracking-tight text-ink">What should we work on?</h1>
+    <div class="flex min-h-0 flex-1 flex-col items-center overflow-y-auto px-6 pt-[22vh] pb-16">
+      <div class="flex w-full max-w-2xl flex-col gap-8">
+        <h1 class="text-center text-3xl font-medium tracking-tight text-ink">What should we work on?</h1>
         <Composer
           commands={props.commands}
+          apps={props.apps}
           agent={props.agent}
           running={false}
           config={[]}
@@ -1328,9 +1351,10 @@ export function Welcome(props: {
           autofocus
           textareaRef={(element) => {
             textarea = element
+            props.composerRef?.(element)
           }}
         />
-        <div class="group/sug -mt-2 flex flex-col items-start gap-px">
+        <div class="group/sug -mt-4 flex flex-col items-start gap-px">
           <ul aria-label="Suggestions" class="flex w-full flex-col items-start gap-px">
             <For each={batch()}>
               {(suggestion, index) => (
@@ -1343,7 +1367,7 @@ export function Welcome(props: {
                     }}
                     onPointerEnter={() => setPreview(suggestion.prompt)}
                     onPointerLeave={() => setPreview(null)}
-                    class="inline-flex h-9 max-w-full items-center gap-2.5 rounded-full px-3 text-sm text-ink-muted transition-colors hover:bg-hover hover:text-ink motion-reduce:transition-none"
+                    class="inline-flex h-9 max-w-full items-center gap-3 rounded-lg px-4 text-[13px] text-ink-muted transition-colors hover:bg-hover hover:text-ink motion-reduce:transition-none"
                   >
                     <Icon name={suggestion.icon} class="text-current" />
                     <span class="min-w-0 truncate">{suggestion.label}</span>
@@ -1356,7 +1380,7 @@ export function Welcome(props: {
             size="xs"
             variant="ghost"
             icon="shuffle"
-            class="ms-1.5 opacity-0 group-hover/sug:opacity-100 focus-visible:opacity-100 [@media(hover:none)]:opacity-100"
+            class="ms-2 opacity-0 group-hover/sug:opacity-100 focus-visible:opacity-100 [@media(hover:none)]:opacity-100"
             onClick={() => setOffset((offset() + BATCH) % SUGGESTIONS.length)}
           >
             Show other ideas

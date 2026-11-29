@@ -15,7 +15,6 @@ import (
 	"time"
 
 	"loftbox/gateway"
-	"loftbox/gateway/stub"
 	"loftbox/internal/host/egressproxy"
 	"loftbox/internal/host/portal"
 	"loftbox/internal/host/slotvm"
@@ -24,9 +23,13 @@ import (
 	"loftbox/internal/shared/secret"
 )
 
-const usage = "usage: loftbox portal|gateway|egress-proxy|stub-provider|secrets|qemu-args [flags]"
+const usage = "usage: loftbox portal|gateway|egress-proxy|init|deploy|rollback|secrets|qemu-args [flags]"
 
 func main() {
+	if len(os.Args) == 2 && (os.Args[1] == "--help" || os.Args[1] == "help" || os.Args[1] == "-h") {
+		fmt.Println(usage)
+		return
+	}
 	if len(os.Args) < 2 {
 		fmt.Fprintln(os.Stderr, usage)
 		os.Exit(2)
@@ -35,12 +38,14 @@ func main() {
 	defer stop()
 	log := slog.New(slog.NewJSONHandler(os.Stderr, nil))
 	commands := map[string]func(context.Context, *slog.Logger, []string) error{
-		"portal":        runPortal,
-		"gateway":       runGateway,
-		"egress-proxy":  runEgress,
-		"stub-provider": runStub,
-		"secrets":       runSecrets,
-		"qemu-args":     runQemuArgs,
+		"portal":       runPortal,
+		"gateway":      runGateway,
+		"egress-proxy": runEgress,
+		"init":         operatorCommand(runInit),
+		"deploy":       operatorCommand(runDeploy),
+		"rollback":     operatorCommand(runRollback),
+		"secrets":      runSecrets,
+		"qemu-args":    runQemuArgs,
 	}
 	run, ok := commands[os.Args[1]]
 	if !ok {
@@ -200,21 +205,10 @@ func runEgress(ctx context.Context, log *slog.Logger, args []string) error {
 	return egressproxy.Serve(ctx, egressproxy.New(pcfg), binds)
 }
 
-func runStub(ctx context.Context, log *slog.Logger, args []string) error {
-	fs := flag.NewFlagSet("stub-provider", flag.ContinueOnError)
-	at := fs.String("listen", addr.Loopback(addr.StubProviderPort).String(), "listen address")
-	if err := fs.Parse(args); err != nil {
-		return err
+func runSecrets(ctx context.Context, log *slog.Logger, args []string) error {
+	if len(args) > 0 && args[0] == "set" {
+		return operatorCommand(runSetSecret)(ctx, log, args)
 	}
-	ln, err := listen(ctx, *at)
-	if err != nil {
-		return err
-	}
-	log.Info("stub provider serving", "listen", *at)
-	return httpx.Serve(ctx, ln, stub.New().Handler())
-}
-
-func runSecrets(_ context.Context, log *slog.Logger, args []string) error {
 	fs := flag.NewFlagSet("secrets", flag.ContinueOnError)
 	dir := fs.String("dir", "/etc/loftbox/secrets", "secrets directory")
 	if err := fs.Parse(args); err != nil {

@@ -7,7 +7,7 @@ import { Icon, type IconName } from "./icon.tsx"
 
 export type ButtonVariant = "primary" | "secondary" | "subtle" | "ghost" | "danger"
 export type ButtonSize = "xs" | "sm" | "md" | "lg"
-export type ButtonShape = "rounded" | "pill"
+export type ButtonShape = "rounded" | "round"
 
 const variants: Record<ButtonVariant, string> = {
   primary: "ui-btn-primary",
@@ -32,7 +32,7 @@ const iconSizes: Record<ButtonSize, string> = {
 }
 
 function radius(shape: ButtonShape | undefined): string {
-  return shape === "rounded" ? "rounded-lg" : "rounded-full"
+  return shape === "round" ? "rounded-full" : "rounded-lg"
 }
 
 const base =
@@ -108,7 +108,7 @@ export function IconButton(props: {
       <TooltipContent
         side="bottom"
         sideOffset={6}
-        class="ui-tooltip-motion rounded-xl bg-ink px-2 py-1 text-xs leading-snug text-canvas select-none shadow-pop"
+        class="ui-tooltip-motion rounded-lg bg-ink px-2 py-1 text-xs leading-snug text-canvas select-none shadow-pop"
       >
         {props.label}
       </TooltipContent>

@@ -5,6 +5,7 @@ import { createSignal } from "solid-js"
 import { expect, test } from "vitest"
 import { LoftdContext } from "../src/loftd-context.ts"
 import { createTestLoftd } from "./fixtures/test-loftd.ts"
+import { classList } from "./tokens.ts"
 import { emptyView, type Prompt, type SessionView, type TimelineItem } from "../src/state/workspace.ts"
 import { LIVE_PREVIEW, WorkBlock, type WorkItem } from "../src/views/activity.tsx"
 import { blockedBy, QuestionCard, questionOf, ScopePopover, type QuestionCardData } from "../src/views/cards.tsx"
@@ -454,7 +455,7 @@ test("a settled file step names the action instead of the raw tool", async () =>
 
 test("the Skills menu says what it is when the agent offers none", async () => {
   render(composerHarness(createTestLoftd({ delayScale: 0 }), emptyDraft, noop))
-  fireEvent.click(screen.getByRole("button", { name: "Skills" }))
+  fireEvent.click(screen.getByRole("button", { name: "Skills and apps" }))
   expect(await screen.findByText("No skills yet.")).toBeTruthy()
   expect(screen.getByText(/Skills come from your agent/)).toBeTruthy()
 })
@@ -612,12 +613,11 @@ test("a number picks that answer while the card has focus", async () => {
   await waitFor(() => expect(screen.getByRole("radio", { name: /sales-q4\.csv/ }).getAttribute("aria-checked")).toBe("true"))
 })
 
-test("the agent mark is decorative and does not repeat the agent name", async () => {
+test("a reply starts at the column's edge, with no avatar gutter beside it", async () => {
   render(() => <ConversationHarness />)
   const prose = await screen.findByText("Here is the start of the report")
-  const turn = prose.closest('[data-turn-prose="true"]')?.parentElement
-  const mark = turn?.firstElementChild
-  expect(mark?.querySelector("svg")).toBeTruthy()
-  expect(mark?.textContent).toBe("")
+  const turn = prose.closest('[data-turn-prose="true"]')
+  expect([...(turn?.children ?? [])].some((block) => block.contains(prose))).toBe(true)
+  expect(classList(turn?.parentElement)).toContain("max-w-3xl")
   expect(screen.getByRole("textbox", { name: "Message Loft" })).toBeTruthy()
 })

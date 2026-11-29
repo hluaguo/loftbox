@@ -1,11 +1,9 @@
-import { Icon } from "@loftbox/shared/ui/icon"
+import { Mark } from "@loftbox/shared/ui/mark"
 
 export function ProductMark() {
   return (
     <h1 class="flex items-center gap-2 text-lg font-semibold tracking-tight text-ink">
-      <span class="grid size-7 place-items-center rounded-lg bg-accent text-on-accent">
-        <Icon name="spark" class="size-4" />
-      </span>
+      <Mark class="size-7" />
       Loftbox
     </h1>
   )

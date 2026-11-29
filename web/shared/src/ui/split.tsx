@@ -28,15 +28,20 @@ export function SplitView(props: {
     >
       <ResizablePanel
         minSize={30}
-        class="flex min-h-0 min-w-0 flex-col group-data-animating/split:transition-[flex-basis] group-data-animating/split:duration-(--motion-base) group-data-animating/split:ease-(--motion-ease-move) motion-reduce:transition-none!"
+        class="flex min-h-0 min-w-0 flex-col group-data-animating/split:transition-[flex-basis] group-data-animating/split:duration-(--motion-base) group-data-animating/split:ease-(--motion-ease-spring) motion-reduce:transition-none!"
       >
         {props.main}
       </ResizablePanel>
       <ResizableHandle
         aria-label={`Resize ${props.sideLabel}`}
-        class="relative w-px shrink-0 bg-line transition-colors after:absolute after:inset-y-0 after:-inset-x-1.5 data-dragging:bg-accent data-hovering:bg-accent"
-        hidden={!props.sideOpen}
-      />
+        class="group/handle relative grid w-2 shrink-0 place-items-center after:absolute after:inset-y-0 after:-inset-x-1"
+        hidden={closed()}
+      >
+        <span
+          aria-hidden="true"
+          class="h-8 w-1 rounded-full bg-edge-focus opacity-0 transition-opacity group-data-dragging/handle:opacity-100 group-data-hovering/handle:opacity-100 group-focus-visible/handle:opacity-100 motion-reduce:transition-none"
+        />
+      </ResizableHandle>
       <ResizablePanel
         minSize={24}
         collapsible
@@ -44,11 +49,11 @@ export function SplitView(props: {
         data-closed={closed() ? "" : undefined}
         inert={closed() ? "" : undefined}
         class={cls(
-          "flex min-h-0 min-w-0 flex-col overflow-clip [contain:paint] group-data-animating/split:transition-[flex-basis] group-data-animating/split:duration-(--motion-base) group-data-animating/split:ease-(--motion-ease-move) motion-reduce:transition-none!",
+          "flex min-h-0 min-w-0 flex-col overflow-clip [contain:paint] group-data-animating/split:transition-[flex-basis] group-data-animating/split:duration-(--motion-base) group-data-animating/split:ease-(--motion-ease-spring) motion-reduce:transition-none!",
           closed() && "max-w-0",
         )}
       >
-        {props.side}
+        <div class="flex min-h-0 min-w-80 flex-1 flex-col">{props.side}</div>
       </ResizablePanel>
     </Resizable>
   )

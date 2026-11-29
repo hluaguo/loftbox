@@ -18,20 +18,17 @@ type command struct {
 }
 
 var commands = map[string]command{
-	"lint":     {"lint [--only go|web]", "Run loftbox-vet, loft-oxlint and the web typechecks.", runLint},
-	"check":    {"check [--fast] [host [-real]]", "Run every check that needs no host, or the live host assertions.", runCheck},
-	"gen":      {"gen prices -from <pi-ai package dir> [-check]", "Regenerate gateway/prices.json from the pinned pi-ai package, or check it.", runGen},
-	"slots":    {"slots [-n 254]", "Print the slot table: TAP name, host and guest IP, MAC and hostfwd.", runSlots},
-	"up":       {"up", "Boot the dev host VM from examples/dev.nix.", runUp},
-	"down":     {"down", "Power off the dev host VM.", runDown},
-	"status":   {"status", "Show the dev VM, its host units and portal health.", runStatus},
-	"ssh":      {"ssh [command...]", "Run a command in the dev host VM.", runSSH},
-	"init":     {"init -ssh root@host -domain loft.example.com [-name prod]", "Write deploy/<name>/ for a new SSH deployment target.", runInit},
-	"deploy":   {"deploy [-name prod] [-force -reason <why>]", "Install or switch a deployment over SSH; -force reinstalls over a disk labelled loftbox-data.", runDeploy},
-	"rollback": {"rollback [-name prod]", "Switch a deployment to its previous generation.", runRollback},
-	"secrets":  {"secrets set <name> [-name prod]", "Write a secret to a deployment over stdin.", runSecrets},
-	"test":     {"test <go package|app>...", "Run Go package tests or an app test suite with per-step timing.", runTest},
-	"web":      {"web <workspace|portal|admin|desktop>", "Run one web app's Vite dev server against the dev host VM.", runWeb},
+	"stub-provider": {"stub-provider [-listen address]", "Serve the local development model provider.", runStub},
+	"lint":          {"lint [--only go|web]", "Run loftbox-vet, loft-oxlint and the web typechecks.", runLint},
+	"check":         {"check [--fast] [host [-real]]", "Run every check that needs no host, or the live host assertions.", runCheck},
+	"gen":           {"gen prices -from <pi-ai package dir> [-check]", "Regenerate gateway/prices.json from the pinned pi-ai package, or check it.", runGen},
+	"slots":         {"slots [-n 254]", "Print the slot table: TAP name, host and guest IP, MAC and hostfwd.", runSlots},
+	"up":            {"up", "Boot the dev host VM from examples/dev.nix.", runUp},
+	"down":          {"down", "Power off the dev host VM.", runDown},
+	"status":        {"status", "Show the dev VM, its host units and portal health.", runStatus},
+	"ssh":           {"ssh [command...]", "Run a command in the dev host VM.", runSSH},
+	"test":          {"test <go package|app>...", "Run Go package tests or an app test suite with per-step timing.", runTest},
+	"web":           {"web <workspace|portal|admin|desktop>", "Run one web app's Vite dev server against the dev host VM.", runWeb},
 }
 
 func usage() string {

@@ -3,6 +3,7 @@ import { useDelayedValue, useExpiries, useNow } from "@loftbox/shared/effects"
 import { StatusDot } from "@loftbox/shared/ui/badge"
 import { cls } from "@loftbox/shared/ui/cls"
 import { Icon, Spinner } from "@loftbox/shared/ui/icon"
+import { Mark } from "@loftbox/shared/ui/mark"
 import { ActionMenu, type MenuAction } from "@loftbox/shared/ui/menu"
 import { Button } from "@loftbox/shared/ui/button"
 import { Button as BaseButton } from "@ui-sdk/solid/button"
@@ -13,14 +14,14 @@ import { createMemo, createSignal, For, Match, Show, Switch } from "solid-js"
 import { foldNeedsYou, type TaskStatus } from "../state/attention.ts"
 import { formatBytes, formatDuration, relativeTime } from "./format.ts"
 
-export type WorkspaceDestination = "settings"
+export type WorkspaceDestination = "settings" | "connectors"
 
 const SETTLE_UNDO_MS = 5000
 
-function StatusSlot(props: { status: TaskStatus }) {
+function StatusSlot(props: { status: TaskStatus; time: string }) {
   return (
-    <span class="grid size-4 shrink-0 place-items-center">
-      <Switch>
+    <span class="grid min-w-4 shrink-0 place-items-center">
+      <Switch fallback={<span class="text-xs text-ink-muted tabular-nums">{props.time}</span>}>
         <Match when={props.status === "working"}>
           <Spinner class="size-3.5 text-accent" label="Working" />
         </Match>
@@ -64,11 +65,10 @@ function TaskRow(props: { row: () => RowProps }) {
         aria-current={props.row().active ? "page" : undefined}
         onClick={() => props.row().onOpen(props.row().session.id)}
         class={cls(
-          "flex w-full items-center gap-2 rounded-lg py-1.5 ps-2 pe-4 text-start transition-colors motion-reduce:transition-none",
+          "flex min-h-8 w-full items-center gap-2 rounded-lg px-2 py-1 text-start transition-colors motion-reduce:transition-none",
           props.row().active ? "bg-hover text-ink" : "text-ink-muted hover:bg-hover hover:text-ink",
         )}
       >
-        <StatusSlot status={props.row().status} />
         <span class="flex min-w-0 flex-1 flex-col">
           <span class={cls("truncate text-[13px]", (props.row().active || props.row().status === "unread") && "font-medium text-ink")}>
             {props.row().session.title}
@@ -81,8 +81,13 @@ function TaskRow(props: { row: () => RowProps }) {
             )}
           </Show>
         </span>
-        <span class="shrink-0 text-xs text-ink-subtle tabular-nums group-hover/task:opacity-0 group-focus-within/task:opacity-0">
-          {relativeTime(props.row().session.updated, props.row().now)}
+        <span
+          class={cls(
+            "flex shrink-0 transition-opacity motion-reduce:transition-none",
+            menuItems().length > 0 && "group-focus-within/task:opacity-0 group-hover/task:opacity-0 [@media(hover:none)]:opacity-0",
+          )}
+        >
+          <StatusSlot status={props.row().status} time={relativeTime(props.row().session.updated, props.row().now)} />
         </span>
       </BaseButton>
       <Show when={props.row().undoSettle}>
@@ -98,7 +103,7 @@ function TaskRow(props: { row: () => RowProps }) {
           <ActionMenu
             label={`Task actions for ${props.row().session.title}`}
             trigger={<Icon name="more" class="size-3.5" />}
-            triggerClass="pointer-events-auto ui-button-frame ui-btn-ghost size-6 justify-center rounded-full"
+            triggerClass="pointer-events-auto ui-button-frame ui-btn-ghost size-6 justify-center rounded-lg"
             items={menuItems()}
             onAction={(value) => {
               if (value === "settle") props.row().onSettle(props.row().session.id)
@@ -129,7 +134,9 @@ type RowProps = {
 function TaskList(props: { sessions: readonly SessionSummary[]; row: (session: SessionSummary) => RowProps }) {
   return (
     <ul class="flex flex-col gap-px">
-      <For each={props.sessions}>{(session) => <TaskRow row={() => props.row(session)} />}</For>
+      <For each={props.sessions} keyed={(session) => session.id}>
+        {(session) => <TaskRow row={() => props.row(session())} />}
+      </For>
     </ul>
   )
 }
@@ -138,7 +145,7 @@ function TaskSection(props: { title: string; sessions: readonly SessionSummary[]
   return (
     <Show when={props.sessions.length > 0}>
       <section aria-label={props.title} class="flex flex-col">
-        <h2 class="px-2.5 pt-3 pb-1 text-xs font-medium text-ink-subtle">{props.title}</h2>
+        <h2 class="px-2 pt-4 pb-1 text-xs text-ink-subtle">{props.title}</h2>
         <TaskList sessions={props.sessions} row={props.row} />
       </section>
     </Show>
@@ -154,12 +161,12 @@ function NeedsYouSection(props: { sessions: readonly SessionSummary[]; activeId:
   return (
     <Show when={props.sessions.length > 0}>
       <section aria-label="Needs you" class="flex flex-col">
-        <h2 class="px-2.5 pt-3 pb-1 text-xs font-medium text-ink-subtle">Needs you</h2>
+        <h2 class="px-2 pt-4 pb-1 text-xs text-ink-subtle">Needs you</h2>
         <TaskList sessions={visible()} row={props.row} />
         <Show when={collapsed().hiddenCount > 0}>
           <BaseButton
             onClick={() => setExpanded(!expanded())}
-            class="mx-1 mt-0.5 w-fit rounded-full px-1.5 py-0.5 text-xs font-medium text-ink-muted transition-colors hover:bg-hover hover:text-ink motion-reduce:transition-none"
+            class="mt-0.5 w-fit rounded-lg px-2 py-1 text-xs text-ink-muted transition-colors hover:bg-hover hover:text-ink motion-reduce:transition-none"
           >
             {expanded() ? "Show fewer" : `Show ${collapsed().hiddenCount} more`}
           </BaseButton>
@@ -172,8 +179,8 @@ function NeedsYouSection(props: { sessions: readonly SessionSummary[]; activeId:
 function SettledSection(props: { sessions: readonly SessionSummary[]; row: (session: SessionSummary) => RowProps }) {
   return (
     <Show when={props.sessions.length > 0}>
-      <Collapsible class="group/settled flex flex-col">
-        <CollapsibleTrigger class="flex items-center gap-1 rounded-lg px-2.5 py-1.5 text-start text-xs font-medium text-ink-subtle transition-colors hover:bg-hover hover:text-ink motion-reduce:transition-none">
+      <Collapsible class="group/settled flex flex-col pt-3">
+        <CollapsibleTrigger class="flex items-center gap-1 rounded-lg px-2 py-1 text-start text-xs text-ink-subtle transition-colors hover:bg-hover hover:text-ink motion-reduce:transition-none">
           <Icon
             name="chevronRight"
             class="size-3 transition-transform group-data-open/settled:rotate-90 motion-reduce:transition-none"
@@ -197,7 +204,7 @@ function WorkspaceFooter(props: { status: WorkspaceStatus | null; phase: Connect
   const label = () =>
     shown() === "offline" ? "Offline" : shown() === "reconnecting" ? "Reconnecting…" : shown() === "starting" ? "Starting workspace…" : "Workspace"
   return (
-    <div class="flex h-10 shrink-0 items-center gap-1 border-t border-line px-2">
+    <div class="flex h-12 shrink-0 items-center gap-1 px-2 pb-2">
       <Popover>
         <PopoverTrigger
           aria-label="Workspace details"
@@ -216,7 +223,7 @@ function WorkspaceFooter(props: { status: WorkspaceStatus | null; phase: Connect
         </Switch>
         <span class="truncate">{label()}</span>
         </PopoverTrigger>
-        <PopoverContent side="top" align="start" sideOffset={6} class="ui-popover-motion w-72 rounded-xl border border-line bg-raised p-4 text-ink shadow-pop">
+        <PopoverContent side="top" align="start" sideOffset={6} class="ui-popover-motion w-72 rounded-xl border border-edge bg-raised p-4 text-ink shadow-pop">
           <PopoverTitle class="text-sm font-semibold">Your workspace</PopoverTitle>
           <Show
             when={props.status}
@@ -243,7 +250,7 @@ function WorkspaceFooter(props: { status: WorkspaceStatus | null; phase: Connect
           <Show when={props.phase === "offline" && props.onReconnect}>
             <BaseButton
               onClick={() => props.onReconnect?.()}
-              class="ui-button-frame ui-btn-secondary mt-3 inline-flex h-6 items-center rounded-full px-2.5 text-xs font-medium select-none"
+              class="ui-button-frame ui-btn-secondary mt-3 inline-flex h-6 items-center rounded-lg px-2.5 text-xs font-medium select-none"
             >
               Reconnect
             </BaseButton>
@@ -252,7 +259,7 @@ function WorkspaceFooter(props: { status: WorkspaceStatus | null; phase: Connect
       </Popover>
       <BaseButton
         aria-label="Settings"
-        class="ui-button-frame ui-btn-ghost inline-flex size-7 items-center justify-center rounded-full"
+        class="ui-button-frame ui-btn-ghost inline-flex size-7 items-center justify-center rounded-lg"
         onClick={(event) => props.onOpenSettings(event.currentTarget)}
       >
         <Icon name="settings" />
@@ -266,6 +273,7 @@ export function Sidebar(props: {
   sessions: readonly SessionSummary[]
   activeId: string | null
   drafting: boolean
+  view?: WorkspaceDestination | null
   status: WorkspaceStatus | null
   phase: ConnectionPhase
   statusOf: (session: SessionSummary) => TaskStatus
@@ -313,12 +321,10 @@ export function Sidebar(props: {
     },
   })
   return (
-    <nav aria-label="Tasks" class="flex h-full w-64 shrink-0 flex-col border-e border-line bg-sunken">
-      <div class="flex h-12 items-center gap-2 px-4">
-        <span class="grid size-6 place-items-center rounded-lg bg-accent text-on-accent">
-          <Icon name="spark" class="size-3.5" />
-        </span>
-        <span class="text-sm font-semibold tracking-tight text-ink">Loftbox</span>
+    <nav aria-label="Tasks" class="flex h-full w-64 shrink-0 flex-col">
+      <div class="flex h-14 items-center gap-2 px-4">
+        <Mark />
+        <span class="text-sm font-semibold text-ink">Loftbox</span>
       </div>
       <div class="flex flex-col gap-px px-2 pb-1">
         <div class="flex items-center gap-0.5">
@@ -336,7 +342,7 @@ export function Sidebar(props: {
           <Show when={others().length > 0}>
             <ActionMenu
               label="Start a task with another agent"
-              triggerClass="ui-button-frame ui-btn-ghost size-8 justify-center rounded-full"
+              triggerClass="ui-button-frame ui-btn-ghost size-8 justify-center rounded-lg"
               trigger={<Icon name="chevronDown" />}
               items={others().map((agent) => ({ value: agent.name, label: `New task with ${agent.label}`, icon: "chat" as const }))}
               onAction={(value) => props.onNew(value)}
@@ -353,14 +359,25 @@ export function Sidebar(props: {
             class="min-w-0 flex-1 bg-transparent text-[13px] text-ink outline-none placeholder:text-ink-muted"
           />
         </div>
+        <BaseButton
+          onClick={(event) => props.onOpenView("connectors", event.currentTarget)}
+          aria-current={props.view === "connectors" ? "page" : undefined}
+          class={cls(
+            "flex h-8 items-center gap-2 rounded-lg px-2 text-[13px] transition-colors motion-reduce:transition-none",
+            props.view === "connectors" ? "bg-hover font-medium text-ink" : "text-ink-muted hover:bg-hover hover:text-ink",
+          )}
+        >
+          <Icon name="plug" class="text-ink-muted" />
+          Marketplace
+        </BaseButton>
       </div>
-      <div class="min-h-0 flex-1 overflow-y-auto px-2 pb-3">
+      <div class="ui-scroll-fade min-h-0 flex-1 overflow-y-auto px-2 pb-6">
         <NeedsYouSection sessions={needsYou()} activeId={props.activeId} row={row} />
         <TaskSection title="Working" sessions={withStatus(["working"])} row={row} />
         <TaskSection title="Recent" sessions={withStatus(["unread", "idle"])} row={row} />
         <SettledSection sessions={withStatus(["settled"])} row={row} />
         <Show when={query().trim() && matching().length === 0}>
-          <p class="px-2.5 pt-4 text-xs text-ink-subtle">No tasks match "{query().trim()}".</p>
+          <p class="px-2 pt-4 text-xs text-ink-subtle">No tasks match "{query().trim()}".</p>
         </Show>
       </div>
       <WorkspaceFooter

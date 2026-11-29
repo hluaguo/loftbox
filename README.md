@@ -19,10 +19,11 @@ go build -o .lab/bin/loftdev ./cmd/loftdev
 ## Deploy
 
 ```bash
-.lab/bin/loftdev init -ssh root@203.0.113.10 -domain loft.example.com \
+go build -o .lab/bin/loftbox ./cmd/loftbox
+.lab/bin/loftbox init -ssh root@203.0.113.10 -domain loft.example.com \
   -email ops@example.com -google-client-id <id> -ssh-allow 198.51.100.0/24 -disk /dev/disk/by-id/<disk>
-.lab/bin/loftdev secrets set oidc-google
-.lab/bin/loftdev deploy
+.lab/bin/loftbox secrets set oidc-google
+.lab/bin/loftbox deploy
 ```
 
 See [PRODUCT.md §10–11](PRODUCT.md) for host configuration (`services.loftbox`) and deployment targets. Loftbox deploys to one machine you reach over SSH. Ready-made host configs live in [examples/](examples).

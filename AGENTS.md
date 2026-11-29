@@ -8,20 +8,20 @@ This file is the entry point: the project in one screen, the rules that bite, an
 
 | Piece | Lives in | Spec |
 |---|---|---|
-| Host binary `loftbox`: portal, egress proxy, secrets, `qemu-args` | `cmd/loftbox`, `internal/host` | `PRODUCT.md` §2–§6, §9 |
+| Host and operator binary `loftbox`: services, deployment, secrets, `qemu-args` | `cmd/loftbox`, `internal/host` | `PRODUCT.md` §2–§6, §9 |
 | Guest binary `loftd`: workspace UI, ACP client, files, desktop, terminal, Cua gate | `cmd/loftd`, `internal/guest` | §7 |
 | Pass-through model gateway with budgets and metering | `gateway/` | §6 |
 | Default ACP agent | `agent/` | §7.4 |
 | Web apps (design system, workspace prototype) | `web/` | §2.1, §7.5 |
 | Nix modules, packages, deployment profiles | `nix/`, `examples/` | §10–§12 |
-| Dev and ops tooling (no shell scripts) | `cmd/loftdev` | §2.1, §11, §14 |
+| Local development tooling (no shell scripts) | `cmd/loftdev` | §2.1, §11, §14 |
 | Linters: `loftbox-vet`, `loft-oxlint` | `lint/` | §13 |
 
 ## Lint-enforced
 
 - **No comments.** `loftbox-vet/nocomments` and `loftbox-guard/no-comments` allow only `//go:build`, `//go:embed` and generated-code headers. Rename, split or delete instead.
 - **No inline suppressions.** The only bypass is a `{rule, path, reason}` entry in `lint/exemptions.json`, whose budget is 0 and can only go down; `oxlint:<plugin>/<rule>` entries belong to `loft-oxlint`.
-- **No shell scripts.** No `.sh` or `.bash` files, no shebang lines, no `writeShellScript*`. Tooling goes in `cmd/loftdev`.
+- **No shell scripts.** No `.sh` or `.bash` files, no shebang lines, no `writeShellScript*`. Local developer tooling goes in `cmd/loftdev` and deployment commands go in `cmd/loftbox`.
 - **Listeners and HTTP clients through `internal/shared/addr` and `internal/shared/httpx`.** No `:port` literals, no `0.0.0.0`, no `http.DefaultClient`, no total timeouts on streaming clients.
 - **Tenant and user identifiers are `tenant.ID`, never `string`**, in host packages.
 - **`loftd` opens request paths only through `internal/shared/confined`** (`openat2` + `RESOLVE_BENEATH`), never `os.Open` on a request value.
@@ -29,7 +29,7 @@ This file is the entry point: the project in one screen, the rules that bite, an
 
 ## Invariants and discipline
 
-- **Secrets never reach git or `/nix/store`** (P7). Use `loftdev secrets set`; never commit `.lab/`, `.lab-ssh/` or anything under `deploy/` with a secret in it.
+- **Secrets never reach git or `/nix/store`** (P7). Use `loftbox secrets set`; never commit `.lab/`, `.lab-ssh/` or anything under `deploy/` with a secret in it.
 - **`PRODUCT.md` §1 (P1–P10) holds until changed there.** Changing one needs an explicit decision recorded in that table, and the static ones stay Nix assertions, `loftbox-vet` analyzers or `loft-oxlint` rules.
 - **A recurring mistake becomes a check, not prose:** an analyzer in `lint/vet/`, a `loftbox-guard` rule with a fixture in `lint/oxlint/test-rules.mjs`, a Go test, or a Nix assertion.
 - **A review finding is proved before it is fixed.** Reading the code is how a finding is found; it is not the evidence. Before a fix, reproduce it: a test that fails on the current tree, a measured number (contrast from the tokens, peak RSS, a `nix eval` value, a request that is accepted when it should be refused), or an `rg` count for a structural rule. The fix comes with the same reproduction failing before and passing after, and where possible the reproduction becomes a permanent check so it cannot come back.
@@ -45,7 +45,8 @@ go build -o .lab/bin/loftdev ./cmd/loftdev
 .lab/bin/loftdev test <go pkg|app>... # go test -p 1 or pnpm test for agent, portal, admin or workspace
 .lab/bin/loftdev up | status | ssh <cmd> | down   # dev host VM (nixos qemu-vm, examples/dev.nix)
 .lab/bin/loftdev gen prices -from <pi-ai dir> [-check]
-.lab/bin/loftdev init -ssh root@host -domain … -email … -google-client-id … -ssh-allow <cidr> && .lab/bin/loftdev deploy
+go build -o .lab/bin/loftbox ./cmd/loftbox
+.lab/bin/loftbox init -ssh root@host -domain … -email … -google-client-id … -ssh-allow <cidr> && .lab/bin/loftbox deploy
 nix build .#loftbox .#loftd .#loft-agent .#loft-oxlint .#loftbox-vet
 ```
 

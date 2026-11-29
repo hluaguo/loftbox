@@ -52,7 +52,7 @@ export function ErrorNotice(props: {
             <Show when={props.details}>
               {(details) => (
                 <Collapsible open={open()} onOpenChange={setOpen} class="contents">
-                  <CollapsibleTrigger class="ui-button-frame ui-btn-ghost inline-flex h-7 items-center gap-1 rounded-full px-2.5 text-xs font-medium select-none">
+                  <CollapsibleTrigger class="ui-button-frame ui-btn-ghost inline-flex h-7 items-center gap-1 rounded-lg px-2.5 text-xs font-medium select-none">
                     <Icon name="chevronRight" class={cls("size-3.5 transition-transform duration-150 motion-reduce:transition-none", open() && "rotate-90")} />
                     {open() ? "Hide details" : "Details"}
                   </CollapsibleTrigger>

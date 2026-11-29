@@ -53,7 +53,7 @@ function DesktopPane(props: DesktopPaneProps) {
     <div class="flex min-h-0 flex-1 flex-col">
       <div
         class={cls(
-          "flex h-10 shrink-0 items-center gap-2 border-b border-line px-3 text-xs",
+          "flex h-10 shrink-0 items-center gap-2 px-4 text-xs transition-colors motion-reduce:transition-none",
           holder() ? "bg-warning-soft text-warning" : "text-ink-muted",
         )}
       >
@@ -78,7 +78,7 @@ function DesktopPane(props: DesktopPaneProps) {
           class="absolute inset-0 size-full border-0"
         />
       </div>
-      <p class="border-t border-line px-3 py-1 text-xs text-ink-subtle">
+      <p class="px-4 py-2 text-xs text-ink-subtle">
         The desktop's browser is separate from your own — sign-ins stay inside your workspace.
       </p>
     </div>
@@ -112,18 +112,18 @@ function FileList(props: FileListProps) {
         {(entry) => (
           <li
             class={cls(
-              "group flex items-center gap-2 rounded-lg px-2 py-2 transition-colors hover:bg-hover",
+              "group flex items-center gap-3 rounded-lg px-2 py-2 transition-colors hover:bg-hover motion-reduce:transition-none",
               entry.path === props.highlight && "bg-accent-soft",
             )}
           >
-            <span class="grid size-8 shrink-0 place-items-center rounded-lg bg-sunken text-ink-muted">
+            <span class="grid size-5 shrink-0 place-items-center text-ink-subtle">
               <Icon name={entry.kind === "dir" ? "folder" : "file"} />
             </span>
             <span class="flex min-w-0 flex-1 flex-col">
               <span class="flex items-center gap-2">
                 <BaseButton
                   aria-label={`Open ${entry.path}`}
-                  class="truncate text-start text-sm text-ink hover:underline"
+                  class="truncate text-start text-[13px] font-medium text-ink"
                   onClick={() => (entry.kind === "dir" ? props.onNavigate(entry.path) : props.onOpen(entry.path))}
                 >
                   {fileName(entry.path)}
@@ -150,7 +150,7 @@ function FileList(props: FileListProps) {
                       href={files.downloadUrl(entry.path)}
                       download={fileName(entry.path)}
                       aria-label={`Download ${entry.path}`}
-                      class="ui-button-frame ui-btn-ghost grid size-7 place-items-center rounded-full opacity-0 transition group-hover:opacity-100 focus-visible:opacity-100 [@media(hover:none)]:opacity-100 motion-reduce:transition-none"
+                      class="ui-button-frame ui-btn-ghost grid size-7 place-items-center rounded-lg opacity-0 transition group-hover:opacity-100 focus-visible:opacity-100 [@media(hover:none)]:opacity-100 motion-reduce:transition-none"
                     >
                       <Icon name="download" />
                     </a>
@@ -255,7 +255,7 @@ function FilesPane(props: { highlight: string | null; onOpen: (path: string) => 
   }
   return (
     <div class="flex min-h-0 flex-1 flex-col">
-      <div class="flex h-10 shrink-0 items-center gap-2 border-b border-line px-3">
+      <div class="flex h-10 shrink-0 items-center gap-2 px-3">
         <nav aria-label="Files" class="flex min-w-0 flex-1 items-center text-xs">
           <button
             type="button"
@@ -300,7 +300,7 @@ function FilesPane(props: { highlight: string | null; onOpen: (path: string) => 
             for (const file of picked) void files.put(joinPath(directory, file.name), file)
           }}
         >
-          <FileInputTrigger class="ui-button-frame ui-btn-secondary inline-flex h-7 items-center gap-1 rounded-full px-3 text-[13px] font-medium select-none">
+          <FileInputTrigger class="ui-button-frame ui-btn-secondary inline-flex h-7 items-center gap-1 rounded-lg px-3 text-[13px] font-medium select-none">
             <Icon name="upload" class="size-3.5" />
             Upload files
           </FileInputTrigger>
@@ -342,7 +342,7 @@ function FilesPane(props: { highlight: string | null; onOpen: (path: string) => 
         >
           <div class="min-h-0 flex-1 overflow-y-auto">
             <section class="flex flex-col gap-1 pt-2">
-              <h2 class="px-4 text-xs font-medium text-ink-subtle">This task's outputs</h2>
+              <h2 class="px-4 pt-2 text-xs text-ink-subtle">This task's outputs</h2>
               <FileList
                 label="This task's outputs"
                 entries={outputs()}
@@ -357,7 +357,7 @@ function FilesPane(props: { highlight: string | null; onOpen: (path: string) => 
             </section>
             <Show when={others().length > 0}>
               <section class="flex flex-col gap-1 pt-2">
-                <h2 class="px-4 text-xs font-medium text-ink-subtle">Other workspace files</h2>
+                <h2 class="px-4 pt-2 text-xs text-ink-subtle">Other workspace files</h2>
                 <FileList
                   label="Other workspace files"
                   entries={others()}
@@ -406,7 +406,7 @@ function TerminalPane() {
   })
   useStickToBottom(scroller, output)
   return (
-    <div ref={watch} class="flex min-h-0 flex-1 flex-col bg-sunken font-mono text-xs/5 text-ink">
+    <div ref={watch} class="mx-2 mb-2 flex min-h-0 flex-1 flex-col rounded-lg bg-sunken font-mono text-xs/5 text-ink">
       <Show when={!connected()}>
         <ErrorNotice class="m-2" message="Disconnected from the terminal." />
       </Show>
@@ -454,7 +454,7 @@ export function SidePane(props: {
   return (
     <PaneTabs
       label="Workspace"
-      class="h-full bg-surface"
+      class="min-h-0 flex-1"
       value={props.tab}
       onValueChange={(value) => props.onTab(value as SideTab)}
       actions={<IconButton icon="close" label="Close panel" size="sm" onClick={() => props.onClose()} />}

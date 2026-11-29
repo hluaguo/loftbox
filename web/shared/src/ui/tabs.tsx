@@ -5,10 +5,10 @@ import { cls } from "./cls.tsx"
 import { Icon, type IconName } from "./icon.tsx"
 
 export const tabIndicatorClass =
-  "ui-tab-indicator pointer-events-none absolute bottom-0 h-0.5 rounded-full bg-ink motion-reduce:transition-none"
+  "ui-tab-indicator pointer-events-none absolute top-1/2 -z-10 h-7 -translate-y-1/2 rounded-lg bg-hover motion-reduce:transition-none"
 
-export const underlineTabClass =
-  "relative inline-flex h-full items-center gap-1 text-[13px] font-medium text-ink-muted transition-colors hover:text-ink data-selected:text-ink motion-reduce:transition-none"
+export const tabClass =
+  "relative inline-flex h-7 items-center gap-2 rounded-lg px-2 text-[13px] font-medium text-ink-muted transition-colors hover:text-ink data-selected:text-ink motion-reduce:transition-none"
 
 export function SlidingTabIndicator() {
   return <TabsIndicator class={tabIndicatorClass} />
@@ -38,11 +38,11 @@ export function PaneTabs(props: {
       }}
       class={cls("flex min-h-0 flex-col", props.class)}
     >
-      <div class="flex h-12 shrink-0 items-center gap-2 border-b border-line px-3">
-        <TabsList aria-label={props.label} class="relative flex h-full items-center gap-5">
+      <div class="flex h-12 shrink-0 items-center gap-2 px-3">
+        <TabsList aria-label={props.label} class="relative isolate flex h-full items-center gap-1">
           <For each={props.items}>
             {(item) => (
-              <TabsTab value={item.value} class={underlineTabClass}>
+              <TabsTab value={item.value} class={tabClass}>
                 <Show when={item.icon}>
                   {(name) => (
                     <TabsTabIcon>

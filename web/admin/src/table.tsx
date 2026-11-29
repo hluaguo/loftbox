@@ -30,7 +30,7 @@ export function DataTable<T>(props: {
                 <th
                   scope="col"
                   class={cls(
-                    "h-9 px-3 text-xs font-medium text-ink-subtle",
+                    "h-9 px-4 text-xs text-ink-subtle",
                     column.align === "end" ? "text-right" : "text-left",
                   )}
                 >
@@ -51,13 +51,13 @@ export function DataTable<T>(props: {
                   if (target instanceof Element && target.closest("button, a, input, textarea, select, [contenteditable]")) return
                   open(row)
                 }}
-                class={cls("border-b border-line last:border-0", props.openOnRowPress && "cursor-pointer hover:bg-hover")}
+                class={cls("border-b border-line last:border-0", props.openOnRowPress && "cursor-pointer transition-colors hover:bg-hover motion-reduce:transition-none")}
               >
                 <For each={props.columns}>
                   {(column, index) => (
                     <td
                       class={cls(
-                        "px-3 py-2.5 text-[13px] text-ink",
+                        "px-4 py-3 text-[13px] text-ink",
                         column.align === "end" && "text-right tabular-nums",
                       )}
                     >

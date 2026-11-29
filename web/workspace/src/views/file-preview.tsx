@@ -1,5 +1,5 @@
 import { useSubscription, useTimeout } from "@loftbox/shared/effects"
-import { Button } from "@loftbox/shared/ui/button"
+import { Button, IconButton } from "@loftbox/shared/ui/button"
 import { cls } from "@loftbox/shared/ui/cls"
 import { EmptyState } from "@loftbox/shared/ui/empty-state"
 import { LiveStatus } from "@loftbox/shared/ui/status"
@@ -84,7 +84,7 @@ function Table(props: {
       <table class="w-full border-collapse text-[13px]">
         <thead>
           <tr>
-            <For each={rows()[0] ?? []}>{(cell) => <th class="border-b border-line-strong px-3 py-2 text-start font-medium text-ink">{cell}</th>}</For>
+            <For each={rows()[0] ?? []}>{(cell) => <th class="border-b border-edge px-3 py-2 text-start font-medium text-ink">{cell}</th>}</For>
           </tr>
         </thead>
         <tbody>
@@ -203,7 +203,7 @@ function PreviewPanel(props: PreviewProps) {
         if (event.key === "Escape" && fullscreen()) setFullscreen(false)
       }}
     >
-      <div class="flex h-10 shrink-0 items-center gap-2 border-b border-line px-3">
+      <div class="flex h-10 shrink-0 items-center gap-1 border-b border-line ps-4 pe-2">
         <span class="min-w-0 flex-1 truncate text-xs text-ink-subtle" title={props.path}>
           Your files / {props.path}
         </span>
@@ -225,26 +225,32 @@ function PreviewPanel(props: PreviewProps) {
           />
         </Show>
         <Show when={readable()}>
-          <Button size="xs" variant="ghost" icon={copied() ? "check" : copyFailed() ? "alert" : "copy"} class={copied() ? "ui-icon-pop" : undefined} onClick={copy}>
-            {copied() ? "Copied" : copyFailed() ? "Couldn't copy" : "Copy"}
-          </Button>
+          <IconButton
+            size="sm"
+            icon={copied() ? "check" : copyFailed() ? "alert" : "copy"}
+            label={copied() ? "Copied" : copyFailed() ? "Couldn't copy" : "Copy"}
+            class={copied() ? "ui-icon-pop" : undefined}
+            onClick={copy}
+          />
         </Show>
         <LiveStatus message={copyNote()} />
         <Show when={previewable()}>
-          <Button size="xs" variant="ghost" icon={fullscreen() ? "close" : "external"} onClick={() => setFullscreen((open) => !open)}>
-            {fullscreen() ? "Exit full screen" : "Full screen"}
-          </Button>
+          <IconButton
+            size="sm"
+            icon={fullscreen() ? "compress" : "expand"}
+            label={fullscreen() ? "Exit full screen" : "Full screen"}
+            onClick={() => setFullscreen((open) => !open)}
+          />
         </Show>
-        <Button size="xs" variant="ghost" icon="folder" onClick={() => props.onShowInFiles()}>
-          Show in files
-        </Button>
+        <IconButton size="sm" icon="folder" label="Show in files" onClick={() => props.onShowInFiles()} />
         <a
           href={files.downloadUrl(props.path)}
           download={name()}
-          class="ui-button-frame ui-btn-ghost inline-flex h-6 items-center gap-1 rounded-full px-2 text-xs select-none"
+          aria-label="Download"
+          title="Download"
+          class="ui-button-frame ui-btn-ghost inline-flex size-7 items-center justify-center rounded-lg select-none"
         >
-          <Icon name="download" class="size-3.5" />
-          Download
+          <Icon name="download" />
         </a>
       </div>
       <Switch>

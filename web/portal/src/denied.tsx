@@ -11,7 +11,7 @@ export function Denied(props: { onOpenWorkspace: () => void }) {
         </div>
         <button
           type="button"
-          class="ui-button-frame ui-btn-secondary inline-flex h-9 items-center justify-center rounded-full px-4 text-[13px] font-medium"
+          class="ui-button-frame ui-btn-secondary inline-flex h-9 items-center justify-center rounded-lg px-4 text-[13px] font-medium"
           onClick={() => props.onOpenWorkspace()}
         >
           Open your workspace

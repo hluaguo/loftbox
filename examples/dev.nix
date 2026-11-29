@@ -20,7 +20,5 @@
         signInHosts = [ "api.openai.com" ];
       };
     };
-    dev.dex.enable = true;
-    dev.stubProvider.enable = true;
   };
 }

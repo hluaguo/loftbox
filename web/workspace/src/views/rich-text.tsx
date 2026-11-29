@@ -36,16 +36,20 @@ export function parseBlocks(source: string): Block[] {
   return blocks
 }
 
+function only<T extends { readonly kind: string }, K extends T["kind"]>(value: T, kind: K): Extract<T, { kind: K }> | false {
+  return value.kind === kind ? (value as Extract<T, { kind: K }>) : false
+}
+
 function Inlines(props: { source: string }) {
   return (
-    <For each={parseInline(props.source)}>
+    <For each={parseInline(props.source)} keyed={false}>
       {(part) => (
-        <Switch fallback={part.value}>
-          <Match when={part.kind === "strong"}>
-            <strong class="font-semibold text-ink">{part.value}</strong>
+        <Switch fallback={part().value}>
+          <Match when={part().kind === "strong"}>
+            <strong class="font-semibold text-ink">{part().value}</strong>
           </Match>
-          <Match when={part.kind === "code"}>
-            <code class="rounded-md bg-sunken px-1 py-0.5 font-mono text-xs">{part.value}</code>
+          <Match when={part().kind === "code"}>
+            <code class="rounded-md bg-chip px-1 py-0.5 font-mono text-[0.85em]">{part().value}</code>
           </Match>
         </Switch>
       )}
@@ -56,39 +60,39 @@ function Inlines(props: { source: string }) {
 export function RichText(props: { source: string }) {
   return (
     <div class="flex flex-col gap-3 text-sm/6 text-ink">
-      <For each={parseBlocks(props.source)}>
+      <For each={parseBlocks(props.source)} keyed={false}>
         {(block) => (
           <Switch>
-            <Match when={block.kind === "h" && block}>
+            <Match when={only(block(), "h")}>
               {(b) => (
-                <Dynamic component={`h${b().level}`} class="text-base font-semibold">
+                <Dynamic component={`h${b().level}`} class="pt-2 text-base font-semibold first:pt-0">
                   {b().text}
                 </Dynamic>
               )}
             </Match>
-            <Match when={block.kind === "ul" && block}>
+            <Match when={only(block(), "ul")}>
               {(b) => (
                 <ul class="flex list-disc flex-col gap-1 ps-5 marker:text-ink-subtle">
-                  <For each={b().items}>
+                  <For each={b().items} keyed={false}>
                     {(item) => (
                       <li>
-                        <Inlines source={item} />
+                        <Inlines source={item()} />
                       </li>
                     )}
                   </For>
                 </ul>
               )}
             </Match>
-            <Match when={block.kind === "p" && block}>
+            <Match when={only(block(), "p")}>
               {(b) => (
                 <p>
-                  <For each={b().lines}>
+                  <For each={b().lines} keyed={false}>
                     {(line, i) => (
                       <>
-                        <Show when={i() > 0}>
+                        <Show when={i > 0}>
                           <br />
                         </Show>
-                        <Inlines source={line} />
+                        <Inlines source={line()} />
                       </>
                     )}
                   </For>

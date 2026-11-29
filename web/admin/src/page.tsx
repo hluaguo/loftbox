@@ -8,7 +8,7 @@ export function Page(props: { title: string; action?: JSX.Element; children: JSX
   return (
     <section class="flex min-h-0 flex-1 flex-col">
       <header class="mb-6 flex items-center gap-3">
-        <h1 class="min-w-0 flex-1 text-base font-semibold text-ink">{props.title}</h1>
+        <h1 class="min-w-0 flex-1 text-xl font-semibold tracking-tight text-ink">{props.title}</h1>
         {props.action}
       </header>
       {props.children}
@@ -31,7 +31,7 @@ export function LoadFailure(props: { message: string; onRetry: () => void }) {
 
 export function Empty(props: { icon: IconName; message: string; action?: JSX.Element }) {
   return (
-    <div class="flex flex-col items-center gap-3 rounded-xl border border-line bg-surface px-6 py-14 text-center">
+    <div class="flex flex-col items-center gap-3 rounded-xl border border-line px-6 py-14 text-center">
       <Icon name={props.icon} class="size-5 text-ink-subtle" />
       <p class="text-sm text-ink-muted">{props.message}</p>
       <Show when={props.action}>{props.action}</Show>

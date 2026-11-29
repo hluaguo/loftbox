@@ -1,6 +1,6 @@
 import { cls } from "@loftbox/shared/ui/cls"
 import { Icon } from "@loftbox/shared/ui/icon"
-import { SlidingTabIndicator, underlineTabClass } from "@loftbox/shared/ui/tabs"
+import { SlidingTabIndicator, tabClass } from "@loftbox/shared/ui/tabs"
 import type { JSX } from "@solidjs/web"
 import { Button as BaseButton } from "@ui-sdk/solid/button"
 import { Tabs, TabsList, TabsPanel, TabsTab } from "@ui-sdk/solid/tabs"
@@ -15,12 +15,25 @@ function scrollTab(element: HTMLElement): void {
 export const TASK_TAB = "task"
 export const VIEW_TAB = "view"
 
+function CloseTab(props: { label: string; onClick: () => void }) {
+  return (
+    <BaseButton
+      aria-label={props.label}
+      onClick={() => props.onClick()}
+      class="absolute end-0.5 grid size-6 place-items-center rounded-md text-ink-muted opacity-0 transition hover:bg-pressed hover:text-ink group-hover/tab:opacity-100 group-has-data-selected/tab:opacity-100 focus-visible:opacity-100 [@media(hover:none)]:opacity-100 motion-reduce:transition-none"
+    >
+      <Icon name="close" class="size-3" />
+    </BaseButton>
+  )
+}
+
 export function MainTabs(props: {
   title: string
   files: readonly string[]
   active: string
   onActive: (tab: string) => void
   onClose: (path: string) => void
+  onCloseView?: () => void
   onShowInFiles: (path: string) => void
   actions: JSX.Element
   task: JSX.Element
@@ -43,6 +56,7 @@ export function MainTabs(props: {
       if (element.hasAttribute("data-selected")) scrollTab(element)
     })
   }
+  const alone = () => props.files.length === 0 && props.view === undefined
   const namedBy = () => tabIds()[props.active]
   return (
     <main aria-labelledby={namedBy()} class="flex min-h-0 flex-1 flex-col">
@@ -55,21 +69,20 @@ export function MainTabs(props: {
         }}
         class="flex min-h-0 flex-1 flex-col"
       >
-        <header class="flex h-12 shrink-0 items-center gap-2 border-b border-line ps-1 pe-4">
+        <header class="flex h-12 shrink-0 items-center gap-2 px-3">
           {props.leading}
           <div class="flex h-full min-w-0 flex-1 items-center overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
-            <TabsList aria-label="Open in this task" class="relative flex h-full w-max shrink-0 items-center gap-1">
-              <TabsTab value={TASK_TAB} ref={remember(TASK_TAB)} class={cls(underlineTabClass, "max-w-40 ps-3 pe-3")}>
-                <Icon name="chat" class="size-3.5 shrink-0" />
+            <TabsList aria-label="Open in this task" class="relative isolate flex h-full w-max shrink-0 items-center gap-1">
+              <TabsTab value={TASK_TAB} ref={remember(TASK_TAB)} class={cls(tabClass, "max-w-40", alone() && "max-w-none px-1")}>
                 <span class="truncate">{props.title}</span>
               </TabsTab>
               <For each={props.files}>
                 {(path) => (
-                  <div class="group/tab flex h-full shrink-0 items-center">
+                  <div class="group/tab relative flex h-full shrink-0 items-center">
                     <TabsTab
                       value={path}
                       ref={remember(path)}
-                      class={cls(underlineTabClass, "max-w-40 ps-3")}
+                      class={cls(tabClass, "max-w-40 pe-8")}
                       onKeyDown={(event: KeyboardEvent) => {
                         if (event.key !== "Delete" && event.key !== "Backspace") return
                         props.onClose(path)
@@ -81,30 +94,42 @@ export function MainTabs(props: {
                         scrollSelected()
                       }}
                     >
-                      <span aria-hidden="true" class="rounded-lg bg-sunken px-1 text-[10px] font-semibold tracking-wide text-ink-muted">{fileFormat(path).tag}</span>
+                      <span aria-hidden="true" class="rounded-lg text-[10px] font-semibold tracking-wide text-ink-muted">{fileFormat(path).tag}</span>
                       <span class="truncate">{fileName(path)}</span>
                     </TabsTab>
-                    <BaseButton
-                      aria-label={`Close ${fileName(path)}`}
+                    <CloseTab
+                      label={`Close ${fileName(path)}`}
                       onClick={() => {
                         props.onClose(path)
                         scrollSelected()
                       }}
-                      class="ms-1 me-1 grid size-6 place-items-center rounded-full text-ink-muted opacity-0 transition hover:bg-hover hover:text-ink group-hover/tab:opacity-100 group-has-data-selected/tab:opacity-100 focus-visible:opacity-100 [@media(hover:none)]:opacity-100 motion-reduce:transition-none"
-                    >
-                      <Icon name="close" class="size-3" />
-                    </BaseButton>
+                    />
                   </div>
                 )}
               </For>
               <Show when={props.view}>
                 {(view) => (
-                  <TabsTab value={VIEW_TAB} ref={remember(VIEW_TAB)} class={cls(underlineTabClass, "max-w-40 ps-3 pe-3")}>
-                    <span class="truncate">{view().label}</span>
-                  </TabsTab>
+                  <div class="group/tab relative flex h-full shrink-0 items-center">
+                    <TabsTab
+                      value={VIEW_TAB}
+                      ref={remember(VIEW_TAB)}
+                      class={cls(tabClass, "max-w-40 pe-8")}
+                      onKeyDown={(event: KeyboardEvent) => {
+                        if (event.key === "Delete" || event.key === "Backspace") props.onCloseView?.()
+                      }}
+                      onAuxClick={(event: MouseEvent) => {
+                        if (event.button === 1) props.onCloseView?.()
+                      }}
+                    >
+                      <span class="truncate">{view().label}</span>
+                    </TabsTab>
+                    <CloseTab label={`Close ${view().label}`} onClick={() => props.onCloseView?.()} />
+                  </div>
                 )}
               </Show>
-              <SlidingTabIndicator />
+              <Show when={!alone()}>
+                <SlidingTabIndicator />
+              </Show>
             </TabsList>
           </div>
           <div class="flex shrink-0 items-center gap-2">{props.actions}</div>
@@ -114,7 +139,7 @@ export function MainTabs(props: {
         </TabsPanel>
         <Show when={props.view}>
           {(view) => (
-            <TabsPanel value={VIEW_TAB} class="hidden min-h-0 flex-1 flex-col data-selected:flex">
+            <TabsPanel value={VIEW_TAB} keepMounted class="hidden min-h-0 flex-1 flex-col data-selected:flex">
               {view().body}
             </TabsPanel>
           )}

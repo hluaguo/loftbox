@@ -154,7 +154,7 @@ function OpenLink(props: { url: string; label: string; onAnswer: (action: Elicit
       target="_blank"
       rel="noopener noreferrer"
       onClick={() => props.onAnswer("accept")}
-      class="ui-button-frame ui-btn-primary inline-flex h-7 items-center gap-1.5 rounded-full px-3 text-[13px] font-medium whitespace-nowrap select-none"
+      class="ui-button-frame ui-btn-primary inline-flex h-7 items-center gap-1.5 rounded-lg px-3 text-[13px] font-medium whitespace-nowrap select-none"
     >
       <Icon name="external" />
       {props.label}

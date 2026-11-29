@@ -1,5 +1,7 @@
 import { cls } from "@loftbox/shared/ui/cls"
 import { Icon, type IconName } from "@loftbox/shared/ui/icon"
+import { Mark } from "@loftbox/shared/ui/mark"
+import { Panel } from "@loftbox/shared/ui/panel"
 import type { JSX } from "@solidjs/web"
 import { For, Show } from "solid-js"
 
@@ -37,13 +39,11 @@ export function Shell(props: {
 }) {
   const row = "flex h-8 items-center gap-2 rounded-lg px-2 text-[13px] font-medium transition-colors motion-reduce:transition-none"
   return (
-    <div class="flex min-h-dvh bg-surface">
-      <aside class="flex w-64 shrink-0 flex-col border-r border-line bg-sunken">
+    <div class="flex h-dvh bg-canvas">
+      <aside class="flex w-64 shrink-0 flex-col">
         <div class="flex h-14 shrink-0 items-center gap-2 px-4">
-          <span class="grid size-6 place-items-center rounded-lg bg-accent-soft text-accent-ink">
-            <Icon name="layers" class="size-3.5" />
-          </span>
-          <span class="text-sm font-medium text-ink">Loftbox</span>
+          <Mark />
+          <span class="text-sm font-semibold text-ink">Loftbox</span>
           <span class="text-xs text-ink-subtle">Admin</span>
         </div>
         <nav aria-label="Admin" class="flex flex-1 flex-col gap-0.5 overflow-y-auto px-2 py-2">
@@ -68,7 +68,7 @@ export function Shell(props: {
             )}
           </For>
         </nav>
-        <div class="flex shrink-0 flex-col border-t border-line px-2 py-3">
+        <div class="flex shrink-0 flex-col px-2 py-3">
           <a href={`${window.location.origin}/`} class={cls(row, "text-ink-muted hover:bg-hover hover:text-ink")}>
             <Icon name="monitor" class="text-ink-subtle" />
             Open workspace
@@ -79,15 +79,19 @@ export function Shell(props: {
           <form method="post" action="/logout" class="mt-1 px-2">
             <button
               type="submit"
-              class="ui-button-frame ui-btn-ghost inline-flex h-7 items-center rounded-full px-2.5 text-xs font-medium"
+              class="ui-button-frame ui-btn-ghost inline-flex h-7 items-center rounded-lg px-2.5 text-xs font-medium"
             >
               Sign out
             </button>
           </form>
         </div>
       </aside>
-      <main class="flex min-h-dvh min-w-0 flex-1 flex-col overflow-y-auto">
-        <div class="mx-auto flex w-full max-w-5xl flex-1 flex-col px-6 py-8">{props.children}</div>
+      <main class="flex min-h-0 min-w-0 flex-1 flex-col py-2 pe-2">
+        <Panel>
+          <div class="min-h-0 flex-1 overflow-y-auto">
+            <div class="mx-auto flex min-h-full w-full max-w-5xl flex-col px-8 py-10">{props.children}</div>
+          </div>
+        </Panel>
       </main>
     </div>
   )

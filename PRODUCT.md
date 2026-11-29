@@ -2,7 +2,7 @@
 
 Loftbox is a Nix flake for running multi-tenant AI agent workspaces on one KVM host. Users sign in through an OIDC provider and each gets their own virtual machine, with an agent, a desktop the agent can drive, and a workspace that persists between sessions. The workspace UI belongs to Loftbox, and the agent behind it is any [Agent Client Protocol](https://agentclientprotocol.com) agent the operator installs, so switching agents changes the backend, not the interface. Model traffic goes through one gateway that holds the provider keys and enforces per-user budgets. The host, the guest image, the gateway and the UIs are built from one flake and configured through one NixOS module.
 
-Loftbox deploys to any x86_64 Linux machine with KVM reachable over SSH, using `loftdev init` and `loftdev deploy` (§11).
+Loftbox deploys to any x86_64 Linux machine with KVM reachable over SSH, using `loftbox init` and `loftbox deploy` (§11).
 
 Loftbox is a bootstrap. It ships secure defaults and leaves each policy to whoever owns that decision: the operator in Nix for what gets built and installed, and the admin at runtime for who may use what. Loosening a default is that owner's choice, and the properties below say which defaults can be loosened and by whom. Where safety and an agent working without setup pull apart, Loftbox contains the agent (its VM, its own user, gateway-held keys) rather than limiting what it may try: egress is open by default, and agent turns and sessions have no length cap unless an admin sets one.
 
@@ -88,7 +88,7 @@ The gateway is headless: its inference listener serves the provider API paths on
 | `web/admin` | `loftbox portal` | `/admin/*` on the portal origin | all five pages built: Tenants, Agents, Models & budgets, Egress, Activity |
 | `web/desktop` | `loftd` | `/desktop/` on the workspace origin (noVNC viewer over `/desktop/ws`) | built: the pane's viewer, with the control lock |
 
-Provider wire formats are pi-ai's job: Loftbox writes no provider adapters, and upgrading provider support means bumping the pinned pi-ai version. The host runs only Go plus third-party processes (Caddy). The guest runs `loftd` (Go), the configured agents (by default `loft-agent`, Node), and third-party `cua-computer-server` (Python, pinned in Nix), Xvnc, openbox and Chromium. The repo has no Python service code and no shell scripts. Dev and ops tooling is `loftdev` (`cmd/loftdev`), which is kept out of the production binaries:
+Provider wire formats are pi-ai's job: Loftbox writes no provider adapters, and upgrading provider support means bumping the pinned pi-ai version. The host runs only Go plus third-party processes (Caddy). The guest runs `loftd` (Go), the configured agents (by default `loft-agent`, Node), and third-party `cua-computer-server` (Python, pinned in Nix), Xvnc, openbox and Chromium. The repo has no Python service code and no shell scripts. Developers use `loftdev` for local tooling and fixtures. Operators use `loftbox` for deployment and host services.
 
 | Command | Does |
 |---|---|
@@ -96,8 +96,9 @@ Provider wire formats are pi-ai's job: Loftbox writes no provider adapters, and 
 | `loftdev check` / `check host` | §14 |
 | `loftdev up` / `down` / `status` / `ssh <cmd>` | dev host VM lifecycle. `up` and `status` name the portal and workspace URLs, say how to sign in (`admin`, `alice`, `bob`, `carol` @ `loftbox.test`, password `loftbox`) and which `microvm@slot-*` slots are running, and print the `/etc/hosts` lines for the two origins when the host cannot resolve them. |
 | `loftdev web <app>` | Vite dev server for one `web/` app on its real hostname at port 5173, with the backend paths proxied to the dev host VM |
-| `loftdev init` / `deploy` / `rollback` | deployment (§11) |
-| `loftdev secrets set <name>` | store a deployment secret (§11) |
+| `loftdev stub-provider` | model fixture for the local VM and gateway checks. The dev configuration also supplies Dex demo accounts. |
+| `loftbox init` / `deploy` / `rollback` | deployment (§11) |
+| `loftbox secrets set <name>` | store a deployment secret (§11) |
 
 ## 3. Identity
 
@@ -436,7 +437,7 @@ Each host service exposes Prometheus `/metrics` on loopback: gateway requests, t
   slots/<n>/state.img          symlink to the tenant's volume
 ```
 
-Operators supply secrets with `loftdev secrets set`. Generated secrets are created by `loftbox-secrets.service` only when they're missing, so deleting one rotates it. Every secret option also accepts a `*File` path for sops-nix or agenix.
+Operators supply secrets with `loftbox secrets set`. Generated secrets are created by `loftbox-secrets.service` only when they're missing, so deleting one rotates it. Every secret option also accepts a `*File` path for sops-nix or agenix.
 
 ## 10. Configuration
 
@@ -489,11 +490,11 @@ services.loftbox = {
 Loftbox deploys to one x86_64 Linux machine with KVM that the operator can reach as root over SSH: a dedicated server, a homelab box, or a cloud instance the operator created themselves.
 
 ```
-loftdev init -ssh root@203.0.113.10 -domain loft.acme.com -email ops@acme.com \
+loftbox init -ssh root@203.0.113.10 -domain loft.acme.com -email ops@acme.com \
   -google-client-id <id> -ssh-allow 198.51.100.0/24 -disk /dev/disk/by-id/<disk>
-loftdev secrets set oidc-google
-loftdev secrets set provider-openai
-loftdev deploy
+loftbox secrets set oidc-google
+loftbox secrets set provider-openai
+loftbox deploy
 ```
 
 | | |
@@ -516,9 +517,9 @@ flake.nix
 nix/modules/host/       services.loftbox options and host wiring
 nix/modules/guest/      guest image
 nix/modules/targets/    ssh and dev-vm profiles, disko layout
-cmd/loftbox/            host binary: portal, gateway, egress-proxy, secrets
+cmd/loftbox/            host services and operator deployment commands
 cmd/loftd/              guest binary
-cmd/loftdev/            dev and ops tooling
+cmd/loftdev/            local development tooling
 internal/host/          portal (embeds the portal and admin apps), egressproxy
 internal/guest/         loftd (embeds the workspace app and the desktop viewer), ACP client, computer MCP server, pty, setup, cua gate
 internal/shared/        addr, httpx, secret, tenant, confined, clock

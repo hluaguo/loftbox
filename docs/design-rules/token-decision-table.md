@@ -8,25 +8,27 @@ Canonical numeric values live in [web/shared/src/theme/theme.css](../../web/shar
 
 | Token (`--color-*`) | Light (`@theme`) | Dark (`prefers-color-scheme: dark)`) | Role & Approved Uses | Forbidden Uses |
 | --- | --- | --- | --- | --- |
-| `canvas` | `oklch(0.98 0.003 255)` | `oklch(0.165 0.005 260)` | Outer viewport backdrop and inverse text on `bg-ink` tooltips | Elevated cards or interactive hover fills |
-| `surface` | `oklch(1 0 0)` | `oklch(0.195 0.006 260)` | Primary reading column and side-pane reading surface | Structural dividers or disabled text |
-| `sunken` | `oklch(0.958 0.004 255)` | `oklch(0.148 0.005 260)` | Sidebar background, recessed code/terminal/diff blocks, attachment chips | Primary reading background or primary CTA |
-| `raised` | `oklch(1 0 0)` | `oklch(0.232 0.007 260)` | Composer, user message bubbles, cards, approval panel, `ErrorNotice`, secondary buttons, segmented pill, popups | Full-window page background |
-| `chip` | `oklch(0.938 0.006 255)` | `oklch(0.258 0.008 260)` | Default neutral `Badge` and `subtle` button rest fill | Primary action buttons or page backdrop |
-| `hover` | `oklch(0.928 0.006 255)` | `oklch(0.275 0.008 260)` | Hover/active row fill, button swap-color hover (`secondary`/`subtle`/`ghost`), menu highlight | Borders or text foregrounds |
-| `pressed` | `oklch(0.896 0.008 255)` | `oklch(0.312 0.009 260)` | Active press swap-color fill for `secondary`, `subtle`, and `ghost` buttons | Resting surfaces |
+| `canvas` | `oklch(0.968 0.002 262)` | `oklch(0.158 0.002 262)` | Window frame, the rail, and inverse text on `bg-ink` tooltips | Elevated cards or interactive hover fills |
+| `surface` | `oklch(1 0 0)` | `oklch(0.192 0.003 262)` | Primary reading column and side-pane reading surface | Structural dividers or disabled text |
+| `sunken` | `oklch(0.974 0.002 262)` | `oklch(0.172 0.003 262)` | Recessed code/terminal/diff blocks, the composer tray | Primary reading background or primary CTA |
+| `raised` | `oklch(1 0 0)` | `oklch(0.222 0.003 262)` | Composer, decision cards, `ErrorNotice`, secondary buttons, segmented pill, popups | Full-window page background |
+| `chip` | `oklch(0.953 0.003 262)` | `oklch(0.248 0.004 262)` | Default neutral `Badge`, `subtle` button rest fill, user message bubbles, file tags and chips | Primary action buttons or page backdrop |
+| `hover` | `oklch(0.94 0.003 262)` | `oklch(0.258 0.004 262)` | Hover/active row fill, button swap-color hover (`secondary`/`subtle`/`ghost`), menu highlight | Borders or text foregrounds |
+| `pressed` | `oklch(0.912 0.004 262)` | `oklch(0.295 0.005 262)` | Active press swap-color fill for `secondary`, `subtle`, and `ghost` buttons | Resting surfaces |
 | `segmented-track` | `oklch(0.21 0.012 255 / 0.06)` | `oklch(0 0 0 / 0.28)` | Borderless pill track behind `SegmentedControl` | General containers or cards |
-| `line` | `oklch(0.9 0.006 255)` | `oklch(0.285 0.008 260)` | 1 px structural dividers between panes, headers, rows, cards, and popovers. A hairline by intent: exempt from the 3:1 control-edge rule, and pinned under 2:1 | Interactive control borders that need 3:1 edge contrast |
-| `line-strong` | `oklch(0.585 0.009 255)` | `oklch(0.582 0.009 260)` | Interactive control outlines (`secondary` buttons, composer box, approval card, pane edge). Reaches 3:1 against every layer background: worst pair 3.07:1 Light (`pressed`) and 3.08:1 Dark (`pressed`) | Page-level divider hairlines |
-| `line-focus` | `oklch(0.52 0.012 255)` | `oklch(0.655 0.012 260)` | Neutral `focus-within` border on chat composer box, one visible step stronger than `line-strong`: worst pair 4.03:1 Light and 4.12:1 Dark | Keyboard `:focus-visible` outlines |
-| `ink` | `oklch(0.21 0.012 255)` | `oklch(0.94 0.005 260)` | Primary text, headings, active tabs/nav labels, active tab underline, tooltip fill (`bg-ink text-canvas`) | Muted captions or backgrounds other than tooltips/tab underlines |
-| `ink-muted` | `oklch(0.44 0.012 255)` | `oklch(0.765 0.008 260)` | Secondary descriptions, inactive tabs, sidebar idle labels, default icon color | Primary headings |
-| `ink-subtle` | `oklch(0.53 0.01 255)` | `oklch(0.665 0.01 260)` | Timestamps, section headers, usage readouts, placeholders, disabled hints | Body copy (keep >= 4.5:1 on `surface` and `sunken`) |
+| `line` | `oklch(0.918 0.003 262)` | `oklch(0.258 0.004 262)` | 1 px structural dividers between panes, headers, rows, cards, and popovers. A hairline by intent: exempt from the 3:1 control-edge rule, and pinned under 2:1 | Interactive control borders that need 3:1 edge contrast |
+| `edge` | `oklch(0.872 0.004 262)` | `oklch(0.318 0.005 262)` | Outline of a control or card that its fill, label or placeholder identifies: secondary buttons, composer, decision cards, popups | Controls that are only an outline |
+| `edge-focus` | `oklch(0.72 0.006 262)` | `oklch(0.43 0.007 262)` | Composer border while it holds focus (the caret is the focus indicator); the resize grip | Keyboard `:focus-visible` outlines |
+| `line-strong` | `oklch(0.585 0.009 262)` | `oklch(0.582 0.009 262)` | Edge of a control that is only an outline (admin inputs, checkboxes). Reaches 3:1 against every layer background, pinned by `theme.test.ts` | Page-level divider hairlines |
+| `line-focus` | `oklch(0.52 0.012 262)` | `oklch(0.655 0.012 262)` | Focused edge of an outline-only control, one visible step stronger than `line-strong` | Keyboard `:focus-visible` outlines |
+| `ink` | `oklch(0.235 0.006 262)` | `oklch(0.935 0.003 262)` | Primary text, headings, active tabs/nav labels, tooltip fill (`bg-ink text-canvas`) | Muted captions or backgrounds other than tooltips/tab underlines |
+| `ink-muted` | `oklch(0.45 0.008 262)` | `oklch(0.745 0.006 262)` | Secondary descriptions, inactive tabs, sidebar idle labels, default icon color | Primary headings |
+| `ink-subtle` | `oklch(0.53 0.008 262)` | `oklch(0.66 0.008 262)` | Timestamps, section headers, usage readouts, placeholders, disabled hints | Body copy (keep >= 4.5:1 on `surface` and `sunken`) |
 | `accent` | `oklch(0.5 0.165 262)` | `oklch(0.69 0.135 262)` | Primary CTA fill (`on-accent` text), focus-visible ring, `caret-accent`, active spinners/dots | Decorative icons or secondary cancel buttons |
 | `accent-hover` | `oklch(0.455 0.165 262)` | `oklch(0.735 0.125 262)` | Swap-color hover state for `primary` buttons only | Static fills |
 | `accent-pressed` | `oklch(0.415 0.16 262)` | `oklch(0.775 0.115 262)` | Swap-color pressed state for `primary` buttons only | Static fills |
 | `on-accent` | `oklch(0.99 0.004 262)` | `oklch(0.16 0.02 262)` | Text/icons on `accent` or `danger` fills | Text on `surface`, `raised`, or `sunken` |
-| `accent-soft` | `oklch(0.95 0.028 262)` | `oklch(0.295 0.058 262)` | Highlighted file row, deliverable/approval icon tile, accent badge fill | Text color |
+| `accent-soft` | `oklch(0.95 0.028 262)` | `oklch(0.295 0.058 262)` | Highlighted file row, skill chip, accent badge fill | Text color |
 | `accent-ink` | `oklch(0.42 0.16 262)` | `oklch(0.83 0.09 262)` | Text and icons sitting on `accent-soft` fills | Text on `accent` |
 | `success` | `oklch(0.49 0.125 155)` | `oklch(0.74 0.13 155)` | Completed checks, diff additions (`+`), unread-done dot, `Workspace ready` dot | Primary action buttons |
 | `success-soft` | `oklch(0.95 0.036 155)` | `oklch(0.285 0.05 155)` | Soft tint behind `text-success` badges | Error or warning states |
@@ -44,9 +46,10 @@ Canonical numeric values live in [web/shared/src/theme/theme.css](../../web/shar
 
 | Token | Light | Dark | Role |
 | --- | --- | --- | --- |
-| `--font-sans` | `ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif` | Same | Default UI and prose font |
+| `--font-sans` | `"Inter Variable", ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif` | Same | Default UI and prose font |
 | `--font-mono` | `ui-monospace, "SF Mono", "JetBrains Mono", Menlo, Consolas, monospace` | Same | Code, paths, diffs, terminal |
 | `--shadow-pop` | `0 1px 2px oklch(0.2 0.01 255 / 0.06), 0 8px 24px oklch(0.2 0.01 255 / 0.12)` | `0 1px 2px oklch(0 0 0 / 0.3), 0 8px 24px oklch(0 0 0 / 0.45)` | Top-layer popovers, menus, selects, tooltips |
+| `--shadow-card` | `0 1px 2px oklch(0.2 0.01 262 / 0.04), 0 4px 16px oklch(0.2 0.01 262 / 0.04)` | `0 1px 2px oklch(0 0 0 / 0.2), 0 4px 16px oklch(0 0 0 / 0.16)` | The composer and cards that wait for a decision |
 | `--shadow-segmented` | `0 1px 2px oklch(0.2 0.01 255 / 0.08), 0 0.5px 1px oklch(0.2 0.01 255 / 0.04)` | `0 1px 2px oklch(0 0 0 / 0.32), 0 0.5px 1px oklch(0 0 0 / 0.2)` | Scoped elevation for the active `SegmentedControlIndicator` pill |
 | `--motion-instant` | `100ms` | Same | Button press-inset feedback, popup exits, tooltips, icon pops and entrances |
 | `--motion-fast` | `150ms` | Same | Button hover/active color swaps, disclosure chevron rotation, popup entrances, select chevron turn |

@@ -317,7 +317,7 @@ export function ModelsPage(props: { api: AdminApi }) {
                   </div>
                   <DrawerClose
                     aria-label={`Close ${model().id}`}
-                    class="ui-button-frame ui-btn-ghost inline-flex size-8 shrink-0 items-center justify-center rounded-full"
+                    class="ui-button-frame ui-btn-ghost inline-flex size-8 shrink-0 items-center justify-center rounded-lg"
                   >
                     <Icon name="close" />
                   </DrawerClose>

@@ -70,7 +70,7 @@ test("the rail's secondary line reads on the row highlight", () => {
 
 test("a skill's description reads on the menu highlight", async () => {
   render(() => <ToolsMenu commands={[{ name: "weekly-update", description: "Draft the weekly update" }]} onSkill={noop} />)
-  fireEvent.click(screen.getByRole("button", { name: "Skills" }))
+  fireEvent.click(screen.getByRole("button", { name: "Skills and apps" }))
   expectReadsOnHover(await screen.findByText("Draft the weekly update"), "a skill description")
 })
 
@@ -115,9 +115,17 @@ test("a delivered file's kind reads on the row highlight", async () => {
   expectReadsOnHover(await screen.findByText("Markdown · Saved to your files"), "a delivered file's kind")
 })
 
+test("quiet captions read on every resting layer", () => {
+  for (const mode of ["light", "dark"] as const) {
+    for (const layer of ["canvas", "surface", "sunken", "raised"]) {
+      expect(contrast(mode, "ink-subtle", layer), `ink-subtle on ${layer}, ${mode}`).toBeGreaterThanOrEqual(BODY_TARGET)
+    }
+  }
+})
+
 test("ink-subtle misses the body target on the highlight where ink-muted clears it", () => {
   expect(contrast("light", "ink-subtle", "hover")).toBeLessThan(BODY_TARGET)
-  expect(contrast("light", "ink-subtle", "hover")).toBeCloseTo(4.27, 1)
+  expect(contrast("light", "ink-subtle", "hover")).toBeCloseTo(4.43, 1)
   for (const mode of ["light", "dark"] as const) {
     expect(contrast(mode, "ink-muted", "hover"), `ink-muted on hover, ${mode}`).toBeGreaterThanOrEqual(BODY_TARGET)
   }

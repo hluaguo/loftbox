@@ -2,6 +2,8 @@ import type { AvailableCommand } from "@agentclientprotocol/sdk"
 import { Icon } from "@loftbox/shared/ui/icon"
 import { Button as BaseButton } from "@ui-sdk/solid/button"
 import { Popover, PopoverContent, PopoverTitle, PopoverTrigger } from "@ui-sdk/solid/popover"
+import type { CatalogApp } from "../state/apps.ts"
+import { AppMark } from "./app-mark.tsx"
 import { createSignal, For, Show } from "solid-js"
 
 export function skillTitle(name: string): string {
@@ -29,13 +31,27 @@ export function skillIn(text: string, commands: readonly AvailableCommand[]): Av
   return (name && commands.find((c) => c.name === name)) || null
 }
 
-export function ToolsMenu(props: { commands: readonly AvailableCommand[]; onSkill: (command: AvailableCommand) => void }) {
+export type ToolApps = {
+  readonly added: readonly CatalogApp[]
+  readonly onBrowse: (opener: HTMLElement | undefined) => void
+}
+
+export function ToolsMenu(props: {
+  commands: readonly AvailableCommand[]
+  apps?: ToolApps
+  onSkill: (command: AvailableCommand) => void
+  onApp?: (app: CatalogApp) => void
+}) {
+  let trigger: HTMLButtonElement | undefined
   const [open, setOpen] = createSignal(false)
   return (
     <Popover open={open()} onOpenChange={(next) => setOpen(next)}>
       <PopoverTrigger
-        aria-label="Skills"
-        class="ui-button-frame ui-btn-ghost inline-flex size-7 items-center justify-center rounded-full select-none"
+        ref={(element: HTMLButtonElement) => {
+          trigger = element
+        }}
+        aria-label="Skills and apps"
+        class="ui-button-frame ui-btn-ghost inline-flex size-7 items-center justify-center rounded-lg select-none"
       >
         <Icon name="book" />
       </PopoverTrigger>
@@ -43,9 +59,9 @@ export function ToolsMenu(props: { commands: readonly AvailableCommand[]; onSkil
         side="top"
         align="start"
         sideOffset={8}
-        class="ui-popover-motion flex max-h-[min(30rem,var(--available-height))] w-80 flex-col overflow-y-auto rounded-xl border border-line bg-raised p-1.5 text-ink shadow-pop"
+        class="ui-popover-motion flex max-h-[min(30rem,var(--available-height))] w-80 flex-col overflow-y-auto rounded-xl border border-edge bg-raised p-1 text-ink shadow-pop"
       >
-        <PopoverTitle class="sr-only">Skills</PopoverTitle>
+        <PopoverTitle class="sr-only">Skills and apps</PopoverTitle>
         <Show
           when={props.commands.length > 0}
           fallback={
@@ -84,6 +100,47 @@ export function ToolsMenu(props: { commands: readonly AvailableCommand[]; onSkil
               </For>
             </ul>
           </section>
+        </Show>
+        <Show when={props.apps}>
+          {(apps) => (
+            <>
+              <Show when={apps().added.length > 0}>
+                <section aria-label="Apps" class="mt-1 flex flex-col border-t border-line pt-1">
+                  <h3 class="px-2.5 pt-1.5 pb-1 text-xs font-medium text-ink-subtle">Apps</h3>
+                  <ul class="flex flex-col">
+                    <For each={apps().added}>
+                      {(app) => (
+                        <li>
+                          <BaseButton
+                            class="flex w-full items-center gap-2.5 rounded-lg px-2.5 py-1.5 text-start text-[13px] font-medium transition-colors hover:bg-hover motion-reduce:transition-none"
+                            onClick={() => {
+                              props.onApp?.(app)
+                              setOpen(false)
+                            }}
+                          >
+                            <AppMark app={app} class="size-4 text-ink-muted" />
+                            {app.name}
+                          </BaseButton>
+                        </li>
+                      )}
+                    </For>
+                  </ul>
+                </section>
+              </Show>
+              <div class="mt-1 flex flex-col border-t border-line pt-1">
+                <BaseButton
+                  class="flex w-full items-center gap-2.5 rounded-lg px-2.5 py-1.5 text-start text-[13px] text-ink-muted transition-colors hover:bg-hover hover:text-ink motion-reduce:transition-none"
+                  onClick={() => {
+                    setOpen(false)
+                    apps().onBrowse(trigger)
+                  }}
+                >
+                  <Icon name="plug" />
+                  Browse the marketplace
+                </BaseButton>
+              </div>
+            </>
+          )}
         </Show>
       </PopoverContent>
     </Popover>

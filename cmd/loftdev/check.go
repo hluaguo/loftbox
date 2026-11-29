@@ -282,7 +282,11 @@ func gatewayE2E(ctx context.Context, e *env) error {
 	if err := os.WriteFile(filepath.Join(dir, "gateway.json"), raw, 0o600); err != nil {
 		return fmt.Errorf("gateway config: %w", err)
 	}
-	if _, err := start(ctx, e, filepath.Join(dir, "stub.log"), bin, "stub-provider", "-listen", addr.Loopback(ports[0]).String()); err != nil {
+	devBin, err := os.Executable()
+	if err != nil {
+		return fmt.Errorf("loftdev executable: %w", err)
+	}
+	if _, err := start(ctx, e, filepath.Join(dir, "stub.log"), devBin, "stub-provider", "-listen", addr.Loopback(ports[0]).String()); err != nil {
 		return err
 	}
 	if _, err := start(ctx, e, filepath.Join(dir, "gateway.log"), bin, "gateway", "-config", filepath.Join(dir, "gateway.json")); err != nil {

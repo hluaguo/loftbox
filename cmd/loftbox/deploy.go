@@ -43,12 +43,9 @@ var (
 func (e *env) deployDir(name string) string { return filepath.Join(e.root, "deploy", name) }
 
 func loadDeployment(e *env, name string) (deployment, error) {
-	if err := e.needRoot(); err != nil {
-		return deployment{}, err
-	}
 	raw, err := os.ReadFile(filepath.Join(e.deployDir(name), "deploy.json"))
 	if err != nil {
-		return deployment{}, fmt.Errorf("deployment %s: %w (run loftdev init first)", name, err)
+		return deployment{}, fmt.Errorf("deployment %s: %w (run loftbox init first)", name, err)
 	}
 	var d deployment
 	if err := json.Unmarshal(raw, &d); err != nil {
@@ -132,9 +129,6 @@ func runInit(ctx context.Context, e *env, args []string) error {
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
-	if err := e.needRoot(); err != nil {
-		return err
-	}
 	switch {
 	case !hostPattern.MatchString(*host):
 		return errors.New("-ssh root@address of the target machine is required")
@@ -206,9 +200,9 @@ next:
   1. DNS: point %s and ws.%s at the host.
   2. Google Cloud console > APIs & Services > Credentials > OAuth client (Web):
      authorized redirect URI https://%s/callback
-  3. loftdev secrets set oidc-google -name %s   (client secret on stdin)
-     loftdev secrets set provider-<name> -name %s for each gateway provider
-  4. loftdev deploy -name %s
+  3. loftbox secrets set oidc-google -name %s   (client secret on stdin)
+     loftbox secrets set provider-<name> -name %s for each gateway provider
+  4. loftbox deploy -name %s
 `, dir, *domain, *domain, *domain, *name, *name, *name)
 	return nil
 }
@@ -305,7 +299,7 @@ func planDeploy(args []string) (deployPlan, error) {
 		return deployPlan{}, err
 	}
 	if len(fs.Args()) != 0 {
-		return deployPlan{}, errors.New("usage: loftdev deploy [-name prod] [-force -reason <why>]")
+		return deployPlan{}, errors.New("usage: loftbox deploy [-name prod] [-force -reason <why>]")
 	}
 	if !namePattern.MatchString(*name) {
 		return deployPlan{}, errors.New("-name must be lowercase letters, digits and dashes")
@@ -360,7 +354,7 @@ func runRollback(ctx context.Context, e *env, args []string) error {
 		return err
 	}
 	if len(rest) != 0 {
-		return errors.New("usage: loftdev rollback [-name prod]")
+		return errors.New("usage: loftbox rollback [-name prod]")
 	}
 	d, err := loadDeployment(e, name)
 	if err != nil {
@@ -371,9 +365,9 @@ func runRollback(ctx context.Context, e *env, args []string) error {
 	return err
 }
 
-func runSecrets(ctx context.Context, e *env, args []string) error {
+func runSetSecret(ctx context.Context, e *env, args []string) error {
 	if len(args) < 2 || args[0] != "set" {
-		return errors.New("usage: loftdev secrets set <oidc-NAME|provider-NAME> [-name prod]  (value on stdin)")
+		return errors.New("usage: loftbox secrets set <oidc-NAME|provider-NAME> [-name prod]  (value on stdin)")
 	}
 	secretName := args[1]
 	if !secretPattern.MatchString(secretName) {
@@ -384,7 +378,7 @@ func runSecrets(ctx context.Context, e *env, args []string) error {
 		return err
 	}
 	if len(rest) != 0 {
-		return errors.New("usage: loftdev secrets set <name> [-name prod]")
+		return errors.New("usage: loftbox secrets set <name> [-name prod]")
 	}
 	d, err := loadDeployment(e, name)
 	if err != nil {

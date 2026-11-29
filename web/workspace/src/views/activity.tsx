@@ -194,7 +194,7 @@ function ToolRow(props: { item: ToolItem; live: boolean; agent: string; onWatch?
     <>
       <span aria-hidden="true" class="grid size-4 shrink-0 place-items-center text-ink-subtle">
         <Show when={running()} fallback={<Icon name={failed() ? "alert" : iconFor(call())} class={cls("size-3.5", failed() && "text-danger")} />}>
-          <Spinner class="size-3.5 text-accent" />
+          <Spinner class="size-3.5 text-ink-muted" />
         </Show>
       </span>
       <span class={cls("min-w-0 truncate", running() ? "text-ink" : "text-ink-muted")}>{label()}</span>
@@ -204,7 +204,7 @@ function ToolRow(props: { item: ToolItem; live: boolean; agent: string; onWatch?
     </>
   )
   return (
-    <li class="flex min-w-0 items-center gap-1">
+    <li class="ui-enter flex min-w-0 items-start gap-1">
       <div class="min-w-0 flex-1">
         <Show when={detailed()} fallback={<div class={rowClass}>{head()}</div>}>
           <ExpandableRow label={`${label()}, show details`} head={head()}>
@@ -215,7 +215,7 @@ function ToolRow(props: { item: ToolItem; live: boolean; agent: string; onWatch?
       <Show when={watchable()}>
         <BaseButton
           onClick={() => props.onWatch?.()}
-          class="ui-button-frame ui-btn-secondary inline-flex h-6 shrink-0 items-center gap-1 rounded-full px-2.5 text-xs font-medium select-none"
+          class="ui-button-frame ui-btn-secondary inline-flex h-6 shrink-0 items-center gap-1 rounded-lg px-2.5 text-xs font-medium select-none"
         >
           <Icon name="eye" class="size-3.5" />
           Watch
@@ -232,14 +232,14 @@ function ThoughtRow(props: { item: Extract<WorkItem, { kind: "thought" }> }) {
       <span aria-hidden="true" class="grid size-4 shrink-0 place-items-center text-ink-subtle">
         <Icon name="spark" class="size-3.5" />
       </span>
-      <span class={cls("min-w-0 text-ink-muted italic", full ? "whitespace-pre-wrap" : "truncate")}>{text()}</span>
+      <span class={cls("min-w-0 text-ink-muted", full ? "whitespace-pre-wrap" : "truncate")}>{text()}</span>
     </>
   )
   return (
-    <li class="min-w-0">
+    <li class="ui-enter min-w-0">
       <Show when={text().length > 90 || text().includes("\n")} fallback={<div class={rowClass}>{head(false)}</div>}>
         <ExpandableRow label="Show full thought" head={head(false)}>
-          <p class="ps-8 pe-2 pb-2 text-[13px]/5 whitespace-pre-wrap text-ink-muted italic">{text()}</p>
+          <p class="ps-8 pe-2 pb-2 text-[13px]/5 whitespace-pre-wrap text-ink-muted">{text()}</p>
         </ExpandableRow>
       </Show>
     </li>
@@ -314,11 +314,11 @@ export function WorkBlock(props: {
   }
   const header = () => (
     <>
-      <span aria-hidden="true" class="grid size-4 shrink-0 place-items-center">
-        <Show when={props.live} fallback={<Icon name="layers" class="size-3.5" />}>
-          <Spinner class="size-3.5 text-accent" />
-        </Show>
-      </span>
+      <Show when={props.live}>
+        <span aria-hidden="true" class="grid size-4 shrink-0 place-items-center">
+          <Spinner class="size-3.5 text-ink-muted" />
+        </span>
+      </Show>
       <span class={cls("min-w-0 break-words", props.live && "text-ink")}>
         <Show when={props.live} fallback={doneLabel()}>
           <LiveElapsed startedAt={props.startedAt} waiting={props.waiting} />
@@ -330,12 +330,12 @@ export function WorkBlock(props: {
     <div class="flex min-w-0 flex-col" data-work-group="">
       <Show
         when={expandable()}
-        fallback={<div class="flex min-h-7 w-fit items-center gap-2 px-0.5 text-[13px] text-ink-muted">{header()}</div>}
+        fallback={<div class="flex min-h-7 w-fit items-center gap-2 text-[13px] text-ink-muted">{header()}</div>}
       >
         <BaseButton
           aria-expanded={showAll() ? "true" : "false"}
           onClick={() => setExpanded(!expanded())}
-          class="flex min-h-7 w-fit max-w-full items-center gap-2 rounded-lg px-0.5 text-start text-[13px] text-ink-muted transition-colors hover:text-ink motion-reduce:transition-none"
+          class="flex min-h-7 w-fit max-w-full items-center gap-2 rounded-lg text-start text-[13px] text-ink-muted transition-colors hover:text-ink motion-reduce:transition-none"
         >
           {header()}
           <Icon
@@ -345,7 +345,7 @@ export function WorkBlock(props: {
         </BaseButton>
       </Show>
       <Show when={visible()}>
-        <ul aria-label={props.live ? `What ${props.agent} is doing` : `What ${props.agent} did`} class="relative ms-2 mt-1 flex min-w-0 flex-col gap-0.5 border-s border-line ps-2">
+        <ul aria-label={props.live ? `What ${props.agent} is doing` : `What ${props.agent} did`} class="-mx-2 mt-1 flex min-w-0 flex-col">
           <Show when={previewing() && earlierSteps() > 0}>
             <li class="px-2 py-0.5 text-xs text-ink-subtle">{earlierSteps()} earlier steps</li>
           </Show>

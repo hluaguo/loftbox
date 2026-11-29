@@ -1,4 +1,4 @@
-{ self, microvm }:
+{ self, microvm, fixtures ? _: { } }:
 {
   config,
   lib,
@@ -29,10 +29,7 @@ let
   publicHost = slotLib.hostOf cfg.publicUrl;
   workspaceHost = slotLib.hostOf cfg.workspaceUrl;
 
-  dexIssuer = "${cfg.publicUrl}/dex";
-  dexClientSecretValue = "loftbox-dev-only";
-  dexClientSecret = pkgs.writeText "loftbox-dex-dev-client-secret" dexClientSecretValue;
-  dexPasswordHash = "$2a$10$hYV6FDRZozAvO37AcM7c.eybm9uVbnhxddo16XwmlZBJX5WKv1m0O";
+  extra = fixtures { inherit cfg pkgs lib loftPkgs hostService; };
 
   providerOptions =
     { name, ... }:
@@ -59,7 +56,7 @@ let
         clientSecretFile = mkOption {
           type = types.str;
           default = "${secretsDir}/oidc-${name}";
-          description = "Read through LoadCredential; supplied with `loftdev secrets set oidc-${name}` or a sops-nix/agenix path.";
+          description = "Read through LoadCredential; supplied with `loftbox secrets set oidc-${name}` or a sops-nix/agenix path.";
         };
         denyEmails = mkOption {
           type = types.listOf types.str;
@@ -96,25 +93,7 @@ let
       };
     };
 
-  providers =
-    cfg.oidc.providers
-    // lib.optionalAttrs cfg.dev.dex.enable {
-      dex = {
-        preset = "dex";
-        tenantId = null;
-        issuer = dexIssuer;
-        clientId = "loftbox";
-        clientSecretFile = toString dexClientSecret;
-        denyEmails = [ ];
-        allowEmails = [ ];
-        allowDomains = [ "loftbox.test" ];
-        allowGroups = [ ];
-        groupsClaim = null;
-        admins = [ "admin@loftbox.test" ];
-        adminGroups = [ ];
-        adminRole = null;
-      };
-    };
+  providers = cfg.oidc.providers // (extra.oidc or { });
 
   fromSecretsDir = p: lib.hasPrefix "${secretsDir}/" p.clientSecretFile;
 
@@ -176,32 +155,7 @@ let
     providers = lib.mapAttrs portalProvider providers;
   };
 
-  stubModels = map (api: {
-    id = "stub-${api}";
-    provider = "stub";
-    inherit api;
-    baseUrl = if api == "anthropic-messages" then "http://127.0.0.1:3010" else "http://127.0.0.1:3010/v1";
-    cost = {
-      input = 1;
-      output = 2;
-      cacheRead = 0.1;
-      cacheWrite = 1.25;
-    };
-    contextWindow = 128000;
-    maxTokens = 8192;
-  }) [
-    "openai-completions"
-    "openai-responses"
-    "anthropic-messages"
-  ];
-
-  gatewayProviders =
-    map (name: { inherit name; }) cfg.gateway.providers
-    ++ lib.optional cfg.dev.stubProvider.enable {
-      name = "stub";
-      keyless = true;
-      models = stubModels;
-    };
+  gatewayProviders = map (name: { inherit name; }) cfg.gateway.providers ++ (extra.providers or [ ]);
 
   gatewayConfig = json.generate "gateway.json" {
     db = "${stateDir}/gateway/gateway.db";
@@ -214,7 +168,7 @@ let
     guestUrl = "http://gateway.internal";
     providers = gatewayProviders;
     defaults = {
-      models = cfg.gateway.defaultModels ++ lib.optionals cfg.dev.stubProvider.enable (map (m: m.id) stubModels);
+      models = cfg.gateway.defaultModels ++ (extra.models or [ ]);
       budgetUsd = cfg.gateway.defaultBudgetUsd;
       budgetReset = cfg.gateway.budgetReset;
       rpm = cfg.gateway.rpm;
@@ -483,11 +437,6 @@ in
         default = [ ];
       };
     };
-
-    dev = {
-      dex.enable = mkEnableOption "the built-in Dex IdP with demo users (dev only)";
-      stubProvider.enable = mkEnableOption "the stub model upstream on 127.0.0.1:3010 (dev only)";
-    };
   };
 
   config = mkIf cfg.enable {
@@ -533,7 +482,7 @@ in
       }
       {
         assertion = providerProblems == [ ];
-        message = "services.loftbox.oidc.providers holds values the portal refuses at startup (internal/host/portal/config.go, ProviderConfig.validate): ${lib.concatStringsSep "; " providerProblems}. The unit would restart until systemd gives up, no origin would answer, and loftdev deploy would wait ten minutes and fail.";
+        message = "services.loftbox.oidc.providers holds values the portal refuses at startup (internal/host/portal/config.go, ProviderConfig.validate): ${lib.concatStringsSep "; " providerProblems}. The unit would restart until systemd gives up, no origin would answer, and loftbox deploy would wait ten minutes and fail.";
       }
       {
         assertion = cfg.guest.stateMiB >= 1024;
@@ -758,16 +707,7 @@ in
         Group = slotName n;
       };
     })
-    // lib.optionalAttrs cfg.dev.stubProvider.enable {
-      loftbox-stub-provider = hostService {
-        description = "Loftbox stub model upstream (dev)";
-        user = "loftbox-gateway";
-        command = [
-          (lib.getExe cfg.package)
-          "stub-provider"
-        ];
-      };
-    };
+    // (extra.units or { });
 
     security.polkit.enable = true;
     security.polkit.extraConfig = ''
@@ -878,7 +818,7 @@ in
             ${tls}
             route {
               request_header -X-Loftbox-*
-              ${lib.optionalString cfg.dev.dex.enable "reverse_proxy /dex/* 127.0.0.1:5556"}
+              ${extra.portalRoute or ""}
               respond /metrics 404
               reverse_proxy 127.0.0.1:8090
             }
@@ -912,43 +852,6 @@ in
       su = "loftbox-egress loftbox-egress";
     };
 
-    services.dex = mkIf cfg.dev.dex.enable {
-      enable = true;
-      settings = {
-        issuer = dexIssuer;
-        storage.type = "memory";
-        web.http = "127.0.0.1:5556";
-        enablePasswordDB = true;
-        oauth2.skipApprovalScreen = true;
-        staticClients = [
-          {
-            id = "loftbox";
-            name = "Loftbox";
-            secret = dexClientSecretValue;
-            redirectURIs = [ "${cfg.publicUrl}/callback" ];
-          }
-        ];
-        staticPasswords =
-          (map (user: {
-            email = "${user}@loftbox.test";
-            hash = dexPasswordHash;
-            username = user;
-            userID = "dev-${user}";
-          }) [
-            "admin"
-            "alice"
-            "bob"
-            "carol"
-          ])
-          ++ [
-            {
-              email = "outsider@outside.test";
-              hash = dexPasswordHash;
-              username = "outsider";
-              userID = "dev-outsider";
-            }
-          ];
-      };
-    };
+    services.dex = extra.dex or { };
   };
 }

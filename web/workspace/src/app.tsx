@@ -1,28 +1,37 @@
+import type { AvailableCommand } from "@agentclientprotocol/sdk"
 import type { DesktopControlPhase, WorkspaceStatus } from "@loftbox/shared/api"
 import { useDelayedValue, useDocumentEvent, useInterval, useTimeout, useTrackedEffect } from "@loftbox/shared/effects"
 import { Badge } from "@loftbox/shared/ui/badge"
 import { Button, IconButton } from "@loftbox/shared/ui/button"
 import { Icon, Spinner } from "@loftbox/shared/ui/icon"
 import { useWorkspaceLayout } from "@loftbox/shared/ui/layout"
+import { Panel } from "@loftbox/shared/ui/panel"
+import { cls } from "@loftbox/shared/ui/cls"
 import { SplitView } from "@loftbox/shared/ui/split"
 import { Button as BaseButton } from "@ui-sdk/solid/button"
 import { Dialog, DialogBackdrop, DialogContent, DialogTitle } from "@ui-sdk/solid/dialog"
+import type { JSX } from "@solidjs/web"
 import { createMemo, createSignal, createStore, Show } from "solid-js"
 import { useLoftd } from "./loftd-context.ts"
 import { needsYouReason, statusOf, vaultNeedsYou } from "./state/workspace.ts"
 import { createWorkspace, pendingPermission, type Prompt, type TimelineItem } from "./state/workspace.ts"
+import { appPrompt, APPS, type CatalogApp, readAddedApps, withPrompt, writeAddedApps } from "./state/apps.ts"
 import { savedFiles, type WorkItem } from "./views/activity.tsx"
 import { Conversation, type Draft, emptyDraft, Welcome } from "./views/conversation.tsx"
 import type { CiteSelection } from "./views/file-preview.tsx"
 import { type SideTab, SidePane } from "./views/side-pane.tsx"
 import { MainTabs, TASK_TAB, VIEW_TAB } from "./views/main-tabs.tsx"
+import { skillIn, withoutSkill } from "./views/tools-menu.tsx"
 import { Settings } from "./views/settings.tsx"
+import { Marketplace } from "./views/marketplace.tsx"
 import { Sidebar, type WorkspaceDestination } from "./views/sidebar.tsx"
 
 const NEW_TASK = "new"
 const DRAFTS_KEY = "loftbox:drafts:v1"
 const PLACE_KEY = "loftbox:place:v1"
 const LOGOUT_PATH = "/_loftbox/logout"
+
+type ViewTab = { readonly label: string; readonly body: JSX.Element }
 
 type Place = { readonly task: string | null; readonly agent: string | null; readonly view: WorkspaceDestination | null }
 
@@ -131,6 +140,8 @@ export function App() {
   const [draftAgent, setDraftAgent] = createSignal<string | null>(null)
   const [drafts, setDrafts] = createSignal<Record<string, Draft>>(readDrafts())
   const [view, setView] = createSignal<WorkspaceDestination | null>(null)
+  const [viewShown, setViewShown] = createSignal(false)
+  const [addedApps, setAddedApps] = createSignal<readonly string[]>(readAddedApps())
   const [viewAgent, setViewAgent] = createSignal<string | null>(null)
   let tasksButton: HTMLButtonElement | undefined
   let viewOpener: HTMLElement | undefined
@@ -144,11 +155,18 @@ export function App() {
 
   const delayedPhase = useDelayedValue(() => state.phase, (phase) => phase === "live" || phase === "connecting", 3000, 400)
 
+  const shownView = () => (viewShown() ? view() : null)
+  const hideView = () => {
+    setViewShown(false)
+    viewOpener = undefined
+  }
   const closeView = (restoreFocus: boolean) => {
     if (!view()) return
+    const wasShown = viewShown()
     setView(null)
+    setViewShown(false)
     setViewAgent(null)
-    if (!restoreFocus) {
+    if (!restoreFocus || !wasShown) {
       viewOpener = undefined
       return
     }
@@ -160,17 +178,18 @@ export function App() {
     if (opener) viewOpener = opener
     setViewAgent(agent)
     setView(destination)
+    setViewShown(true)
     if (drawerOpen()) setDrawerOpen(false)
   }
   const openTask = (id: string) => {
-    closeView(false)
+    hideView()
     workspace.open(id)
   }
 
   useDocumentEvent("keydown", (event) => {
     if (event.key !== "Escape" || event.defaultPrevented) return
     if (drawerOpen() || (sideOpen() && layout().sideMode === "sheet")) return
-    if (!view()) return
+    if (!shownView()) return
     queueMicrotask(() => {
       if (!event.defaultPrevented) closeView(true)
     })
@@ -182,7 +201,7 @@ export function App() {
   const storedPlace = readPlace()
   let placeRestored = false
   const place = (): Place | null => {
-    const destination = view()
+    const destination = shownView()
     const session = active()
     if (session === null) return destination === null ? null : { task: null, agent: null, view: destination }
     return { task: session.id, agent: session.agent, view: destination }
@@ -308,6 +327,27 @@ export function App() {
     const agent = activeAgent()
     return (agent && state.commands[agent.name]) || []
   }
+  const fillDraft = (text: string) => {
+    hideView()
+    showTaskTab()
+    setDraft({ ...draft(), text })
+    queueMicrotask(() => composerElement?.focus())
+  }
+  const useSkill = (command: AvailableCommand) => {
+    const text = draft().text
+    fillDraft(`/${command.name} ${skillIn(text, commands()) ? withoutSkill(text) : text}`)
+  }
+  const setAppAdded = (app: CatalogApp, added: boolean) => {
+    const next = added ? [...addedApps(), app.id] : addedApps().filter((id) => id !== app.id)
+    setAddedApps(next)
+    writeAddedApps(next)
+  }
+  const toolApps = {
+    get added() {
+      return APPS.filter((app) => addedApps().includes(app.id))
+    },
+    onBrowse: (opener: HTMLElement | undefined) => openView("connectors", null, opener),
+  }
   const send = (prompt: Prompt) => {
     const id = state.activeId
     if (!id) return
@@ -323,11 +363,11 @@ export function App() {
     <>
       <Show when={signInAgent()}>
         {(agent) => (
-          <div class="mx-auto flex w-full max-w-2xl shrink-0 items-center gap-3 px-6 pt-6 text-xs text-ink-muted">
+          <div class="mx-auto flex w-full max-w-3xl shrink-0 items-center gap-2 px-6 pt-2 text-xs text-ink-muted">
             <Icon name="lock" class="size-3.5 text-ink-subtle" />
             <p class="min-w-0 flex-1 truncate">Sign in to {agent().label} to continue</p>
             <BaseButton
-              class="ui-button-frame ui-btn-secondary inline-flex h-6 items-center rounded-full px-2.5 text-xs font-medium select-none"
+              class="ui-button-frame ui-btn-secondary inline-flex h-6 items-center rounded-lg px-2 text-xs font-medium select-none"
               onClick={(event) => openView("settings", agent().name, event.currentTarget)}
             >
               Sign in
@@ -351,43 +391,50 @@ export function App() {
             <Welcome
               agent={agentLabel()}
               commands={commands()}
+              apps={toolApps}
               draft={draft()}
               onDraft={setDraft}
               onSend={(prompt) => {
                 const agent = activeAgent()
                 if (agent) workspace.start(agent.name, prompt)
               }}
+              composerRef={(element) => {
+                composerElement = element
+              }}
             />
           </Show>
         }
       >
         {(session) => (
-          <Conversation
-            view={session()}
-            agent={agentLabel()}
-            running={running()}
-            draft={draft()}
-            onDraft={setDraft}
-            awaitingApproval={pendingPermission(session()) !== null}
-            onSend={send}
-            onCancel={withActive((id) => workspace.cancel(id))}
-            onAnswer={(requestId, optionId) => withActive((id) => workspace.answer(id, requestId, optionId))()}
-            onConfigure={(configId, value) => withActive((id) => workspace.configure(id, configId, value))()}
-            onUnqueue={(key) => withActive((id) => workspace.unqueue(id, key))()}
-            onSendQueued={(key) => withActive((id) => workspace.sendQueued(id, key))()}
-            onRetry={withActive((id) => workspace.retry(id))}
-            onOpenFile={openFile}
-            onWatch={() => openSide("desktop")}
-            commands={commands()}
-            takeover={desktopControl() === "held"}
-            onHandBack={handBackDesktop}
-            onTakeControl={takeDesktop}
-            onAnswerQuestion={(text) => withActive((id) => workspace.prompt(id, { text, attachments: [] }))()}
-            onContinue={withActive((id) => workspace.continueTask(id))}
-            composerRef={(element) => {
-              composerElement = element
-            }}
-          />
+          <Show when={state.activeId} keyed>
+            <Conversation
+              view={session()}
+              agent={agentLabel()}
+              running={running()}
+              draft={draft()}
+              onDraft={setDraft}
+              awaitingApproval={pendingPermission(session()) !== null}
+              onSend={send}
+              onCancel={withActive((id) => workspace.cancel(id))}
+              onAnswer={(requestId, optionId) => withActive((id) => workspace.answer(id, requestId, optionId))()}
+              onConfigure={(configId, value) => withActive((id) => workspace.configure(id, configId, value))()}
+              onUnqueue={(key) => withActive((id) => workspace.unqueue(id, key))()}
+              onSendQueued={(key) => withActive((id) => workspace.sendQueued(id, key))()}
+              onRetry={withActive((id) => workspace.retry(id))}
+              onOpenFile={openFile}
+              onWatch={() => openSide("desktop")}
+              commands={commands()}
+              apps={toolApps}
+              takeover={desktopControl() === "held"}
+              onHandBack={handBackDesktop}
+              onTakeControl={takeDesktop}
+              onAnswerQuestion={(text) => withActive((id) => workspace.prompt(id, { text, attachments: [] }))()}
+              onContinue={withActive((id) => workspace.continueTask(id))}
+              composerRef={(element) => {
+                composerElement = element
+              }}
+            />
+          </Show>
         )}
       </Show>
     </>
@@ -395,7 +442,7 @@ export function App() {
 
   const banner = (
     <Show when={delayedPhase() === "reconnecting" || delayedPhase() === "offline"}>
-      <output class="flex shrink-0 items-center gap-3 border-b border-line bg-sunken px-4 py-1.5 text-xs text-ink-muted">
+      <output class="flex shrink-0 items-center gap-3 border-b border-line px-4 py-2 text-xs text-ink-muted">
         <Show
           when={delayedPhase() === "offline"}
           fallback={<span class="min-w-0 flex-1 truncate">Reconnecting to your workspace… Your draft is safe.</span>}
@@ -420,46 +467,69 @@ export function App() {
     </span>
   )
 
-  const viewTab = () => {
+  const viewTab = createMemo((): ViewTab | undefined => {
     const destination = view()
     if (destination === "settings")
       return {
         label: "Settings",
-        body: (
-          <Settings
-            account={status()?.account}
-            agents={state.agents}
-            signIn={state.signIn}
-            vaults={state.vaults}
-            prompts={state.signInPrompts}
-            agent={viewAgent()}
-            onSignInAgain={(agent) => void workspace.signInAgain(agent)}
-            onMethod={(agent, methodId) => workspace.signIn(agent, methodId)}
-            onTerminal={(agent) => workspace.signInTerminalStarted(agent)}
-            onAnswer={(requestId, action) => workspace.answerSignIn(requestId, action)}
-          />
-        ),
+        get body() {
+          return (
+            <Settings
+              account={status()?.account}
+              agents={state.agents}
+              signIn={state.signIn}
+              vaults={state.vaults}
+              prompts={state.signInPrompts}
+              agent={viewAgent()}
+              onSignInAgain={(agent) => void workspace.signInAgain(agent)}
+              onMethod={(agent, methodId) => workspace.signIn(agent, methodId)}
+              onTerminal={(agent) => workspace.signInTerminalStarted(agent)}
+              onAnswer={(requestId, action) => workspace.answerSignIn(requestId, action)}
+            />
+          )
+        },
+      }
+    if (destination === "connectors")
+      return {
+        label: "Marketplace",
+        get body() {
+          return (
+            <Marketplace
+              agent={agentLabel()}
+              commands={commands()}
+              added={addedApps()}
+              onAdded={setAppAdded}
+              onUseApp={(app, idea) => fillDraft(withPrompt(draft().text, appPrompt(app, idea)))}
+              onUseSkill={useSkill}
+              onSignIn={takeDesktop}
+            />
+          )
+        },
       }
     return undefined
-  }
+  })
 
   const main = (
-    <div class="flex min-h-0 min-w-0 flex-1 flex-col bg-surface">
+    <Panel>
       {banner}
       <MainTabs
         title={active()?.title ?? "New task"}
         files={taskTabs().files}
-        active={view() ? VIEW_TAB : taskTabs().active}
+        active={shownView() ? VIEW_TAB : taskTabs().active}
         view={viewTab()}
         leading={layout().railMode === "drawer" ? drawerLeading : undefined}
         onActive={(tab) => {
-          if (tab === VIEW_TAB) return
-          closeView(false)
+          if (tab === VIEW_TAB) {
+            setViewShown(true)
+            return
+          }
+          hideView()
           updateTabs((current) => {
             current.active = tab
           })
         }}
         onClose={closeFile}
+        onCloseView={() => closeView(true)}
         onShowInFiles={showInFiles}
         onAskToRevise={askToRevise}
         onCite={citeInComposer}
@@ -478,15 +548,16 @@ export function App() {
           </>
         }
       />
-    </div>
+    </Panel>
   )
 
   const sidebar = (onOpen: (id: string) => void) => (
     <Sidebar
       agents={state.agents}
       sessions={state.sessions}
-      activeId={view() ? null : state.activeId}
-      drafting={view() === null && state.activeId === null}
+      activeId={shownView() ? null : state.activeId}
+      view={shownView()}
+      drafting={shownView() === null && state.activeId === null}
       status={status()}
       phase={state.phase}
       statusOf={(session) => statusOf(state, session)}
@@ -498,7 +569,7 @@ export function App() {
       onOpenView={(destination, opener) => openView(destination, null, opener)}
       onReconnect={() => workspace.reconnect()}
       onNew={(agent) => {
-        closeView(false)
+        hideView()
         setDraftAgent(agent)
         workspace.clear()
       }}
@@ -540,7 +611,7 @@ export function App() {
   const tasksDrawer = (
     <Dialog open={drawerOpen()} onOpenChange={(open) => setDrawerOpen(open)}>
       <DialogBackdrop class="ui-dialog-backdrop fixed inset-0 z-30 bg-scrim" />
-      <DialogContent class="ui-drawer-start fixed inset-y-0 start-0 end-auto z-40 m-0 flex w-64 flex-col border-e border-line bg-sunken">
+      <DialogContent class="ui-drawer-start fixed inset-y-0 start-0 end-auto z-40 m-0 flex w-64 flex-col border-e border-line bg-canvas">
         <DialogTitle class="sr-only">Tasks</DialogTitle>
         {sidebar((id) => {
           openTask(id)
@@ -554,24 +625,26 @@ export function App() {
     <div class="flex h-full bg-canvas">
       <Show when={layout().railMode === "inline"}>{sidebar(openTask)}</Show>
       <Show when={layout().railMode === "drawer"}>{tasksDrawer}</Show>
-      <Show
-        when={layout().sideMode === "inline"}
-        fallback={
-          <>
-            <div class="flex min-h-0 min-w-0 flex-1 flex-col">{main}</div>
-            {sheet}
-          </>
-        }
-      >
-        <SplitView
-          sideOpen={sideOpen()}
-          animating={sideAnimating()}
-          onSideOpenChange={setSideOpen}
-          sideLabel="workspace panel"
-          main={main}
-          side={sidePane()}
-        />
-      </Show>
+      <div class={cls("flex min-h-0 min-w-0 flex-1 p-2", layout().railMode === "inline" && "ps-0")}>
+        <Show
+          when={layout().sideMode === "inline"}
+          fallback={
+            <>
+              {main}
+              {sheet}
+            </>
+          }
+        >
+          <SplitView
+            sideOpen={sideOpen()}
+            animating={sideAnimating()}
+            onSideOpenChange={setSideOpen}
+            sideLabel="workspace panel"
+            main={main}
+            side={<Panel>{sidePane()}</Panel>}
+          />
+        </Show>
+      </div>
     </div>
   )
 }

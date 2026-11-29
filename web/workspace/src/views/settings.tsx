@@ -37,13 +37,13 @@ export function Settings(props: {
   })
   return (
     <div class="flex min-h-0 flex-1 flex-col overflow-y-auto">
-      <div class="mx-auto w-full max-w-2xl px-6 py-8">
+      <div class="mx-auto w-full max-w-2xl px-6 pt-4 pb-12">
         <h1
           ref={(element) => {
             heading = element
           }}
           tabindex="-1"
-          class="text-base font-semibold text-ink"
+          class="w-fit text-xl font-semibold tracking-tight text-ink"
         >
           Settings
         </h1>
@@ -51,7 +51,7 @@ export function Settings(props: {
           {(account) => (
             <section aria-label="Account" class="mt-8 flex flex-col">
               <h2 class="text-sm font-medium text-ink">Account</h2>
-              <div class="mt-4 flex flex-col gap-3 border-t border-line py-4">
+              <div class="mt-3 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-line px-4 py-3">
                 <div class="flex min-w-0 flex-col gap-0.5">
                   <span class="truncate text-[13px] text-ink">{account().name || account().email}</span>
                   <span class="truncate text-xs text-ink-muted">{account().email}</span>
@@ -60,7 +60,7 @@ export function Settings(props: {
                   <Show when={account().role === "admin" && account().portal.length > 0}>
                     <a
                       href={`${account().portal}/admin/`}
-                      class="ui-button-frame ui-btn-secondary inline-flex h-7 items-center rounded-full px-3 text-[13px] font-medium"
+                      class="ui-button-frame ui-btn-secondary inline-flex h-7 items-center rounded-lg px-3 text-[13px] font-medium"
                     >
                       Open admin
                     </a>
@@ -68,7 +68,7 @@ export function Settings(props: {
                   <form method="post" action="/_loftbox/logout">
                     <button
                       type="submit"
-                      class="ui-button-frame ui-btn-ghost inline-flex h-7 items-center rounded-full px-3 text-[13px] font-medium"
+                      class="ui-button-frame ui-btn-ghost inline-flex h-7 items-center rounded-lg px-3 text-[13px] font-medium"
                     >
                       Sign out
                     </button>
@@ -82,7 +82,7 @@ export function Settings(props: {
           <h2 class="text-sm font-medium text-ink">Agent accounts</h2>
           <p class="mt-1 text-xs/5 text-ink-muted">Gateway agents use your workspace's key instead, so they aren't listed here.</p>
           <Show when={accounts().length > 0}>
-            <div class="mt-4 flex flex-col border-t border-line">
+            <div class="mt-3 flex flex-col divide-y divide-line rounded-xl border border-line px-4">
               <For each={accounts()}>
                 {(agent) => (
                   <section
@@ -90,7 +90,7 @@ export function Settings(props: {
                       sections.set(agent.name, element)
                     }}
                     aria-label={`Sign in to ${agent.label}`}
-                    class="flex flex-col gap-3 border-b border-line py-4"
+                    class="flex flex-col gap-3 py-4"
                   >
                     <SignInCardBody
                       agent={agent}

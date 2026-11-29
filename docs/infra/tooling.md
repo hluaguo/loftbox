@@ -1,6 +1,6 @@
 # Tooling
 
-`loftdev` (`cmd/loftdev`) is the only dev and ops tool. There are no shell scripts in the repo, and `loftbox-vet` bans new ones.
+`loftdev` (`cmd/loftdev`) runs the local developer toolchain. There are no shell scripts in the repo, and `loftbox-vet` bans new ones.
 
 ## Commands
 
@@ -10,11 +10,10 @@
 | `check [--fast] [host [-real]]` | Everything in [verification.md](verification.md); `--fast` stops before the pi-ai pin and gateway e2e, builds `.#loftbox-vet` when Nix is present, and skips the rest of the Nix checks |
 | `test <go package\|app>...` | run `go test -p 1` for a Go package, or `pnpm test` for `agent`, `portal`, `admin` or `workspace`; each target prints its own timing |
 | `gen prices -from <pi-ai dir> [-check]` | regenerate `gateway/prices.json`, or verify it matches the pinned pi-ai |
+| `stub-provider [-listen address]` | serve the local model fixture |
 | `slots [-n N]` | print the slot table (TAP name, host and guest IP, MAC, hostfwd) for N slots |
 | `up`, `status`, `ssh <cmd>`, `down` | the dev host VM ([deploy.md](deploy.md)) |
 | `web <workspace\|portal\|admin\|desktop>` | Vite dev server for one `web/` app on its real hostname at port 5173, with that app's backend paths proxied to the dev host VM; refuses when the VM is down |
-| `init`, `deploy`, `rollback` | deployment ([deploy.md](deploy.md)) |
-| `secrets set <name>` | write a secret to the target over SSH ([deploy.md](deploy.md)) |
 
 Inside `nix develop`, build the tool once per checkout:
 
@@ -24,6 +23,8 @@ go build -o .lab/bin/loftdev ./cmd/loftdev
 ```
 
 The dev shell provides Go 1.27, Node 24 and pnpm 12, which is everything the commands need. In a fresh shell `go` is not on `PATH`, which is the first thing a newcomer hits.
+
+Operator commands are documented in [deploy.md](deploy.md). Set `LOFTBOX_NIX` to wrap operator Nix calls.
 
 ## Environment
 
