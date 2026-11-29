@@ -11,6 +11,7 @@ import (
 	"net"
 	"net/http"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 
@@ -22,6 +23,25 @@ import (
 var errUnknownMessage = errors.New("unknown RFB client message")
 
 const rfbSecurityNone = 1
+
+func readRefusal(r *bufio.Reader) error {
+	raw := make([]byte, 4)
+	if _, err := io.ReadFull(r, raw); err != nil {
+		return fmt.Errorf("refusal reason: %w", err)
+	}
+	n := binary.BigEndian.Uint32(raw)
+	if n > 512 {
+		return fmt.Errorf("desktop refused the connection (%d-byte reason)", n)
+	}
+	text := make([]byte, n)
+	if _, err := io.ReadFull(r, text); err != nil {
+		return fmt.Errorf("refusal reason: %w", err)
+	}
+	if n == 0 {
+		return errors.New("desktop refused the connection")
+	}
+	return fmt.Errorf("desktop refused the connection: %s", strings.ToValidUTF8(string(text), "?"))
+}
 
 type rfbVersion int
 
@@ -109,7 +129,7 @@ func handshakeSecurityTypes(client *bufio.Reader, clientOut io.Writer, server *b
 		return err
 	}
 	if n == 0 {
-		return errors.New("server refused the connection")
+		return readRefusal(server)
 	}
 	choice, err := client.ReadByte()
 	if err != nil {
@@ -141,7 +161,9 @@ func handshakeSecurityType(client *bufio.Reader, clientOut io.Writer, server *bu
 	if _, err := clientOut.Write(raw); err != nil {
 		return err
 	}
-	if typ := binary.BigEndian.Uint32(raw); typ != rfbSecurityNone {
+	if typ := binary.BigEndian.Uint32(raw); typ == 0 {
+		return readRefusal(server)
+	} else if typ != rfbSecurityNone {
 		return fmt.Errorf("security type %d: only None runs over the guest socket", typ)
 	}
 	return forwardClientInit(client, serverOut)
@@ -358,10 +380,10 @@ func (d *Desktop) takeOver(ctx context.Context, ws *websocket.Conn) bool {
 func reason(err error) string {
 	const limit = 100
 	text := "handshake refused: " + err.Error()
-	if len(text) <= limit {
-		return text
+	if len(text) > limit {
+		text = text[:limit]
 	}
-	return text[:limit]
+	return strings.ToValidUTF8(text, "?")
 }
 
 func (d *Desktop) watch(ctx context.Context, cancel context.CancelFunc, ws *websocket.Conn) {
