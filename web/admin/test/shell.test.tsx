@@ -64,6 +64,18 @@ test("the rail has five rows and every row has a route", async () => {
   expect(rail.querySelectorAll("button").length).toBe(0)
 })
 
+test("the footer opens the workspace and signs out", async () => {
+  const server = shellServer()
+  render(() => <App api={server.api} />)
+  await screen.findByRole("heading", { level: 1 })
+  const open = screen.getByText("Open workspace").closest("a")
+  if (!open) throw new Error("Open workspace is not a link")
+  expect(open.getAttribute("href")).toBe(`${window.location.origin}/`)
+  const signOut = screen.getByRole("button", { name: "Sign out" }).closest("form")
+  expect(signOut?.getAttribute("method")).toBe("post")
+  expect(signOut?.getAttribute("action")).toBe("/logout")
+})
+
 test("each of the three new rail rows routes", async () => {
   const server = shellServer()
   render(() => <App api={server.api} />)

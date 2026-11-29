@@ -28,7 +28,7 @@ test("lists every configured provider with its preset", async () => {
 test("a single provider omits the preset line", async () => {
   const api = createPortalApi(async () => json([{ name: "corp", preset: "generic" }]))
   render(() => <App path="/" query="" api={api} />)
-  expect(await screen.findByText("corp")).toBeTruthy()
+  expect(await screen.findByText("Corp")).toBeTruthy()
   expect(screen.queryByText("Generic")).toBeNull()
   expect(screen.getAllByRole("link")).toHaveLength(1)
 })

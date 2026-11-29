@@ -6,9 +6,9 @@ import { portalApi, type PortalApi, type Provider } from "./api.ts"
 import { signInError } from "./errors.ts"
 import { ProductMark } from "./mark.tsx"
 
-function presetLabel(preset: string): string {
-  const first = preset.slice(0, 1).toUpperCase()
-  return first + preset.slice(1)
+function label(value: string): string {
+  const first = value.slice(0, 1).toUpperCase()
+  return first + value.slice(1)
 }
 
 export function SignIn(props: { query: string; api?: PortalApi }) {
@@ -38,6 +38,7 @@ export function SignIn(props: { query: string; api?: PortalApi }) {
   const signedOut = () => params().has("signedout")
   const error = () => signInError(params().get("error"))
   const many = () => providers().length > 1
+  const presetLine = (provider: Provider) => many() && label(provider.name) !== label(provider.preset)
   const signingInName = () => signingIn()
 
   return (
@@ -76,10 +77,10 @@ export function SignIn(props: { query: string; api?: PortalApi }) {
                               when={signingInName() === provider.name}
                               fallback={
                                 <>
-                                  <span class="block truncate text-sm font-medium text-ink">{provider.name}</span>
-                                  <Show when={many()}>
+                                  <span class="block truncate text-sm font-medium text-ink">{label(provider.name)}</span>
+                                  <Show when={presetLine(provider)}>
                                     <span class="block truncate text-xs text-ink-subtle">
-                                      {presetLabel(provider.preset)}
+                                      {label(provider.preset)}
                                     </span>
                                   </Show>
                                 </>

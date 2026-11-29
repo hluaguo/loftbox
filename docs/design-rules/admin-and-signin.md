@@ -25,7 +25,7 @@ Read at `maximhq/bifrost`, `ui/` (28 Nov 2026). It is an LLM gateway dashboard w
 
 Served by the portal at `/admin/*`, gated on the admin session cookie, shell and assets from `webdist/admin` with `/assets/` shared between both portal apps. The APIs already exist: `/api/admin/tenants`, `/api/admin/agents`, `/api/admin/events`, `/api/admin/egress-audit`, and `/api/admin/gateway/*` for models, budgets and egress.
 
-Five pages, fixed, in this order: **Tenants**, **Agents**, **Models & budgets**, **Egress**, **Activity**. The sidebar is the brand row, those five, and the footer with the signed-in admin and **Sign out**. No palette, no notifications, no per-tenant switcher: an admin sees every tenant on one list.
+Five pages, fixed, in this order: **Tenants**, **Agents**, **Models & budgets**, **Egress**, **Activity**. The sidebar is the brand row, those five, and the footer with **Open workspace**, the signed-in admin and **Sign out**. **Open workspace** is the way back: it links to the portal root, which redirects a signed-in admin to their workspace, so the admin is never a dead end. No palette, no notifications, no per-tenant switcher: an admin sees every tenant on one list.
 
 - **Tenants:** the table is name, provider, state dot with a word, slot, last seen, spend of budget. Suspend, resume, stop and delete live in the row's sheet, with delete confirmed in place. Opening a tenant shows a fact strip (VM, slot, spend, budget, last seen) and its actions; an agent's per-tenant overrides are listed on the Agents sheet.
 - **Agents:** a row per installed agent, with its sign-in mode as one segmented control and its tenant policy as the row's sheet. An agent's own policy is the default; a tenant row only appears once it differs.
@@ -55,7 +55,7 @@ The portal origin's only public screen, at `/` with `?signedout=1` after sign-ou
 | `busy` | Too many sign-ins are in progress; wait a minute. |
 | `setup` | Your workspace couldn't be set up. |
 
-- **Signed out:** one centred column, the product mark, one sentence ("Sign in to open your workspace."), then one row per provider: the provider's name, its preset as a quiet second line only when more than one provider exists, and a chevron. No hero, no illustration, no marketing copy, no "Continue with" template repeated down the page.
+- **Signed out:** one centred column, the product mark, one sentence ("Sign in to open your workspace."), then one row per provider: the provider's name with its first letter capitalised, its preset as a quiet second line only when more than one provider exists and the preset says something the name doesn't, and a chevron. The dev provider `dex` therefore reads **Dex**, not `dex`. No hero, no illustration, no marketing copy, no "Continue with" template repeated down the page.
 - **Signing in:** the chosen row becomes `Signing in…` with the spinner, the others dim and stop accepting input, and the page hands off to `/login` without going to the workspace itself.
 - **Signed in, workspace not ready:** the same column says what is happening (`Waking your workspace…`, `Starting your workspace…`) with the same spinner and no provider list. The page at `/wake` posts `/api/wake` once, polls `/api/workspace` about once a second, and leaves for `/` when the workspace reports running so the portal performs its own redirect. A failed start says `Your workspace didn't start.` once and offers **Try again**, which wakes it again. Polling stops when the page is left.
 - **Signed out on purpose:** `You're signed out.` above the provider rows, once, and no toast.
@@ -94,5 +94,7 @@ The rule: show the provider's own sign-in step, not a form of ours.
 | `web/admin/src/hosted-tools.ts` (new) | the gateway's hosted-tool enum and labels in one table, so the defaults strip lists every tool with a price or `No price` |
 | `web/admin/src/table.tsx` | an optional foot row for the in-place egress rule, and an open button only on the pages where a row opens a sheet |
 | `web/admin/src/shell.tsx`, `app.tsx`, `http.ts` | the three rail rows route, and the gateway and activity APIs behind them, including price removal and the activity `since` |
+| `web/admin/src/shell.tsx`, `web/admin/test/shell.test.tsx` | **Open workspace** in the sidebar footer, linking to the portal root, so the admin has a way back to the workspace |
+| `web/portal/src/sign-in.tsx`, `web/portal/test/sign-in.test.tsx` | the provider row title is the name with its first letter capitalised, and the preset line appears only when it adds something, so `dex` reads **Dex** and a provider named after its preset keeps one line |
 | `gateway/control.go`, `gateway/store.go`, `internal/host/portal/admin.go`, `internal/host/portal/store.go` | an optional `since` in unix seconds on the request log, egress audit and VM events, so Activity's range filters at the source |
 | `PRODUCT.md` §2.1, §6 | the five pages that are built |

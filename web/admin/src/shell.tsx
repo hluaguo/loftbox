@@ -68,11 +68,15 @@ export function Shell(props: {
             )}
           </For>
         </nav>
-        <div class="shrink-0 border-t border-line px-4 py-3">
+        <div class="flex shrink-0 flex-col border-t border-line px-2 py-3">
+          <a href={`${window.location.origin}/`} class={cls(row, "text-ink-muted hover:bg-hover hover:text-ink")}>
+            <Icon name="monitor" class="text-ink-subtle" />
+            Open workspace
+          </a>
           <Show when={props.email.length > 0}>
-            <div class="truncate text-xs text-ink-subtle">{props.email}</div>
+            <div class="mt-1.5 truncate px-2 text-xs text-ink-subtle">{props.email}</div>
           </Show>
-          <form method="post" action="/logout" class="mt-1.5">
+          <form method="post" action="/logout" class="mt-1 px-2">
             <button
               type="submit"
               class="ui-button-frame ui-btn-ghost inline-flex h-7 items-center rounded-full px-2.5 text-xs font-medium"
