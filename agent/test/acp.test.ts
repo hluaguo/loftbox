@@ -16,7 +16,13 @@ import { Agent } from "../src/agent.ts";
 import { Workspace } from "../src/confined/index.ts";
 import { providerId, type GatewayModel } from "../src/models.ts";
 import { Store } from "../src/store.ts";
-import { tempDir } from "./helpers.ts";
+import { acpHarness, tempDir } from "./helpers.ts";
+
+const initializeParams = {
+  protocolVersion: PROTOCOL_VERSION,
+  clientCapabilities: { fs: { readTextFile: false, writeTextFile: false }, terminal: false },
+  clientInfo: { name: "test", version: "1.0.0" },
+};
 
 const mcpServerScript = `
 import readline from "node:readline";
@@ -120,7 +126,10 @@ test("ACP lifecycle: initialize, MCP computer_* tools, permissions, config optio
     assert.equal(p1.stopReason, "end_turn");
 
     assert.equal(permissions.length, 1);
-    assert.equal(permissions[0]?.toolCall.title, "computer_click");
+    assert.equal(permissions[0]?.toolCall.title, "Computer click");
+    const mcpTitles = updates.flatMap((u) => (u.update.sessionUpdate === "tool_call" ? [u.update.title] : []));
+    assert.ok(mcpTitles.includes("computer_screenshot"), `a call without arguments keeps its name, saw ${mcpTitles.join(", ")}`);
+    assert.ok(mcpTitles.includes("Computer click"), `a named MCP tool is humanised, saw ${mcpTitles.join(", ")}`);
     assert.ok(updates.some((u) => u.update.sessionUpdate === "usage_update"));
     assert.ok(updates.some((u) => u.update.sessionUpdate === "agent_message_chunk"));
 
@@ -197,4 +206,92 @@ test("ACP lifecycle: initialize, MCP computer_* tools, permissions, config optio
   assert.ok(replayed.some((u) => u.update.sessionUpdate === "agent_message_chunk"));
   assert.ok(replayed.some((u) => u.update.sessionUpdate === "tool_call"));
   assert.ok(replayed.some((u) => u.update.sessionUpdate === "tool_call_update"));
+});
+
+test("a shell call keeps one human title from approval through the result and a reload", async () => {
+  const h = await acpHarness();
+  const command = "printf 'hello'\nprintf ' world'";
+  const expected = "Run `printf 'hello' printf ' world'`";
+  const updates: SessionNotification[] = [];
+  const permissions: RequestPermissionRequest[] = [];
+  let sessionId = "";
+  const cli = client({ name: "shell-title" })
+    .onNotification("session/update", ({ params }: { params: SessionNotification }) => {
+      updates.push(params);
+    })
+    .onRequest("session/request_permission", async ({ params }) => {
+      permissions.push(params);
+      return { outcome: { outcome: "selected", optionId: "allow_once" } };
+    });
+  try {
+    h.faux.setResponses([
+      fauxAssistantMessage([fauxToolCall("shell", { command })], { stopReason: "toolUse" }),
+      fauxAssistantMessage("printed it"),
+    ]);
+    await cli.connectWith(h.app, async (ctx) => {
+      await ctx.request("initialize", initializeParams);
+      const created = await ctx.request("session/new", { cwd: h.workspaceDir, mcpServers: [] });
+      sessionId = created.sessionId;
+      const result = await ctx.request("session/prompt", { sessionId, prompt: [{ type: "text", text: "print it" }] });
+      assert.equal(result.stopReason, "end_turn");
+    });
+    assert.equal(permissions.length, 1);
+    assert.equal(permissions[0]?.toolCall.title, expected);
+    assert.equal(permissions[0]?.toolCall.kind, "execute");
+    const titles = updates.flatMap((u) =>
+      u.update.sessionUpdate === "tool_call" || u.update.sessionUpdate === "tool_call_update" ? [u.update.title] : [],
+    );
+    assert.ok(titles.length >= 3, `expected a start, a progress and a result, saw ${titles.length}`);
+    assert.deepEqual(new Set(titles), new Set([expected]));
+
+    const replayed: SessionNotification[] = [];
+    const reader = client({ name: "shell-title-reload" }).onNotification("session/update", ({ params }: { params: SessionNotification }) => {
+      replayed.push(params);
+    });
+    await reader.connectWith(h.app, async (ctx) => {
+      await ctx.request("initialize", initializeParams);
+      await ctx.request("session/load", { sessionId, cwd: h.workspaceDir, mcpServers: [] });
+    });
+    assert.deepEqual(
+      replayed.flatMap((u) => (u.update.sessionUpdate === "tool_call" ? [u.update.title] : [])),
+      [expected],
+    );
+  } finally {
+    h.close();
+  }
+});
+
+test("an fs write asks for approval as Write with its path and stays kind edit", async () => {
+  const h = await acpHarness();
+  const updates: SessionNotification[] = [];
+  const permissions: RequestPermissionRequest[] = [];
+  const cli = client({ name: "fs-title" })
+    .onNotification("session/update", ({ params }: { params: SessionNotification }) => {
+      updates.push(params);
+    })
+    .onRequest("session/request_permission", async ({ params }) => {
+      permissions.push(params);
+      return { outcome: { outcome: "selected", optionId: "allow_once" } };
+    });
+  try {
+    h.faux.setResponses([
+      fauxAssistantMessage([fauxToolCall("fs", { action: "write", path: "notes.md", content: "hello" })], { stopReason: "toolUse" }),
+      fauxAssistantMessage("wrote it"),
+    ]);
+    await cli.connectWith(h.app, async (ctx) => {
+      await ctx.request("initialize", initializeParams);
+      const created = await ctx.request("session/new", { cwd: h.workspaceDir, mcpServers: [] });
+      const result = await ctx.request("session/prompt", { sessionId: created.sessionId, prompt: [{ type: "text", text: "write it" }] });
+      assert.equal(result.stopReason, "end_turn");
+    });
+    assert.equal(permissions.length, 1);
+    assert.equal(permissions[0]?.toolCall.title, "Write `notes.md`");
+    assert.equal(permissions[0]?.toolCall.kind, "edit");
+    assert.deepEqual(
+      updates.flatMap((u) => (u.update.sessionUpdate === "tool_call" ? [u.update.title] : [])),
+      ["Write `notes.md`"],
+    );
+  } finally {
+    h.close();
+  }
 });
