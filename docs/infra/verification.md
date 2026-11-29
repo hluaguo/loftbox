@@ -14,7 +14,7 @@ Runs `lint --only go`, `lint --only web`, the lint rule self-tests, `go test -p 
 
 ## `loftdev check host`
 
-Run against a running dev VM or a deployment, with `--real` to include the assertions that need a live provider. It covers what unit tests cannot: isolation between two tenants, header stripping, the origin boundary, guest egress refusals, guest loopback, agent turns through `/acp/ws`, agent policy and egress identities, the per-slot user boundary (each bound slot's unit reports its own user, and one slot's user, another slot's user and the shared `microvm` user read that slot's `loftd.key` as their identities allow), budgets, admission and suspend, slot queueing and data survival, and computer use through a stock Cua client.
+Run against a running dev VM or a deployment, with `--real` to include the assertions that need a live provider. It covers what unit tests cannot: isolation between two tenants, header stripping, the origin boundary, guest egress refusals, guest loopback, agent turns through `/acp/ws`, agent policy and egress identities, the per-slot user boundary (each bound slot's unit reports its own user, and one slot's user, another slot's user and the shared `microvm` user read that slot's `loftd.key` as their identities allow), budgets, admission and suspend, slot queueing and data survival, computer use through a stock Cua client, and the desktop viewer's RFB handshake through `/desktop/ws` on the real Xvnc (which speaks 3.3, not 3.8).
 
 It lives in `cmd/loftdev/check_host.go` and nothing automates it, so it is the part of verification most likely to rot.
 

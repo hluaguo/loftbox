@@ -132,6 +132,10 @@ func (h *hostCheck) run(ctx context.Context) error {
 	if err := h.checkComputerUse(ctx); err != nil {
 		return err
 	}
+	h.env.step("check host: desktop viewer handshake through the workspace origin")
+	if err := h.checkDesktopViewer(ctx, h.alice); err != nil {
+		return err
+	}
 	h.env.step("check host: capacity=1 slot queueing and data survival")
 	return h.checkSlotsQueueAndPersistence(ctx)
 }
@@ -1992,6 +1996,95 @@ func wsReadJSON(ctx context.Context, ws *websocket.Conn, dst any) error {
 		return err
 	}
 	return json.Unmarshal(raw, dst)
+}
+
+func (h *hostCheck) checkDesktopViewer(ctx context.Context, s *devSession) error {
+	vctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	defer cancel()
+	ws, _, err := websocket.Dial(vctx, devWSURL+"/desktop/ws", &websocket.DialOptions{HTTPClient: s.wsClient})
+	if err != nil {
+		return fmt.Errorf("dial /desktop/ws: %w", err)
+	}
+	defer ws.Close(websocket.StatusNormalClosure, "")
+	reader := &rfbReader{ctx: vctx, ws: ws}
+	raw, err := reader.bytes(12)
+	if err != nil {
+		return fmt.Errorf("server version: %w", err)
+	}
+	if !bytes.HasPrefix(raw, []byte("RFB 003.")) || raw[11] != '\n' {
+		return fmt.Errorf("server version %q", raw)
+	}
+	version := string(raw[8:11])
+	if version != "003" && version != "007" && version != "008" {
+		return fmt.Errorf("server version %q is not one the viewer filter speaks", raw)
+	}
+	if err := ws.Write(vctx, websocket.MessageBinary, raw); err != nil {
+		return fmt.Errorf("client version: %w", err)
+	}
+	if version == "003" {
+		offered, err := reader.bytes(4)
+		if err != nil {
+			return fmt.Errorf("security type: %w", err)
+		}
+		if binary.BigEndian.Uint32(offered) != 1 {
+			return fmt.Errorf("security types %v: only None runs over the guest socket", offered)
+		}
+	} else {
+		count, err := reader.bytes(1)
+		if err != nil {
+			return fmt.Errorf("security types: %w", err)
+		}
+		types, err := reader.bytes(int(count[0]))
+		if err != nil {
+			return fmt.Errorf("security types: %w", err)
+		}
+		if !slices.Contains(types, byte(1)) {
+			return fmt.Errorf("security types %v: only None runs over the guest socket", types)
+		}
+	}
+	if err := ws.Write(vctx, websocket.MessageBinary, []byte{1}); err != nil {
+		return fmt.Errorf("security choice: %w", err)
+	}
+	if version == "008" {
+		result, err := reader.bytes(4)
+		if err != nil {
+			return fmt.Errorf("security result: %w", err)
+		}
+		if binary.BigEndian.Uint32(result) != 0 {
+			return fmt.Errorf("security result %v", result)
+		}
+	}
+	if err := ws.Write(vctx, websocket.MessageBinary, []byte{1}); err != nil {
+		return fmt.Errorf("client init: %w", err)
+	}
+	init, err := reader.bytes(24)
+	if err != nil {
+		return fmt.Errorf("server init: %w", err)
+	}
+	width, height := binary.BigEndian.Uint16(init[0:2]), binary.BigEndian.Uint16(init[2:4])
+	if width == 0 || height == 0 {
+		return fmt.Errorf("server init %dx%d", width, height)
+	}
+	return nil
+}
+
+type rfbReader struct {
+	ctx  context.Context
+	ws   *websocket.Conn
+	left []byte
+}
+
+func (r *rfbReader) bytes(n int) ([]byte, error) {
+	for len(r.left) < n {
+		_, message, err := r.ws.Read(r.ctx)
+		if err != nil {
+			return nil, err
+		}
+		r.left = append(r.left, message...)
+	}
+	out := r.left[:n]
+	r.left = r.left[n:]
+	return out, nil
 }
 
 func (s *devSession) termExec(ctx context.Context, script string) (string, int, error) {
