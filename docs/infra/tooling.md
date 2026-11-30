@@ -6,14 +6,14 @@
 
 | Command | Does |
 |---|---|
-| `lint [--only go\|web]` | `loftbox-vet`, `loft-oxlint`, typecheck of `agent/`, the four web apps and `web/e2e`; `--only go` is vet only, `--only web` is oxlint and typechecks ([lint.md](lint.md)) |
+| `lint [--only go\|web]` | `loftbox-vet`, `loft-oxlint`, typecheck of `agent/`, `claude/`, the four web apps and `web/e2e`; `--only go` is vet only, `--only web` is oxlint and typechecks ([lint.md](lint.md)) |
 | `check [--local] [--fast] [host [-real]]` | Everything in [verification.md](verification.md); `--local` runs all native tests and smokes without invoking Nix; `--fast` stops after app tests and builds only `.#loftbox-vet` when Nix is present, unless `--local` is also passed |
 | `smoke all` | all offline smoke suites (gateway, DeepSeek fixture, OIDC, packaged agents), without provider credentials |
 | `smoke gateway` | streamed tool-result conversations and cached follow-ups on all three gateway formats |
 | `smoke deepseek [--stub]` | gateway, pi-ai, ACP approval and file write, persisted session replay, follow-up and usage reconciliation; five small, billed DeepSeek Flash requests from `.dev.env`, or the same chain on a local fixture with `--stub`; legacy `smoke [--stub]` aliases this command |
 | `smoke oidc` | local signed OIDC discovery and sign-in round trips for all four presets, no external client secrets |
 | `smoke agents [--list-models] [--claude-model id] [--codex-model id]` | opt-in build and actual stdio ACP launch of the pinned Claude Code and Codex profiles, sign-in readiness and text-only fixture prompts (Codex defaults to GPT-6.2 Sol); `--list-models` lists matching priced ids without building the agents; no provider accounts or paid requests |
-| `test <go package\|app>...` | run `go test -p 1` for a Go package, or `pnpm test` for `agent`, `portal`, `admin`, `workspace` or `desktop`; each target prints its own timing |
+| `test <go package\|app>...` | run `go test -p 1` for a Go package, or `pnpm test` for `agent`, `claude`, `portal`, `admin`, `workspace` or `desktop`; each target prints its own timing |
 | `e2e [Playwright options]` | build the four web apps and local fixture binaries, then run headless Playwright; filter with `--project=portal\|admin\|workspace\|desktop`, `--grep` or a test filename |
 | `gen prices -from <pi-ai dir> [-check]` | regenerate `gateway/prices.json`, or verify it matches the pinned pi-ai |
 | `stub-provider [-listen address] [-text-only]` | serve the local model fixture; text-only mode never requests tools |
@@ -37,7 +37,7 @@ Operator commands are documented in [deploy.md](deploy.md). Set `LOFTBOX_NIX` to
 - `LOFTDEV_NIX` wraps every `nix` call, e.g. `LOFTDEV_NIX="podman exec -w /src <container> nix"` when Nix runs in a container.
 - Only live `loftdev smoke deepseek` (or the legacy bare `smoke`) reads `DEEPSEEK_API_KEY` from the repository-root `.dev.env`. Offline suites never need it. The ignored file accepts `KEY=value` assignments, optional single or double quotes, comments and an optional `export` prefix. It is parsed as data, never sourced, and the key is not exported to the agent process. Keep the file mode 0600.
 - Model smoke runs use private temporary directories outside the checkout, normally under the user's `loftdev` cache. The gateway and stubs run in-process on ephemeral loopback ports, with a fresh database and virtual key per run. Their client homes, databases, credentials and listeners are cleaned up on completion; no running dev VM is touched.
-- `loftdev lint`, `check`, `test`, `e2e` and `web` run `pnpm install --frozen-lockfile` once per workspace they use. The install roots are `agent/`, `lint/oxlint/`, `web/` and the independent `web/e2e/` test workspace.
+- `loftdev lint`, `check`, `test`, `e2e` and `web` run `pnpm install --frozen-lockfile` once per workspace they use. The install roots are `agent/`, `claude/`, `lint/oxlint/`, `web/` and the independent `web/e2e/` test workspace.
 - `LOFTBOX_CHROMIUM` selects the Chromium executable (path or command). Outside the dev shell, `loftdev e2e` looks for an installed Chromium or Google Chrome, falling back to Playwright's installed Chromium.
 - `loftdev lint` runs `loftbox-vet` with `GOMEMLIMIT=2GiB` and batches of 64 packages; set `LOFTDEV_VET_MEMLIMIT` (for example `512MiB`, or `off`) and `LOFTDEV_VET_BATCH` to change them. The limit is soft: see the memory section in [devex.md](devex.md).
 - Typechecks run `tsc --incremental` with their build info in `.lab/tsc/`, so an unchanged package costs about 1.1 s instead of 3–5 s. Delete the directory to start over.
@@ -48,7 +48,7 @@ Operator commands are documented in [deploy.md](deploy.md). Set `LOFTBOX_NIX` to
 
 ## Targeted tests
 
-`loftdev test` takes one or more targets. A Go target accepts a package path with or without `./` or `loftbox/`, so `gateway`, `./gateway` and `loftbox/gateway` are the same package. An app target is `agent`, `portal`, `admin`, `workspace` or `desktop` (or its `web/` path). Every target runs alone with `go test -p 1` or `pnpm test`, and prints `== <target>` plus its duration and a total.
+`loftdev test` takes one or more targets. A Go target accepts a package path with or without `./` or `loftbox/`, so `gateway`, `./gateway` and `loftbox/gateway` are the same package. An app target is `agent`, `claude`, `portal`, `admin`, `workspace` or `desktop` (or its `web/` path). Every target runs alone with `go test -p 1` or `pnpm test`, and prints `== <target>` plus its duration and a total.
 
 ```bash
 loftdev test ./gateway internal/shared/addr
@@ -58,7 +58,7 @@ loftdev e2e --project=workspace --grep "permission|approval"
 
 ## Web apps
 
-`loftdev lint` typechecks `agent/`, `web/portal`, `web/admin`, `web/workspace`, `web/desktop` and `web/e2e`. `loftdev check` also runs each app's Vitest tests and the Playwright suite. For a UI change, `loftdev web` serves one app from its Vite dev server with hot reload and proxies its backend paths to the running dev host VM, so a change costs no Nix build and no VM reboot:
+`loftdev lint` typechecks `agent/`, `claude/`, `web/portal`, `web/admin`, `web/workspace`, `web/desktop` and `web/e2e`. `loftdev check` also runs each app's Vitest tests and the Playwright suite. For a UI change, `loftdev web` serves one app from its Vite dev server with hot reload and proxies its backend paths to the running dev host VM, so a change costs no Nix build and no VM reboot:
 
 ```bash
 loftdev up             # once, if the dev VM is not already running

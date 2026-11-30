@@ -4,11 +4,12 @@ An admin can let a tenant run an agent such as Claude Code or Codex on the user'
 
 ## What the providers permit
 
-Read on 28 Nov 2026. Recheck these pages before changing UI copy or adding a provider.
+OpenAI and Google read on 28 Nov 2026, Anthropic on 1 Dec 2026. Recheck these pages before changing UI copy or adding a provider.
 
 | Provider | Source | What it says | Consequence for Loftbox |
 |---|---|---|---|
-| Anthropic | `code.claude.com/docs/en/legal-and-compliance`, "Can customers offer Claude Code in their products?" | Running Claude Code in hosted sandboxes or agent infrastructure is allowed, and does not prevent "an end user from signing in to the unmodified Claude Code binary with their own Claude subscription, including where a platform hosts Claude Code". Each end user authenticates as themselves. Third parties may not offer Claude.ai login in their own apps, and "may not collect, store, or intermediate Claude.ai credentials or session tokens — sign-in to a Claude account must complete through Anthropic's own flow." The binary must not be modified. | Run the published `claude` binary with no wrapper flags, let `claude auth login` run Anthropic's own flow, and never read, copy or inject the token. |
+| Anthropic | `code.claude.com/docs/en/legal-and-compliance`, "Can customers offer Claude Code in their products?" | Running Claude Code in hosted sandboxes or agent infrastructure is allowed, and does not prevent "an end user from signing in to the unmodified Claude Code binary with their own Claude subscription, including where a platform hosts Claude Code". Each end user authenticates as themselves. Third parties may not offer Claude.ai login in their own apps, and "may not collect, store, or intermediate Claude.ai credentials or session tokens — sign-in to a Claude account must complete through Anthropic's own flow." The binary must not be modified, and no authentication method built into it may be removed, disabled or restricted. Customers "may not pay for, resell, or intermediate Claude usage on their end users' behalf". | Run the published, unmodified `claude` binary, let `claude auth login` run Anthropic's own flow, offer both of its methods, and never read, copy or inject the token. Who may pay for `gateway` usage is for the operator to settle with Anthropic. |
+| Anthropic | The same page, "Authentication and credential use", and `code.claude.com/docs/en/agent-sdk/overview` | Developers of products, "including those using the Agent SDK", "should use API key authentication". "Unless previously approved, Anthropic does not allow third party developers to offer claude.ai login or rate limits for their products, including agents built on the Claude Agent SDK." | **Open question.** `loft-claude` uses the Agent SDK to run the unmodified binary, as the `claude-agent-acp` adapter before it did, and which of the two statements governs `user` sign-in is not settled. Get Anthropic's answer before offering `user` sign-in for Claude to anyone outside your own organization. |
 | Anthropic | Consumer Terms of Service | Login credentials may not be shared; Pro and Max limits assume ordinary individual use. | One account per user, never shared across tenants. |
 | OpenAI | `developers.openai.com/siwc`, "Sign in with ChatGPT", including "Self-hosted VMs" | Open-source clients can use a user's ChatGPT plan through Codex; usage draws from the user's own limits. A paid or remotely hosted app completes OpenAI's interest form. | Self-hosted Loftbox is in scope; a paid hosted deployment needs OpenAI's agreement first. |
 | OpenAI | Terms of Use | Account credentials may not be shared or made available to anyone else; rate limits may not be circumvented. | Same rule as Anthropic. |
@@ -17,7 +18,7 @@ Read on 28 Nov 2026. Recheck these pages before changing UI copy or adding a pro
 Two rules follow, and neither is an admin setting:
 
 - **One account per user.** A subscription signed in inside one tenant's VM belongs to that user. Loftbox has no way to copy a credential between tenants, and no admin surface offers one.
-- **The provider's own client, unmodified.** A user-sign-in profile runs the published binary and the provider's own login command. Supported configuration (an environment variable that turns off the auto-updater, which can't work on a read-only Nix store) is fine. A wrapper that adds flags or hides the client's identity is not.
+- **The provider's own client, unmodified.** A user-sign-in profile runs the published binary and the provider's own login command. Supported configuration (an environment variable that turns off the auto-updater, which can't work on a read-only Nix store) is fine. The options Anthropic's Agent SDK passes to its own binary are part of that client. A wrapper that adds flags or hides the client's identity is not.
 
 ## Guarantees
 
@@ -35,12 +36,14 @@ An agent has one package and two environments. `env` applies when the admin puts
 
 | Agent | `env` (gateway) | `userEnv` (user) |
 |---|---|---|
-| Claude Code (`examples/agents/claude.nix`) | `ANTHROPIC_BASE_URL`/`ANTHROPIC_API_KEY` from the gateway, a wrapped `claude` with `--disallowedTools WebSearch,WebFetch` so P10 holds, telemetry off | `CLAUDE_CODE_EXECUTABLE` is `pkgs.claude-code` itself, unwrapped; `DISABLE_AUTOUPDATER=1` only |
+| Claude Code (`examples/agents/claude.nix`) | `ANTHROPIC_BASE_URL`/`ANTHROPIC_API_KEY` from the gateway, telemetry off; `loft-claude` turns `WebSearch` and `WebFetch` off so P10 holds | `DISABLE_AUTOUPDATER=1` only |
 | Codex (`examples/agents/codex.nix`) | a `loftbox` model provider pointing at the gateway, `NO_BROWSER=1`, web search off | no `NO_BROWSER` (it hides the ChatGPT methods), the default OpenAI provider, `cli_auth_credentials_store = "file"` so `auth.json` lands in the vault, updates off |
+
+In both modes `loft-claude` starts `pkgs.claude-code` itself, unwrapped.
 
 Both Codex sign-in modes use the same published CLI and companion binaries, pinned by the optional profile in `nix/packages/codex-cli.nix`. CLI 0.172.0 supports GPT-6.2 without changing the pinned ACP adapter or Loftbox's gateway tool policy.
 
-`NO_BROWSER` matters in both directions: `codex-acp` hides `chat-gpt` when it is set, and `claude-agent-acp` treats it, `SSH_*` and `CLAUDE_CODE_REMOTE` as a remote session and switches to `/login` inside the TUI.
+`codex-acp` hides `chat-gpt` when `NO_BROWSER` is set. `loft-claude` ignores it.
 
 ## Sign-in
 
@@ -48,7 +51,7 @@ ACP defines how a client signs an agent in: `initialize` returns `authMethods`, 
 
 ### Terminal methods (Claude Code)
 
-`claude-agent-acp` (0.36.1 in nixpkgs, and 0.100.3 on npm) offers `claude-ai-login` with `type: "terminal"` and `args: ["--cli", "auth", "login", "--claudeai"]`, which ACP defines as "run the agent's own command with these arguments in a terminal, then reconnect". The CLI writes `~/.claude/.credentials.json`, so the terminal has to run as the agent's user with the agent's `HOME`, not as `loft` in the workspace terminal:
+`loft-claude` offers `subscription-login` and `console-login` with `type: "terminal"` and `args: ["--cli", "auth", "login", "--claudeai"]` or `"--console"`, which ACP defines as "run the agent's own command with these arguments in a terminal, then reconnect". The CLI writes `~/.claude/.credentials.json`, so the terminal has to run as the agent's user with the agent's `HOME`, not as `loft` in the workspace terminal:
 
 - The guest module declares `loft-auth-<name>.socket` on `/run/loft/auth/<name>.sock` (owner `loftd`, mode 0600, `Accept=yes`) and `loft-auth-<name>@.service`, which runs as `agent-<name>` with the agent's environment file and sandbox, and `ExecStart = loftd pty -exec <agent command>`.
 - `loftd` serves `GET /auth/<agent>/terminal?method=<id>`. It looks the method up in the agent's own `authMethods` (the browser names a method, never arguments), dials the auth socket, sends one exec frame with that method's `args` and `env`, and then bridges the PTY like `/terminal/ws`.

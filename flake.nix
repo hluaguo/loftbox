@@ -177,6 +177,8 @@
                     ./agent/src
                     ./agent/test
                     ./agent/e2e
+                    ./claude/src
+                    ./claude/test
                   ]
                   ++ pkgs.lib.optional (builtins.pathExists ./web) ./web
                 );

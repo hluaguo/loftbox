@@ -48,7 +48,7 @@ All offline smoke suites run without a VM or provider credentials:
 .lab/bin/loftdev smoke agents --list-models
 ```
 
-Run individual suites with `smoke gateway`, `smoke deepseek --stub`, `smoke oidc` or `smoke agents`. The last builds the packaged Claude Code and Codex adapters. The ordinary `loftdev check` includes the gateway and DeepSeek fixture checks and OIDC tests; the optional packaged-agent check is explicit.
+Run individual suites with `smoke gateway`, `smoke deepseek --stub`, `smoke oidc` or `smoke agents`. The last builds the packaged Claude Code and Codex agents. The ordinary `loftdev check` includes the gateway and DeepSeek fixture checks and OIDC tests; the optional packaged-agent check is explicit.
 
 To test a real model without booting a VM, put your key in the ignored `.dev.env` file at the repository root:
 

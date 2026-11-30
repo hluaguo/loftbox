@@ -81,11 +81,11 @@ The gateway is headless: its inference listener serves the provider API paths on
 |---|---|
 | Host services | Go, one static binary `loftbox` (portal, gateway, egress proxy, secrets) |
 | Guest services | Go, a separate static binary `loftd`, so the guest image carries no host or gateway code |
-| Agents | Any agent speaking [ACP](https://agentclientprotocol.com) v1 over stdio. The default, `loft-agent`, is TypeScript on Node 24, built on [`@earendil-works/pi-ai`](https://www.npmjs.com/package/@earendil-works/pi-ai) for every provider wire format and `@agentclientprotocol/sdk` for ACP. |
+| Agents | Any agent speaking [ACP](https://agentclientprotocol.com) v1 over stdio. The default, `loft-agent`, is TypeScript on Node 24, built on [`@earendil-works/pi-ai`](https://www.npmjs.com/package/@earendil-works/pi-ai) for every provider wire format and `@agentclientprotocol/sdk` for ACP. The optional `loft-claude` is TypeScript on Anthropic's Claude Agent SDK. |
 | Gateway | Go, first-party pass-through proxy (`gateway/`) linked into `loftbox` |
 | Web UIs | SolidJS 2, [UI SDK](https://ui-sdk.dev/docs) (`@ui-sdk/solid`) for behaviour and accessibility, Tailwind CSS styled only through the Loftbox design system in `web/shared`, TypeScript. Each app is a Vite single-page app built in its own Nix derivation and embedded with `go:embed` in `loftbox` or `loftd`: `web/portal` and `web/admin` in `loftbox`, `web/workspace` and `web/desktop` in `loftd`; Go binaries embed only the apps they serve. |
 | Web tests | Vitest with happy-dom for `web/workspace`, `web/portal`, `web/admin` and `web/desktop`; headless Playwright in `web/e2e` over the production apps and isolated local Go service fixtures. The full `loftdev check` runs both (§13.1, §14). |
-| Build | Nix flake: `buildGoModule`, pnpm 12 with fixed-output deps for `agent/`, `web/` and `lint/oxlint`, NixOS modules for host and guest |
+| Build | Nix flake: `buildGoModule`, pnpm 12 with fixed-output deps for `agent/`, `claude/`, `web/` and `lint/oxlint`, NixOS modules for host and guest |
 | Storage | SQLite (`modernc.org/sqlite` in Go, `node:sqlite` in the agent) |
 | Lint | `loftbox-vet` (Go) and `loft-oxlint` (web and agent), run before every test and build (§13) |
 
@@ -106,7 +106,7 @@ Provider wire formats are pi-ai's job: Loftbox writes no provider adapters, and 
 | `loftdev e2e [Playwright options]` | Headless browser tests of the portal, admin, workspace and desktop apps, with no VM or provider credentials (§14) |
 | `loftdev smoke deepseek [--stub]` | gateway, pi-ai and ACP session smoke with DeepSeek Flash, using the repository-root `.dev.env` for live requests or a local fixture with `--stub` (§14) |
 | `loftdev smoke gateway` / `smoke all` | all three gateway formats, or all offline smoke suites including packaged agents (§14) |
-| `loftdev smoke oidc` / `smoke agents` | signed local OIDC round trips across all presets, or actual packaged Claude Code and Codex ACP sign-in readiness and gateway prompts with a text-only fixture (Codex defaults to GPT-6.2 Sol); `smoke agents --list-models` lists matching priced catalog ids (§14) |
+| `loftdev smoke oidc` / `smoke agents` | signed local OIDC round trips across all presets, or actual packaged Claude Code and Codex sign-in readiness and gateway prompts with a text-only fixture (Codex defaults to GPT-6.2 Sol); `smoke agents --list-models` lists matching priced catalog ids (§14) |
 | `loftdev up` / `down` / `status` / `ssh <cmd>` | dev host VM lifecycle. `up` and `status` name the portal and workspace URLs, say how to sign in (`admin`, `alice`, `bob`, `carol` @ `loftbox.test`, password `loftbox`) and which `microvm@slot-*` slots are running, and print the `/etc/hosts` lines for the two origins when the host cannot resolve them. |
 | `loftdev web <app>` | Vite dev server for one `web/` app on its real hostname at port 5173, with the backend paths proxied to the dev host VM |
 | `loftdev stub-provider` | standalone server for the shared local model fixture; the dev VM and gateway smoke share `cmd/loftdev/stub-models.json`. The dev configuration also supplies Dex demo accounts. |
@@ -426,7 +426,7 @@ Existing tasks appear immediately; discovery refreshes the same task list in the
 | `gateway` (default) | the gateway, with the base URL and key from the agent's environment | gateway budgets, request log and hosted-tool policy apply | the tenant's gateway key only |
 | `user` | the provider directly, through the egress proxy, with the user's own subscription (Claude Pro or Max, ChatGPT) | none from Loftbox: usage counts against the user's subscription, and hosted tools follow the provider's rules | the user's credential, kept in the agent's `HOME` on the tenant volume and deleted with the tenant |
 
-An agent on `gateway` sign-in should have provider-hosted tools off unless the admin allows them on the tenant's key; otherwise the gateway refuses its requests and the user sees the `400`. Auto-update is off in every profile, since the package is pinned in Nix, and telemetry is off on `gateway` sign-in. On `user` sign-in the profiles run the provider's published client with nothing added except the auto-update switch, as Anthropic's terms for hosted Claude Code require. Profiles for Claude Code (`@agentclientprotocol/claude-agent-acp`, unfree) and Codex (`@agentclientprotocol/codex-acp`) live in `examples/agents/` and set `signInHosts` for their providers. The Codex profile pins the published upstream CLI 0.172.0 and its companion binaries by hash in `nix/packages/codex-cli.nix` so GPT-6.2 works without changing the flake-wide nixpkgs pin. `docs/architecture/byo-subscription.md` is the design for `user` sign-in: what Anthropic and OpenAI permit, terminal and URL sign-in as the agent's own user, and an encrypted `HOME` whose key only the user's browser holds. Its build order says which parts exist.
+An agent on `gateway` sign-in should have provider-hosted tools off unless the admin allows them on the tenant's key; otherwise the gateway refuses its requests and the user sees the `400`. Auto-update is off in every profile, since the package is pinned in Nix, and telemetry is off on `gateway` sign-in. On `user` sign-in the profiles run the provider's published, unmodified client and its own login command, and Loftbox adds only the auto-update switch to its environment. Profiles for Claude Code (`loft-claude` below, unfree because of Anthropic's SDK and binary) and Codex (`@agentclientprotocol/codex-acp`) live in `examples/agents/` and set `signInHosts` for their providers. The Codex profile pins the published upstream CLI 0.172.0 and its companion binaries by hash in `nix/packages/codex-cli.nix` so GPT-6.2 works without changing the flake-wide nixpkgs pin. `docs/architecture/byo-subscription.md` is the design for `user` sign-in: what Anthropic and OpenAI permit, terminal and URL sign-in as the agent's own user, and an encrypted `HOME` whose key only the user's browser holds. Its build order says which parts exist.
 
 #### `loft-agent`
 
@@ -441,6 +441,21 @@ The default agent: TypeScript on Node 24, built from `agent/` with pnpm and pinn
 | Approval | A `mode` config option: `ask` (default; `shell`, `fs` writes and `computer_*` input go through `session/request_permission`) or `auto`. *Always allow* lasts for the task and covers the same shell command, saving files with `fs`, deleting the same `fs` path, or the same MCP tool; *always deny* covers the whole shell, all `fs` writes, all `fs` deletes or the same MCP tool. The takeover lock (§7.3) applies in both. |
 | Storage | `node:sqlite` at `$HOME/agent.db`: sessions, messages (stored as pi-ai messages, so they replay to any model), tool calls. It advertises `loadSession`. Files stay in the workspace. |
 | Usage | `usage_update` reports the tokens now in context against the window, which is what the UI's memory warning shows, and the session's cumulative cost from pi-ai. The gateway's metering is what counts against the budget. |
+
+#### `loft-claude`
+
+The Claude Code agent, optional and off unless the operator imports `examples/agents/claude.nix`. TypeScript on Node 24 in `claude/`: it drives the pinned `claude` binary through `@anthropic-ai/claude-agent-sdk` and speaks ACP on stdio to `loftd`, like every other agent. The build fails unless the SDK's `claudeCodeVersion` is the version of the packaged binary. How it uses the SDK follows T3 Code's Claude adapter (MIT).
+
+| Part | Implementation |
+|---|---|
+| Process | One long-lived SDK query, and so one `claude` process group, per open task. It starts with the task, is released after two idle minutes with no background work, and starts again from the saved conversation on the next prompt. A conversation Claude Code no longer has starts over instead of failing. Closing a process kills everything it started. |
+| Models | On `gateway` sign-in, the `anthropic-messages` entries of `LOFT_MODELS_FILE` under the admin's names; with none, the task cannot start and says so. On `user` sign-in, the models the account reports. The model can change during a task. |
+| Tools | Claude Code's own, minus `AskUserQuestion`, and on `gateway` sign-in minus `WebSearch` and `WebFetch` (P10). MCP servers from `session/new` are registered after start, so their settings never appear in process arguments; one that cannot start shows a failed *Connect to \<name\>* step on the next prompt. |
+| Approval | A `mode` config option: ask before actions (default), accept file edits, plan first, run automatically, and, when the account's model supports it, let Claude decide. *Always allow* applies Claude Code's suggested rules for the task only and never writes a settings file. Approving a plan returns to asking before actions. |
+| Stop | Interrupts the reply, then releases the process, so background commands stop too. A process that ignores the interrupt is closed after ten seconds. |
+| Failures | A provider or gateway refusal ends the turn with its own text; a missing or expired `user` sign-in asks to sign in again. |
+| Storage | Claude Code's own transcripts in the agent's `HOME`. It advertises `loadSession` and `session/list` for the workspace folder. |
+| Usage | `usage_update` reports context use, and on `gateway` sign-in Claude Code's own cost estimate. The gateway's metering is what counts against the budget. |
 
 ### 7.5 Workspace UI
 
@@ -584,7 +599,7 @@ nix/modules/host/       services.loftbox options and host wiring
 nix/modules/guest/      guest image
 nix/modules/targets/    common, ssh and dev-vm profiles, disko layout
 nix/modules/*.nix       agent, connector and slot definitions shared by host and guest
-nix/packages/           packages the flake builds and the pinned Codex CLI
+nix/packages/           packages the flake builds, loft-claude and the pinned Codex CLI
 cmd/loftbox/            host services and operator deployment commands
 cmd/loftd/              guest binary
 cmd/loftdev/            local development tooling and the dev host's fixtures
@@ -593,6 +608,7 @@ internal/guest/         loftd (embeds the workspace app and the desktop viewer; 
 internal/shared/        addr, browsertest, clock, confined, httpx, metrics, reporoot, secret, sessionarchive, tenant
 gateway/                headless pass-through proxy, governance, prices.json (generated from pi-ai)
 agent/                  loft-agent (TypeScript on pi-ai; ACP over stdio)
+claude/                 loft-claude (TypeScript on the Claude Agent SDK; ACP over stdio)
 web/                    shared (design system, API clients), the workspace, portal, admin and desktop apps, and e2e (Playwright)
 lint/                   loftbox-vet, loft-oxlint, exemptions.json
 examples/               dev, google and entra hosts; agents/ (Claude Code and Codex profiles)
@@ -626,14 +642,14 @@ A `multichecker` with the stock `go vet` passes, staticcheck (with ST1000 and ST
 
 ### 13.3 `loft-oxlint`
 
-Oxlint with the `correctness` and `suspicious` categories as errors, run on `web/` and `agent/`, with `eslint-plugin-solid`, `@interfere/landmines` and the `loftbox-guard` plugin.
+Oxlint with the `correctness` and `suspicious` categories as errors, run on `web/`, `agent/` and `claude/`, with `eslint-plugin-solid`, `@interfere/landmines` and the `loftbox-guard` plugin.
 
 | Scope | Rules |
 |---|---|
 | everywhere | `no-comments`, `no-cross-boundary-import`, and the test-hygiene rules (no fixed sleeps, silent catches, conditional expects or test doubles) |
 | `web/` | Solid reactivity rules, `no-raw-effect`, `no-direct-fetch-in-ui`, `no-unsafe-dom-html`, `no-raw-colors` (raw hex and CSS colour functions in TypeScript and JSX outside `web/shared/src/theme`; Tailwind's default palette is removed by the theme itself), `no-static-file-input-value` (an interactive UI SDK file picker must not have a permanently empty controlled selection) |
 | `web/workspace/src/` | `no-raw-workspace-storage` (browser storage only through the tenant-scoped `state/storage.ts` module) |
-| `agent/` | `no-unconfined-fs` (`node:fs` only through `agent/src/confined`), `no-child-process` (outside `agent/src/tools/shell`), `no-provider-literal` (pi-ai models built only from `LOFT_MODELS_FILE`, pi-ai's model data read only by `catalog.ts`, with no hardcoded base URLs, keys or model ids), `no-unbounded-fetch` (network calls carry an `AbortSignal` timeout) |
+| `agent/`, `claude/` | `no-unconfined-fs` (`node:fs` only through `src/confined`), `no-child-process` (outside `agent/src/tools/shell` and `claude/src/process.ts`), `no-provider-literal` (pi-ai models built only from `LOFT_MODELS_FILE`, pi-ai's model data read only by `catalog.ts`, with no hardcoded base URLs, keys or model ids), `no-unbounded-fetch` (network calls carry an `AbortSignal` timeout) |
 
 ### 13.4 Exemptions
 
@@ -653,10 +669,10 @@ The smoke suites exercise the gateway and the agents without a VM. Each run star
 | `smoke deepseek --stub` | tool calls, an approved file write, session replay, and token and cost reconciliation between pi-ai, the agent and the request log | scripted DeepSeek fixture |
 | `smoke deepseek` | the same chain on a real model, under a $0.01 test budget; opt-in | real, billed, `DEEPSEEK_API_KEY` from the ignored `.dev.env` |
 | `smoke oidc` | sign-in, admission, roles and provisioning on all four presets | signed local identity fixtures |
-| `smoke agents` | the packaged Claude Code and Codex adapters: sign-in methods, and one metered text prompt each | text-only stub |
+| `smoke agents` | the packaged Claude Code and Codex agents: sign-in methods, and one metered text prompt each | text-only stub |
 | `smoke all` | every offline suite above | none |
 
-`loftdev check` runs the gateway and DeepSeek fixture suites, and the OIDC tests as part of `go test`. `smoke agents` builds the optional unfree Claude package, so it is never part of `check`. None of them performs a real subscription sign-in or boots a guest. `loftdev smoke` and `loftdev smoke --stub` are aliases for the two DeepSeek commands. Details, model ids and limits are in [Verification](docs/infra/verification.md).
+`loftdev check` runs the gateway and DeepSeek fixture suites, and the OIDC tests as part of `go test`. `smoke agents` builds the optional unfree Claude packages, so it is never part of `check`. None of them performs a real subscription sign-in or boots a guest. `loftdev smoke` and `loftdev smoke --stub` are aliases for the two DeepSeek commands. Details, model ids and limits are in [Verification](docs/infra/verification.md).
 
 `loftdev check host` runs against a live host:
 

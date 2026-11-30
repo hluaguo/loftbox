@@ -53,7 +53,7 @@ const claude: AgentInfo = {
   ready: true,
   connected: true,
   needsSignIn: true,
-  authMethods: [{ id: "claude-ai-login", name: "Claude Subscription", type: "terminal", args: ["--cli", "auth", "login", "--claudeai"] }],
+  authMethods: [{ id: "subscription-login", name: "Claude Subscription", type: "terminal", args: ["--cli", "auth", "login", "--claudeai"] }],
 }
 
 function renderWith(sessions: AcpChannel, overrides: Partial<Loftd> = {}) {
@@ -77,7 +77,7 @@ test("terminal output loses escape sequences but keeps text and links", () => {
 
 test("sign-in methods hide gateway and API-key methods and the browser flow next to device code", () => {
   expect(signInMethods(codex).map((m) => m.id)).toEqual(["chat-gpt-device-code"])
-  expect(signInMethods(claude).map((m) => m.id)).toEqual(["claude-ai-login"])
+  expect(signInMethods(claude).map((m) => m.id)).toEqual(["subscription-login"])
   expect(signInMethods({ ...codex, authMethods: [{ id: "chat-gpt", name: "ChatGPT" }] }).map((m) => m.id)).toEqual(["chat-gpt"])
 })
 
@@ -173,7 +173,7 @@ test("a terminal method opens the sign-in terminal with one heading and no secon
   emit({ type: "agents", defaultAgent: "claude", agents: [claude] })
   await openSettings()
   fireEvent.click(await screen.findByRole("button", { name: "Claude Subscription" }))
-  await waitFor(() => expect(opened).toEqual(["/auth/claude/terminal?method=claude-ai-login"]))
+  await waitFor(() => expect(opened).toEqual(["/auth/claude/terminal?method=subscription-login"]))
 
   const row = screen.getByRole("region", { name: "Sign in to Claude Code" })
   expect(within(row).getAllByRole("heading")).toHaveLength(1)

@@ -10,7 +10,7 @@ const prefix = 'oxlint:'
 const exemptionsPath = 'lint/exemptions.json'
 
 function targets(root) {
-  const out = ['agent/src', 'agent/test', 'agent/e2e'].filter((d) => existsSync(join(root, d)))
+  const out = ['agent/src', 'agent/test', 'agent/e2e', 'claude/src', 'claude/test'].filter((d) => existsSync(join(root, d)))
   const web = join(root, 'web')
   if (existsSync(web)) {
     for (const app of readdirSync(web).toSorted()) {
@@ -70,7 +70,7 @@ function loadExemptions(root) {
 export function lint(root) {
   const absRoot = resolve(root)
   const dirs = targets(absRoot)
-  if (dirs.length === 0) throw new Error(`no agent/ or web/ sources under ${absRoot}`)
+  if (dirs.length === 0) throw new Error(`no agent/, claude/ or web/ sources under ${absRoot}`)
   const report = JSON.parse(runOxlint(absRoot, dirs))
   const exemptions = loadExemptions(absRoot)
   const known = knownRules()

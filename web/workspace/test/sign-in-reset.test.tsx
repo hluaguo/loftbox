@@ -32,7 +32,7 @@ const claude: AgentInfo = {
   ready: true,
   connected: false,
   vaultId: "v-claude",
-  authMethods: [{ id: "claude-ai-login", name: "Claude Subscription", type: "terminal", args: ["--cli", "auth", "login", "--claudeai"] }],
+  authMethods: [{ id: "subscription-login", name: "Claude Subscription", type: "terminal", args: ["--cli", "auth", "login", "--claudeai"] }],
 }
 
 const vaultMessages = (sent: ClientMessage[]) => sent.filter((message) => message.type.startsWith("vault."))

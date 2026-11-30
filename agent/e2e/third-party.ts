@@ -18,8 +18,10 @@ type Profile = {
   userEnv: Record<string, string>;
 };
 
+type Gateway = { model: GatewayModel; key: string; modelsFile: string };
+
 const specs = [
-  { name: "claude", api: "anthropic-messages", authId: "claude-login", terminal: true },
+  { name: "claude", api: "anthropic-messages", authId: "subscription-login", terminal: true },
   { name: "codex", api: "openai-responses", authId: "chat-gpt-device-code", terminal: false },
 ] as const;
 
@@ -50,7 +52,7 @@ function deadline() {
   return { cancellationSignal: AbortSignal.timeout(45_000), stopWaitingOnCancel: true };
 }
 
-export function profileEnvironment(profile: Profile, root: string, workspace: string, model?: GatewayModel, key = ""): NodeJS.ProcessEnv {
+export function profileEnvironment(profile: Profile, root: string, workspace: string, gateway?: Gateway): NodeJS.ProcessEnv {
   const home = path.join(root, "home");
   const isolated: NodeJS.ProcessEnv = {
     HOME: home,
@@ -65,12 +67,12 @@ export function profileEnvironment(profile: Profile, root: string, workspace: st
     TERM: "dumb",
     NO_BROWSER: "1",
   };
-  if (model === undefined) return { ...isolated, ...profile.userEnv };
+  if (gateway === undefined) return { ...isolated, ...profile.userEnv };
+  const { model, key, modelsFile } = gateway;
   const endpoint = new URL(model.baseUrl);
   expectSmoke(endpoint.protocol === "http:" && endpoint.hostname === "127.0.0.1" && endpoint.port !== "" && key !== "", "third-party smoke needs a loopback gateway and virtual key");
-  const gateway = endpoint.origin;
   const substitutions = {
-    LOFT_GATEWAY_URL: gateway,
+    LOFT_GATEWAY_URL: endpoint.origin,
     LOFT_GATEWAY_KEY: key,
     LOFT_DEFAULT_MODEL: model.id,
   };
@@ -78,18 +80,17 @@ export function profileEnvironment(profile: Profile, root: string, workspace: st
     name,
     Object.entries(substitutions).reduce((value, [variable, replacement]) => value.replaceAll("${" + variable + "}", replacement), template),
   ]));
-  return { ...isolated, ...substitutions, LOFT_WORKSPACE: workspace, ...env };
+  return { ...isolated, ...substitutions, LOFT_MODELS_FILE: modelsFile, LOFT_WORKSPACE: workspace, ...env };
 }
 
 async function withAgent(
   profile: Profile,
   root: string,
-  model: GatewayModel | undefined,
-  key: string,
+  gateway: Gateway | undefined,
   run: (ctx: ClientContext, workspace: string, updates: SessionNotification[]) => Promise<void>,
 ) {
   const workspace = path.join(root, "workspace");
-  const env = profileEnvironment(profile, root, workspace, model, key);
+  const env = profileEnvironment(profile, root, workspace, gateway);
   await Promise.all([workspace, env.HOME, env.CODEX_HOME, env.TMPDIR].map((dir) => {
     expectSmoke(dir, "missing isolated agent directory");
     return mkdir(dir, { recursive: true, mode: 0o700 });
@@ -123,7 +124,7 @@ async function withAgent(
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err);
     const diagnostic = message + (stderr === "" ? "" : "\n" + stderr);
-    const details = key === "" ? diagnostic : diagnostic.replaceAll(key, "[redacted]");
+    const details = gateway === undefined ? diagnostic : diagnostic.replaceAll(gateway.key, "[redacted]");
     throw new Error(profile.label + ": " + details, { cause: err });
   } finally {
     proc.stdin.end();
@@ -147,7 +148,7 @@ async function smokeAgents(profiles: Record<string, Profile>, models: GatewayMod
   for (const spec of specs) {
     const profile = profiles[spec.name];
     expectSmoke(profile, "missing packaged agent profile");
-    await withAgent(profile, path.join(dir, spec.name + "-user"), undefined, "", async (ctx) => {
+    await withAgent(profile, path.join(dir, spec.name + "-user"), undefined, async (ctx) => {
       const result = await handshake(ctx);
       expectSmoke(result.authMethods?.some((method) => method.id === spec.authId && (!spec.terminal || ("type" in method && method.type === "terminal"))),
         profile.label + ": expected user sign-in method was not advertised");
@@ -155,7 +156,7 @@ async function smokeAgents(profiles: Record<string, Profile>, models: GatewayMod
     process.stdout.write(profile.label + ": clean-home ACP initialize and user sign-in method ok\n");
     const model = models.find((entry) => entry.api === spec.api);
     expectSmoke(model, profile.label + ": missing compatible fixture model");
-    await withAgent(profile, path.join(dir, spec.name + "-gateway"), model, key, async (ctx, workspace, updates) => {
+    await withAgent(profile, path.join(dir, spec.name + "-gateway"), { model, key, modelsFile: path.join(dir, "models.json") }, async (ctx, workspace, updates) => {
       await handshake(ctx);
       const created = await ctx.request("session/new", { cwd: workspace, mcpServers: [] }, deadline());
       expectSmoke(created.sessionId, "ACP session/new did not return an id");

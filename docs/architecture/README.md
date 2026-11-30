@@ -25,6 +25,7 @@ Where each part of Loftbox lives, how the parts talk to each other, and the trap
 | `internal/shared` | addr, clock, confined, httpx, metrics, secret, sessionarchive, tenant; browsertest and reporoot for tests and tooling |
 | `gateway/` | headless pass-through proxy, budgets, `prices.json` (generated from pi-ai) |
 | `agent/` | `loft-agent`: the default ACP agent, Node 24 type stripping, no build step, `tsc` for typecheck only |
+| `claude/` | `loft-claude`: Claude Code through Anthropic's Agent SDK, optional and unfree, same Node setup |
 | `web/` | pnpm workspace: `shared` (design system, API clients) and the apps `workspace`, `portal`, `admin`, `desktop`; `e2e` is its own workspace for Playwright |
 | `lint/` | own Go module: `loftbox-vet`, `exemptions.json`; `lint/oxlint`: `loft-oxlint` |
 | `nix/modules/{host,guest,targets}`, `nix/packages` | NixOS modules and package derivations |
