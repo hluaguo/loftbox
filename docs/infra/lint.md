@@ -4,7 +4,7 @@ Lint is the first gate, and a fix that recurs becomes a rule. Both linters fail 
 
 ## Order
 
-`loftdev lint` runs `loftbox-vet ./...` → `loft-oxlint web/ agent/` → typecheck of `agent/`, `web/portal`, `web/admin` and `web/workspace`. `loftdev lint --only go` runs only the vet; `--only web` runs oxlint and the typechecks. `loftdev check` adds the lint rule self-tests, then the Go, agent, web, gateway and Nix checks ([verification.md](verification.md)).
+`loftdev lint` runs `loftbox-vet ./...` → `loft-oxlint web/ agent/` → typecheck of `agent/`, the four web apps and `web/e2e`. The Go analyzer includes the `browser` build tag so its rules apply to the opt-in fixture binaries, without executing them. `loftdev lint --only go` runs only the vet; `--only web` runs oxlint and the typechecks. `loftdev check` adds the lint rule self-tests, then the Go, agent, web, Playwright, gateway and Nix checks ([verification.md](verification.md)). Playwright specs and fixture orchestration run in Node, so `web/e2e/test/` may import Node builtins; browser app source and component tests still cannot. The rule fixtures pin that distinction and prevent the browser suite from importing another app's internals.
 
 In Nix, every Go derivation runs `loftbox-vet -sandbox -C .` before `go test`, so a finding fails the build that produced it. `lint/` is its own module and source filter: editing a rule does not rebuild the guest.
 

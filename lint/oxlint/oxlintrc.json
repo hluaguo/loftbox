@@ -98,6 +98,10 @@
     {
       "files": ["**/agent/**"],
       "env": { "node": true }
+    },
+    {
+      "files": ["**/web/e2e/test/**"],
+      "env": { "node": true, "browser": true }
     }
   ]
 }

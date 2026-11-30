@@ -96,6 +96,7 @@
             pkgs.go_1_27
             pkgs.nodejs_24
             pkgs.pnpm_12
+            pkgs.chromium
           ];
         };
       });

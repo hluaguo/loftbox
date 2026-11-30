@@ -51,18 +51,21 @@ The full run is the useful number: one vet process now peaks at about 938 MB ove
 ```bash
 loftdev test ./gateway internal/shared/addr   # two Go packages, one after another
 loftdev test workspace                        # web/workspace pnpm test
+loftdev e2e --project=workspace               # real headless browser tests against local fixtures
+loftdev check --local                         # full native suite, including browser and gateway checks
+loftdev check --local --fast                  # lint, self-tests, Go and app tests; no Nix
 loftdev check --fast                          # lint, self-tests, Go tests, app tests, vet derivation
 loftdev smoke deepseek --stub                 # gateway and ACP lifecycle, metering, no real provider
 loftdev smoke all                             # all offline smoke suites, including packaged agents
 ```
 
-`check --fast` builds `.#loftbox-vet` when Nix is on `PATH`, which proves the vet dependency set and its `vendorHash`, then prints the skipped steps: the pi-ai pin, the gateway end-to-end test and fixture smoke, and the rest of the Nix checks. Without Nix it says so and continues. It is for iteration; the full `loftdev check` is still the pre-finish gate.
+Use `check --local` for the full behavioral regression suite directly on the development machine, with no Nix invocation or VM. It keeps the browser, gateway and ACP fixture checks. Add `--fast` for shorter feedback. Without `--local`, `check --fast` builds `.#loftbox-vet` when Nix is on `PATH`, which proves the vet dependency set and its `vendorHash`; it prints the skipped steps: the headless Playwright suite, the pi-ai pin, the gateway end-to-end test and fixture smoke, and the rest of the Nix checks. The full `loftdev check` is still the pre-finish gate.
 
 ## What one worker may safely run at once
 
 This host has 15 GB, with 8 GB already used by agents and 7 GB available at audit time. Treat the full check as host-exclusive.
 
-- **One full `loftdev lint` or `loftdev check` per host at a time.** `lint --only go` is now ~938 MB, so two might fit, but the full check also runs `go test -p 1`, oxlint and Nix builds. Local lint and check share an advisory lock in the user cache directory. Separate accounts and direct Nix builds still require coordination.
+- **One full `loftdev lint` or `loftdev check` per host at a time.** `lint --only go` is now ~938 MB, so two might fit, but the full check also runs `go test -p 1`, oxlint, Playwright and Nix builds. Local lint, check and e2e share an advisory lock in the user cache directory. The browser suite defaults to one worker, one fresh fixture per test. Separate accounts and direct Nix builds still require coordination.
 - **Safe beside another worker:** one-package `go vet` or `go test` (180–220 MB each), `go build` (~275 MB), `loftdev --help`, reading code. Keep it to a handful: four such commands still fit well under 1 GB.
 - **One oxlint at a time.** The plugins reserve a large fixed address range; concurrent runs are the known panic and overcommit trap.
 - **`go test -p 1` is the safe default.** It runs one test binary at a time (~500 MB worst measured) and avoids the ~2.6 GB of parallel binaries.

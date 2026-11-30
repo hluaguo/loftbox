@@ -27,22 +27,24 @@ function boundedAgentModels(list: GatewayModel[], key: string) {
   const source = gatewayModels(list, key).getProvider(providerId);
   expectSmoke(source, "missing gateway provider");
   let requests = 0;
+  const boundedStream: typeof source.stream = (_model, context, opts) => {
+    expectSmoke(requests < 3, "ACP smoke exceeded its three-request limit");
+    requests++;
+    return source.stream(model, context, {
+      ...smokeOptions(opts?.signal),
+      apiKey: opts?.apiKey,
+      headers: opts?.headers,
+      sessionId: opts?.sessionId,
+      toolChoice: requests === 1 ? { type: "function", function: { name: "fs" } } : "none",
+    });
+  };
   const models = createModels();
   models.setProvider({
     ...source,
     getModels: () => [model],
     getAllModels: () => [model],
-    stream: (_model, context, opts) => {
-      expectSmoke(requests < 3, "ACP smoke exceeded its three-request limit");
-      requests++;
-      return source.stream(model, context, {
-        ...smokeOptions(opts?.signal),
-        apiKey: opts?.apiKey,
-        headers: opts?.headers,
-        sessionId: opts?.sessionId,
-        toolChoice: requests === 1 ? { type: "function", function: { name: "fs" } } : "none",
-      });
-    },
+    stream: boundedStream,
+    streamSimple: boundedStream,
   });
   return { models, requests: () => requests };
 }
@@ -96,9 +98,10 @@ function checkCompletedWrite(updates: SessionNotification[], callId: string | un
 function checkUsage(updates: SessionNotification[], store: Store, sessionId: string) {
   const usage = store.usage(sessionId);
   const total = usage.input + usage.output + usage.cacheRead + usage.cacheWrite;
+  const reply = store.messages(sessionId).at(-1)?.message;
   const last = updates.findLast(({ update }) => update.sessionUpdate === "usage_update");
-  expectSmoke(total > 0 && usage.output > 0 && usage.costUsd > 0 && last?.update.sessionUpdate === "usage_update" &&
-    last.update.used === total && last.update.cost?.currency === "USD" && last.update.cost.amount === usage.costUsd, "ACP usage did not match the stored usage");
+  expectSmoke(total > 0 && usage.output > 0 && usage.costUsd > 0 && reply?.role === "assistant" && last?.update.sessionUpdate === "usage_update" &&
+    last.update.used === reply.usage.totalTokens && last.update.cost?.currency === "USD" && last.update.cost.amount === usage.costUsd, "ACP context usage or cumulative cost did not match the stored usage");
   return usage;
 }
 

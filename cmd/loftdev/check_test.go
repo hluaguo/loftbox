@@ -5,43 +5,67 @@ import (
 	"testing"
 )
 
-func TestCheckFastArgs(t *testing.T) {
+func TestCheckModeArgs(t *testing.T) {
 	for _, tc := range []struct {
 		args []string
-		fast bool
+		mode checkMode
 		err  string
 	}{
-		{nil, false, ""},
-		{[]string{"--fast"}, true, ""},
-		{[]string{"-fast"}, true, ""},
-		{[]string{"--fast", "-fast"}, true, ""},
-		{[]string{"--slow"}, false, "unknown argument"},
-		{[]string{"host"}, false, "unknown argument"},
+		{nil, checkMode{}, ""},
+		{[]string{"--fast"}, checkMode{fast: true}, ""},
+		{[]string{"-fast"}, checkMode{fast: true}, ""},
+		{[]string{"--fast", "-fast"}, checkMode{fast: true}, ""},
+		{[]string{"--local"}, checkMode{local: true}, ""},
+		{[]string{"--local", "--fast"}, checkMode{fast: true, local: true}, ""},
+		{[]string{"-fast", "-local"}, checkMode{fast: true, local: true}, ""},
+		{[]string{"--slow"}, checkMode{}, "unknown argument"},
+		{[]string{"host"}, checkMode{}, "unknown argument"},
 	} {
-		fast, err := checkFast(tc.args)
+		mode, err := parseCheckMode(tc.args)
 		if tc.err != "" {
 			if err == nil || !strings.Contains(err.Error(), tc.err) {
-				t.Fatalf("checkFast(%q): err %v, want %q", tc.args, err, tc.err)
+				t.Fatalf("parseCheckMode(%q): err %v, want %q", tc.args, err, tc.err)
 			}
 			continue
 		}
-		if err != nil || fast != tc.fast {
-			t.Fatalf("checkFast(%q): fast %v, err %v, want %v", tc.args, fast, err, tc.fast)
+		if err != nil || mode != tc.mode {
+			t.Fatalf("parseCheckMode(%q): mode %+v, err %v, want %+v", tc.args, mode, err, tc.mode)
 		}
 	}
 }
 
 func TestFastSkipsNameEverySkippedStep(t *testing.T) {
 	for _, nix := range []bool{false, true} {
-		got := strings.Join(fastSkips(nix), "\n")
-		for _, step := range []string{"pi-ai pin", "gateway end to end", "fixture smoke", "nix checks"} {
+		mode := checkMode{fast: true}
+		got := strings.Join(mode.skips(nix), "\n")
+		for _, step := range []string{"headless Playwright", "pi-ai pin", "gateway end to end", "fixture smoke", "nix checks"} {
 			if !strings.Contains(got, step) {
-				t.Fatalf("fastSkips(%v) is missing %s: %q", nix, step, got)
+				t.Fatalf("fast mode with nix=%v is missing %s: %q", nix, step, got)
 			}
 		}
 		if nix != strings.Contains(got, "builds only .#loftbox-vet") {
-			t.Fatalf("fastSkips(%v) nix line: %q", nix, got)
+			t.Fatalf("fast mode with nix=%v nix line: %q", nix, got)
 		}
+	}
+}
+
+func TestLocalCheckKeepsBrowserAndSkipsNix(t *testing.T) {
+	e := &env{nix: []string{"go"}}
+	if !(checkMode{fast: true}).buildNixVet(e) {
+		t.Fatal("fast check did not detect the available command")
+	}
+	for _, fast := range []bool{false, true} {
+		mode := checkMode{local: true, fast: fast}
+		if mode.buildNixVet(e) {
+			t.Fatal("local check would invoke nix")
+		}
+		got := strings.Join(mode.skips(false), "\n")
+		if !strings.Contains(got, "nix checks: --local") || strings.Contains(got, "headless Playwright") != fast {
+			t.Fatalf("local mode with fast=%v skipped: %q", fast, got)
+		}
+	}
+	if got := (checkMode{}).skips(false); len(got) != 0 {
+		t.Fatalf("full check skips %v", got)
 	}
 }
 

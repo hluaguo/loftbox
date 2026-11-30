@@ -59,6 +59,16 @@ func TestCleanRepoPasses(t *testing.T) {
 	}
 }
 
+func TestBrowserFixtureFilesAreLinted(t *testing.T) {
+	root := repoWith(t, `{"budget":0,"exemptions":[]}`)
+	write(t, root, map[string]string{
+		"internal/host/a/browser_test.go": "//go:build browser\n\npackage a\n\nimport \"testing\"\n\n// Fixture comment\nfunc TestBrowserFixture(t *testing.T) {}\n",
+	})
+	if code, out := runVet(t, root); code != 1 || !strings.Contains(out, "browser_test.go:7:1: nocomments") {
+		t.Fatalf("browser fixture was not linted: code %d\n%s", code, out)
+	}
+}
+
 func TestCachedVetRechecksEditedSource(t *testing.T) {
 	root := repoWith(t, `{"budget":0,"exemptions":[]}`)
 	for _, body := range []string{"package a\n\nfunc F() {}\n", "package a\n\n// changed\nfunc F() {}\n", "package a\n\nfunc F() {}\n"} {

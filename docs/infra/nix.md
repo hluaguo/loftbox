@@ -7,7 +7,7 @@ One flake builds the host binary, the guest binary, the agent, the linters, the 
 | Output | Contents |
 |---|---|
 | `packages.<system>` | `loftbox`, `loftdev`, `loftd`, `loftbox-vet`, `web-workspace`, `web-portal`, `web-admin`, `loft-agent`, `loft-oxlint`, `cua-computer-server`; `default` is `loftbox` |
-| `devShells.<system>.default` | Go 1.27, Node 24, pnpm 12 |
+| `devShells.<system>.default` | Go 1.27, Node 24, pnpm 12, Chromium for headless browser checks |
 | `nixosModules` | `host`, `guest`, `targets.ssh`; `default` is `host` |
 | `nixosConfigurations` | `dev` (the qemu-vm host), `example-google`, `example-entra` |
 | `checks.<system>` | every package, the oxlint run over `web/` and `agent/`, and the `prices.json` pin check |
@@ -30,7 +30,7 @@ The other derivations:
 - `codex-cli.nix` pins the published Codex CLI 0.172.0 native npm distribution and companion resources for each Linux architecture, checks the installed CLI version, and leaves the binaries unmodified. The optional Codex profile points its ACP adapter at that package instead of the older CLI in the flake-wide nixpkgs pin, so GPT-6.2 works without upgrading the entire host.
 - `loft-oxlint.nix` carries the oxlint JS plugins, pinned so its hash is platform independent (`supportedArchitectures`).
 - `cua-computer-server.nix` pins the Python service the guest runs on loopback.
-- `loftbox-vet.nix` builds the analyzer binary used by `loftdev lint` and by every Go derivation's `checkPhase`. `.#loftbox-vet` (the same derivation as `checks.<system>.loftbox-vet`) is the one that proves the vet dependency set: its `vendorHash` covers every import under `lint/`, including `honnef.co/go/tools/lintcmd/*`, and every Go derivation depends on it. `loftdev check --fast` builds it with `nix build .#loftbox-vet --no-link` when Nix is on `PATH`; the full check reaches it through `checks.<system>`.
+- `loftbox-vet.nix` builds the analyzer binary used by `loftdev lint` and by every Go derivation's `checkPhase`. `.#loftbox-vet` (the same derivation as `checks.<system>.loftbox-vet`) is the one that proves the vet dependency set: its `vendorHash` covers every import under `lint/`, including `honnef.co/go/tools/lintcmd/*`, and every Go derivation depends on it. `loftdev check --fast` builds it with `nix build .#loftbox-vet --no-link` when Nix is on `PATH`; the full check reaches it through `checks.<system>`. `check --local` skips the Nix builds even when combined with `--fast`.
 
 pnpm is pinned to 12.9.0 in each `packageManager`, matching nixpkgs `pnpm_12`; a newer global pnpm switches to the pinned one by itself. Lockfiles record pnpm itself under `packageManagerDependencies`.
 

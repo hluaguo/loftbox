@@ -10,15 +10,35 @@ Loftbox is under active development. [PRODUCT.md](PRODUCT.md) specifies the runn
 
 Planned capabilities and their priorities are tracked in the [roadmap](docs/roadmap/README.md).
 
-## Try it
+## Develop and test locally
 
-Requires Nix with flakes on `x86_64-linux` or `aarch64-linux`; booting guests needs `/dev/kvm`.
+For the everyday development loop, use Linux with Go 1.27.3, Node 24, pnpm 12.9.0 and Chromium. `nix develop` is an optional way to obtain these tools, not a requirement for running the local tests.
+
+```bash
+go build -o .lab/bin/loftdev ./cmd/loftdev
+.lab/bin/loftdev check --local        # lint, tests, Playwright, gateway end-to-end, fixture smoke; no Nix or VM
+.lab/bin/loftdev check --local --fast # quick lint and unit/component tests; no browser or Nix
+```
+
+Run the browser regression suite independently or focus it on an app or a scenario:
+
+```bash
+.lab/bin/loftdev e2e
+.lab/bin/loftdev e2e --project=workspace --grep "approval"
+```
+
+The headless tests build all four web apps and run them against fresh, local portal and guest service fixtures. No Nix invocation, VM, account login or paid model request is needed. If Chromium is not installed, follow the Playwright browser installation instructions in [browser verification](docs/infra/verification.md#loftdev-e2e). On a failure, open the HTML report in `.lab/e2e/report/index.html` for the browser traces and screenshots.
+
+## Validate the appliance
+
+Nix builds and the live host checks validate the packaging, networking and tenant isolation that local fixtures cannot prove. They require Nix with flakes on `x86_64-linux` or `aarch64-linux`; booting guests also needs `/dev/kvm`.
 
 ```bash
 nix develop
 go build -o .lab/bin/loftdev ./cmd/loftdev
-.lab/bin/loftdev check           # lint, tests, gateway end-to-end, fixture smoke, Nix checks
+.lab/bin/loftdev check           # complete local suite plus Nix checks
 .lab/bin/loftdev up              # dev host VM with Dex (admin, alice, bob @loftbox.test) and a stub provider
+.lab/bin/loftdev check host       # live host assertions
 ```
 
 All offline smoke suites run without a VM or provider credentials:

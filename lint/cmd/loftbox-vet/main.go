@@ -77,6 +77,7 @@ func run(args []string, stdout, stderr io.Writer) int {
 }
 
 const defaultBatchSize = 4
+const browserBuildFlag = "-tags=browser"
 
 type unusedObject struct {
 	pkg string
@@ -234,7 +235,7 @@ func findModules(root string) ([]string, error) {
 }
 
 func modulePackages(mod string) ([]string, error) {
-	cfg := &packages.Config{Mode: packages.NeedName, Dir: mod}
+	cfg := &packages.Config{Mode: packages.NeedName, Dir: mod, BuildFlags: []string{browserBuildFlag}}
 	pkgs, err := packages.Load(cfg, "./...")
 	if err != nil {
 		return nil, fmt.Errorf("list %s: %w", mod, err)
@@ -288,7 +289,7 @@ func analyzeModule(root, mod string, all []*analysis.Analyzer, batchSize int, pr
 }
 
 func analyzeBatch(root, mod string, all []*analysis.Analyzer, patterns []string, r *runner.Runner) ([]finding, []unusedObject, []unusedObject, error) {
-	results, err := r.Run(&packages.Config{Tests: true, Dir: mod}, all, patterns)
+	results, err := r.Run(&packages.Config{Tests: true, Dir: mod, BuildFlags: []string{browserBuildFlag}}, all, patterns)
 	if err != nil {
 		return nil, nil, nil, fmt.Errorf("analyze %s: %w", mod, err)
 	}

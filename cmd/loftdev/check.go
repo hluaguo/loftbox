@@ -17,11 +17,18 @@ import (
 	"loftbox/internal/shared/addr"
 )
 
+const checkUsage = "check [--local] [--fast] [host [-real]]"
+
+type checkMode struct {
+	fast  bool
+	local bool
+}
+
 func runCheck(ctx context.Context, e *env, args []string) error {
 	if len(args) > 0 && args[0] == "host" {
 		return runCheckHost(ctx, e, args[1:])
 	}
-	fast, err := checkFast(args)
+	mode, err := parseCheckMode(args)
 	if err != nil {
 		return err
 	}
@@ -30,20 +37,18 @@ func runCheck(ctx context.Context, e *env, args []string) error {
 	}
 	start := time.Now()
 	defer e.total("check", start)
-	if fast {
-		nix := nixOnPath(e)
-		for _, line := range fastSkips(nix) {
-			fmt.Fprintln(e.stdout, "skipped "+line)
+	buildVet := mode.buildNixVet(e)
+	for _, line := range mode.skips(buildVet) {
+		fmt.Fprintln(e.stdout, "skipped "+line)
+	}
+	if buildVet {
+		if err := e.timed("nix: build loftbox-vet", func() error {
+			return e.nixRun(ctx, "build", "--max-jobs", "1", "--no-link", ".#loftbox-vet")
+		}); err != nil {
+			return err
 		}
-		if nix {
-			if err := e.timed("nix: build loftbox-vet", func() error {
-				return e.nixRun(ctx, "build", "--max-jobs", "1", "--no-link", ".#loftbox-vet")
-			}); err != nil {
-				return err
-			}
-		} else {
-			fmt.Fprintln(e.stdout, "skipped nix: build loftbox-vet: nix is not on PATH")
-		}
+	}
+	if mode.fast {
 		if err := runLint(ctx, e, []string{"--only", "go"}); err != nil {
 			return err
 		}
@@ -75,8 +80,11 @@ func runCheck(ctx context.Context, e *env, args []string) error {
 			return err
 		}
 	}
-	if fast {
+	if mode.fast {
 		return nil
+	}
+	if err := runBrowser(ctx, e, nil); err != nil {
+		return err
 	}
 	if err := e.timed("pi-ai pin", func() error {
 		return checkPricesPin(e)
@@ -89,32 +97,49 @@ func runCheck(ctx context.Context, e *env, args []string) error {
 	if err := runSmokeFixture(ctx, e); err != nil {
 		return err
 	}
+	if mode.local {
+		return nil
+	}
 	return nixChecks(ctx, e)
 }
 
-func checkFast(args []string) (bool, error) {
-	fast := false
+func parseCheckMode(args []string) (checkMode, error) {
+	var mode checkMode
 	for _, arg := range args {
 		switch arg {
 		case "--fast", "-fast":
-			fast = true
+			mode.fast = true
+		case "--local", "-local":
+			mode.local = true
 		default:
-			return false, fmt.Errorf("unknown argument %q (usage: loftdev check [--fast] [host [-real]])", arg)
+			return checkMode{}, fmt.Errorf("unknown argument %q (usage: loftdev %s)", arg, checkUsage)
 		}
 	}
-	return fast, nil
+	return mode, nil
 }
 
-func fastSkips(nix bool) []string {
-	nixLine := "nix checks: fast check does not evaluate or build the flake; nix is not on PATH"
-	if nix {
-		nixLine = "nix checks: fast check builds only .#loftbox-vet, not every check or host configuration"
+func (m checkMode) buildNixVet(e *env) bool {
+	return m.fast && !m.local && nixOnPath(e)
+}
+
+func (m checkMode) skips(buildVet bool) []string {
+	var lines []string
+	if m.fast {
+		lines = append(lines,
+			"headless Playwright: fast check does not build the browser fixtures or run the browser suite",
+			"pi-ai pin: fast check does not compare gateway/prices.json with agent/pnpm-lock.yaml",
+			"gateway end to end: fast check does not start the stub gateway or run the DeepSeek-compatible fixture smoke",
+		)
 	}
-	return []string{
-		"pi-ai pin: fast check does not compare gateway/prices.json with agent/pnpm-lock.yaml",
-		"gateway end to end: fast check does not start the stub gateway or run the DeepSeek-compatible fixture smoke",
-		nixLine,
+	switch {
+	case m.local:
+		lines = append(lines, "nix checks: --local runs only native checks")
+	case m.fast && buildVet:
+		lines = append(lines, "nix checks: fast check builds only .#loftbox-vet, not every check or host configuration")
+	case m.fast:
+		lines = append(lines, "nix checks: fast check does not evaluate or build the flake; nix is not on PATH")
 	}
+	return lines
 }
 
 func nixOnPath(e *env) bool {
