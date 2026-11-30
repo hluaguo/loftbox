@@ -53,6 +53,7 @@ type SessionSummary struct {
 	Updated           time.Time          `json:"updated"`
 	Busy              bool               `json:"busy"`
 	PendingPermission *PendingPermission `json:"pendingPermission,omitempty"`
+	HistoryPending    bool               `json:"historyPending,omitempty"`
 }
 
 type PendingPermission struct {
@@ -81,12 +82,15 @@ type PermissionPrompt struct {
 }
 
 type agentConn struct {
-	spec        setup.RuntimeAgent
-	dialMu      sync.Mutex
-	conn        *Conn
-	init        InitializeResult
-	needsSignIn bool
-	vaultMu     sync.Mutex
+	spec          setup.RuntimeAgent
+	dialMu        sync.Mutex
+	conn          *Conn
+	init          InitializeResult
+	needsSignIn   bool
+	vaultMu       sync.Mutex
+	catalogGate   chan struct{}
+	discovering   bool
+	discoverAgain bool
 }
 
 type agentSessKey struct {
@@ -102,6 +106,7 @@ type liveSession struct {
 	busy          bool
 	loadedOnConn  *Conn
 	loading       *Conn
+	loadMu        sync.Mutex
 }
 
 type pendingPerm struct {
@@ -125,6 +130,8 @@ type Manager struct {
 	mu           sync.Mutex
 	sessions     map[string]*liveSession
 	byAgentSess  map[agentSessKey]*liveSession
+	catalogs     map[string]nativeCatalog
+	imports      map[agentSessKey]*nativeImport
 	pendingPerms map[string]*pendingPerm
 	subscribers  map[string]map[*wsSubscriber]struct{}
 	clients      map[*wsSubscriber]struct{}
@@ -153,7 +160,7 @@ func NewManager(ctx context.Context, cfg Config) (*Manager, error) {
 			return nil, fmt.Errorf("duplicate agent %q", a.Name)
 		}
 		specs[a.Name] = a
-		agentConns[a.Name] = &agentConn{spec: a}
+		agentConns[a.Name] = &agentConn{spec: a, catalogGate: make(chan struct{}, 1)}
 		order = append(order, a.Name)
 	}
 	if cfg.DefaultAgent == "" && len(order) > 0 {
@@ -173,6 +180,8 @@ func NewManager(ctx context.Context, cfg Config) (*Manager, error) {
 		agentConns:   agentConns,
 		sessions:     make(map[string]*liveSession),
 		byAgentSess:  make(map[agentSessKey]*liveSession),
+		catalogs:     make(map[string]nativeCatalog),
+		imports:      make(map[agentSessKey]*nativeImport),
 		pendingPerms: make(map[string]*pendingPerm),
 		subscribers:  make(map[string]map[*wsSubscriber]struct{}),
 		clients:      make(map[*wsSubscriber]struct{}),
@@ -258,7 +267,9 @@ func (m *Manager) listSessionsLocked() ([]SessionSummary, error) {
 		return nil, err
 	}
 	out := make([]SessionSummary, 0, len(metas))
+	known := make(map[agentSessKey]bool, len(metas))
 	for _, meta := range metas {
+		known[agentSessKey{agent: meta.Agent, agentSessionID: meta.AgentSessionID}] = true
 		busy := false
 		if ls, ok := m.sessions[meta.ID]; ok {
 			busy = ls.busy
@@ -279,6 +290,14 @@ func (m *Manager) listSessionsLocked() ([]SessionSummary, error) {
 			PendingPermission: m.pendingPermissionLocked(meta.ID),
 		})
 	}
+	for _, catalog := range m.catalogs {
+		for _, meta := range catalog.sessions {
+			if !known[agentSessKey{agent: meta.Agent, agentSessionID: meta.AgentSessionID}] {
+				out = append(out, SessionSummary{ID: meta.ID, Agent: meta.Agent, Title: meta.Title, Created: meta.Created, Updated: meta.Updated, HistoryPending: true})
+			}
+		}
+	}
+	sortSessionSummaries(out)
 	return out, nil
 }
 
@@ -310,9 +329,14 @@ func (m *Manager) NewSession(ctx context.Context, agentName, title string) (Sess
 	if agentName == "" {
 		agentName = m.cfg.DefaultAgent
 	}
-	if _, ok := m.specs[agentName]; !ok {
+	ac, ok := m.agentConns[agentName]
+	if !ok {
 		return SessionSnapshot{}, fmt.Errorf("unknown agent %q", agentName)
 	}
+	if err := ac.lockCatalog(ctx); err != nil {
+		return SessionSnapshot{}, err
+	}
+	defer ac.unlockCatalog()
 	conn, _, err := m.ensureConn(ctx, agentName)
 	if err != nil {
 		return SessionSnapshot{}, err
@@ -342,11 +366,11 @@ func (m *Manager) NewSession(ctx context.Context, agentName, title string) (Sess
 		Created:        now,
 		Updated:        now,
 	}
+	m.mu.Lock()
 	if err := m.cfg.Sessions.Create(meta, res.ConfigOptions, res.Modes, res.Models); err != nil {
+		m.mu.Unlock()
 		return SessionSnapshot{}, err
 	}
-
-	m.mu.Lock()
 	ls := &liveSession{
 		meta:          meta,
 		configOptions: res.ConfigOptions,
@@ -356,6 +380,7 @@ func (m *Manager) NewSession(ctx context.Context, agentName, title string) (Sess
 	}
 	m.sessions[id] = ls
 	m.byAgentSess[agentSessKey{agent: agentName, agentSessionID: res.SessionID}] = ls
+	delete(m.catalogs[agentName].sessions, nativeTaskID(agentName, res.SessionID))
 	m.mu.Unlock()
 
 	return SessionSnapshot{
@@ -367,6 +392,9 @@ func (m *Manager) NewSession(ctx context.Context, agentName, title string) (Sess
 }
 
 func (m *Manager) AttachSession(id string, sub *wsSubscriber) (SessionSnapshot, error) {
+	if err := m.adoptNative(m.ctx, id); err != nil {
+		return SessionSnapshot{}, err
+	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	return m.attachSessionLocked(id, sub)
@@ -570,6 +598,12 @@ func (m *Manager) runPrompt(ls *liveSession, blocks []json.RawMessage) {
 }
 
 func (m *Manager) Cancel(ctx context.Context, sessionID string) error {
+	m.mu.Lock()
+	_, pending := m.nativeMetaLocked(sessionID)
+	m.mu.Unlock()
+	if pending {
+		return nil
+	}
 	ls, err := m.loadLiveSession(sessionID)
 	if err != nil {
 		return err
@@ -741,6 +775,9 @@ func (m *Manager) loadLiveSession(sessionID string) (*liveSession, error) {
 	if ok {
 		return ls, nil
 	}
+	if err := m.adoptNative(m.ctx, sessionID); err != nil {
+		return nil, err
+	}
 	sl, err := m.cfg.Sessions.Read(sessionID)
 	if err != nil {
 		return nil, err
@@ -762,6 +799,8 @@ func (m *Manager) loadLiveSession(sessionID string) (*liveSession, error) {
 }
 
 func (m *Manager) ensureSessionLoaded(ctx context.Context, ls *liveSession) (*Conn, error) {
+	ls.loadMu.Lock()
+	defer ls.loadMu.Unlock()
 	conn, init, err := m.ensureConn(ctx, ls.meta.Agent)
 	if err != nil {
 		return nil, err
@@ -913,7 +952,12 @@ func (m *Manager) handleNotify(agentName string, conn *Conn, method string, para
 
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	ls := m.byAgentSess[agentSessKey{agent: agentName, agentSessionID: note.SessionID}]
+	key := agentSessKey{agent: agentName, agentSessionID: note.SessionID}
+	if pending := m.imports[key]; pending != nil && pending.conn == conn {
+		pending.record(note.Update)
+		return
+	}
+	ls := m.byAgentSess[key]
 	if ls == nil || ls.loading == conn {
 		return
 	}

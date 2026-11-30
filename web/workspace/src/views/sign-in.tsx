@@ -370,7 +370,7 @@ export function SignInCardBody(props: SignInCardProps) {
           }
         >
           <p class="text-xs/5 text-ink-muted">
-            This browser gets a new key, {props.agent.label} signs in again from scratch, its local conversation history is deleted, and other browsers are signed out.
+            This browser gets a new key, {props.agent.label} signs in again from scratch, the agent's own conversation history is deleted, and other browsers are signed out. Tasks already saved by Loftbox and session backups remain.
           </p>
           <div
             ref={(element) => {

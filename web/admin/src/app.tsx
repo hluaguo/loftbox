@@ -4,6 +4,7 @@ import { ActivityPage } from "./pages/activity.tsx"
 import { AgentsPage } from "./pages/agents.tsx"
 import { EgressPage } from "./pages/egress.tsx"
 import { ModelsPage } from "./pages/models.tsx"
+import { SessionsPage } from "./pages/sessions.tsx"
 import { TenantsPage } from "./pages/tenants.tsx"
 import { pageFromPath, pagePath, Shell, type Page } from "./shell.tsx"
 import { createSignal, Match, Switch, untrack } from "solid-js"
@@ -30,6 +31,9 @@ export function App(props: { api?: AdminApi }) {
       <Switch>
         <Match when={page() === "agents"}>
           <AgentsPage api={api} />
+        </Match>
+        <Match when={page() === "sessions"}>
+          <SessionsPage api={api} />
         </Match>
         <Match when={page() === "models"}>
           <ModelsPage api={api} />

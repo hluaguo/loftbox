@@ -20,6 +20,7 @@ import (
 	"loftbox/internal/shared/confined"
 	"loftbox/internal/shared/httpx"
 	"loftbox/internal/shared/secret"
+	"loftbox/internal/shared/sessionarchive"
 	"loftbox/internal/shared/tenant"
 )
 
@@ -91,6 +92,9 @@ func (s *Server) Handler() http.Handler {
 	if s.cfg.ACP != nil {
 		mux.HandleFunc("GET /acp/ws", s.cfg.ACP.ServeWS)
 		mux.HandleFunc("GET /auth/{agent}/terminal", s.cfg.ACP.ServeAuthTerminal)
+		mux.HandleFunc("GET "+sessionarchive.ControlPath, s.withSessionControl(s.sessionInventory))
+		mux.HandleFunc("POST "+sessionarchive.ControlPath+"/backup", s.withSessionControl(s.sessionBackup))
+		mux.HandleFunc("POST "+sessionarchive.ControlPath+"/{id}/cancel", s.withSessionControl(s.sessionCancel))
 	}
 	if s.cfg.Terminal != nil {
 		mux.HandleFunc("GET /terminal/ws", s.cfg.Terminal.ServeWS)

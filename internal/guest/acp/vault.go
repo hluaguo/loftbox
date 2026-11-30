@@ -94,10 +94,17 @@ func (m *Manager) vaultAsync(sub *wsSubscriber, op vault.Op, agentName, rawKey s
 		defer ac.vaultMu.Unlock()
 		if op == vault.OpUnlock && m.vaultState(ac) == vault.Open {
 			settle(true, nil)
+			m.refreshCatalogAsync(agentName)
 			return
 		}
 		if op != vault.OpUnlock {
+			if err := ac.lockCatalog(ctx); err != nil {
+				settle(false, err)
+				return
+			}
+			defer ac.unlockCatalog()
 			m.dropConn(ac)
+			m.clearNativeCatalog(agentName)
 		}
 		if err := m.cfg.Vault.Do(ctx, op, agentName, key); err != nil {
 			m.cfg.Log.Warn("vault", "op", op, "agent", agentName, "err", err)
@@ -113,6 +120,9 @@ func (m *Manager) vaultAsync(sub *wsSubscriber, op vault.Op, agentName, rawKey s
 			m.mu.Unlock()
 		}
 		settle(true, nil)
+		if op == vault.OpUnlock {
+			m.refreshCatalogAsync(agentName)
+		}
 	}()
 }
 
