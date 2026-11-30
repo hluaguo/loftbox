@@ -23,7 +23,7 @@ func TestGoPackageArg(t *testing.T) {
 
 func TestAppTestDir(t *testing.T) {
 	root := t.TempDir()
-	for _, dir := range []string{"agent", "web/portal", "web/admin", "web/workspace"} {
+	for _, dir := range []string{"agent", "web/portal", "web/admin", "web/workspace", "web/desktop"} {
 		if err := os.MkdirAll(filepath.Join(root, dir), 0o755); err != nil {
 			t.Fatal(err)
 		}
@@ -40,6 +40,8 @@ func TestAppTestDir(t *testing.T) {
 		"web/portal":    "web/portal",
 		"web/admin":     "web/admin",
 		"web/workspace": "web/workspace",
+		"desktop":       "web/desktop",
+		"web/desktop":   "web/desktop",
 	} {
 		if got, ok := appTestDir(e, in); !ok || got != want {
 			t.Fatalf("appTestDir(%q) = %q, %v, want %q", in, got, ok, want)

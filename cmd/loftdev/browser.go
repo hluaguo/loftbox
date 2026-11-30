@@ -60,7 +60,7 @@ func runBrowser(ctx context.Context, e *env, args []string) error {
 	}
 	return e.timed("headless Playwright", func() error {
 		cmd := e.cmd(ctx, filepath.Join(e.root, browserDir), "pnpm", append([]string{"run", "test"}, args...)...)
-		cmd.Env = append(os.Environ(), "LOFTBOX_CHROMIUM="+browser)
+		cmd.Env = append(workerEnv(os.Environ(), browserWorkers, hostMemory()), "LOFTBOX_CHROMIUM="+browser)
 		if err := cmd.Run(); err != nil {
 			return fmt.Errorf("browser tests (report: %s): %w", e.lab("e2e", "report", "index.html"), err)
 		}

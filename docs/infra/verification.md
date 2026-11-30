@@ -102,7 +102,7 @@ The following pre-existing browser defects have individual **expected-failure** 
 - Escape in a full-screen file preview leaves the file tab instead of retaining its selection.
 - Ask to revise attaches the file but fails to transfer keyboard focus to the composer.
 
-Chromium comes from the dev shell. Outside it, set `LOFTBOX_CHROMIUM` to an installed browser (for example `google-chrome`), or install Playwright's Chromium once with `pnpm --dir web/e2e install --frozen-lockfile` and `pnpm --dir web/e2e exec playwright install chromium`. Headless is the default, with one worker and no retries.
+Chromium comes from the dev shell. Outside it, set `LOFTBOX_CHROMIUM` to an installed browser (for example `google-chrome`), or install Playwright's Chromium once with `pnpm --dir web/e2e install --frozen-lockfile` and `pnpm --dir web/e2e exec playwright install chromium`. Headless is the default, with two workers (one when less than 4 GiB is available) and no retries. An assertion that reaches an explicitly expected failure passes `knownDefect`, a 2 s timeout, so a known defect does not hold a worker for the full 8 s.
 
 The HTML report is `.lab/e2e/report/index.html`; screenshots, per-case error context and retained traces for unexpected failures live under `.lab/e2e/results/`. Open a trace with `pnpm --dir web/e2e exec playwright show-trace <trace.zip>`. The browser checks do not prove live KVM isolation, Caddy/TLS routing, a real IdP or provider, or the real desktop image. They complement the unit, model smoke and live host checks below.
 
