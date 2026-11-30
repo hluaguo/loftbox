@@ -4,13 +4,65 @@ Two commands: `loftdev check` runs everything that needs no host, and `loftdev c
 
 ## `loftdev check`
 
-In order: lint ([lint.md](lint.md)), the lint rule self-tests (the `lint/` module's Go tests plus the `loft-oxlint` fixtures), `go test -p 1 ./...`, `pnpm test` in `agent/`, `web/portal`, `web/admin` and `web/workspace`, the pi-ai and `prices.json` pin, the gateway end-to-end test (pi-ai against the gateway on all three served formats, using the stub provider), then the Nix checks: build every `checks.<system>` and evaluate every host configuration. Each step prints its duration, then the total.
+In order: lint ([lint.md](lint.md)), the lint rule self-tests (the `lint/` module's Go tests plus the `loft-oxlint` fixtures), `go test -p 1 ./...`, `pnpm test` in `agent/`, `web/portal`, `web/admin` and `web/workspace`, the pi-ai and `prices.json` pin, the gateway end-to-end test (pi-ai against the gateway on all three served formats, using the stub provider), `loftdev smoke --stub`, then the Nix checks: prove the Git-filtered flake excludes ignored developer secrets and lab files, build every `checks.<system>` and evaluate every host configuration. Each step prints its duration, then the total.
 
 Run it before finishing any change. It does not touch KVM. Nothing else runs it: there is no CI on this repository, so the gate is local ([devex.md](devex.md)).
 
+## Smoke suites
+
+Run inside the dev shell with the built `loftdev` binary:
+
+| Command | Upstream |
+|---|---|
+| `loftdev smoke all` | All offline suites below, excluding live DeepSeek |
+| `loftdev smoke gateway` | Shared stub provider, three native formats |
+| `loftdev smoke deepseek --stub` | Scripted DeepSeek fixture |
+| `loftdev smoke oidc` | Local signed identity fixtures |
+| `loftdev smoke agents` | Packaged Claude Code and Codex with text-only stub |
+| `loftdev smoke deepseek` | Real billed DeepSeek Flash requests |
+
+The model checks host the real gateway and the shared Go stub in-process on ephemeral loopback ports, with fresh private state outside the checkout. Only the standalone dev VM needs a separate `stub-provider` service. Both gateway smoke and the VM read the same synthetic model catalog (`cmd/loftdev/stub-models.json`). Every run closes its listeners and database, and removes its private directories including client homes and credentials. Ordinary `loftdev check` runs the gateway and DeepSeek fixture suites plus the OIDC unit tests; `smoke all` adds the optional packaged-agent check.
+
+## `loftdev smoke deepseek [--stub]`
+
+Run this separately when you want to exercise a real upstream. Put `DEEPSEEK_API_KEY=<your key>` in the ignored `.dev.env` at the checkout root, then run `loftdev smoke deepseek` inside the dev shell. No VM, Nix build or provider setup in the admin UI is needed. Missing or empty credentials fail before any build or request. The legacy commands `loftdev smoke` and `loftdev smoke --stub` still work.
+
+The test starts a fresh local gateway, loads the pinned `deepseek-flash` catalog entry and issues a virtual key for just that model. The pi-ai client uses the generated `models.json` and virtual key. It runs the following chain:
+
+1. Two streamed requests check a function call, a fixed synthetic tool result and a final answer.
+2. Two more requests through the actual `Agent` and `createAcpApp` (using the ACP SDK client in-process) initialize a session in ask mode, approve exactly one predetermined file write in an empty temporary workspace, verify the file content and ACP delivered-file location, stream the final answer and verify the usage update. All shell commands and unrelated writes are refused; no MCP servers are attached.
+3. Close and reopen the SQLite store and ACP app, list and load the saved session, and verify its replay does not issue an inference request. One last model request verifies that a follow-up remembers the prior file content.
+4. Require five successful, priced gateway request-log rows. Reconcile non-cached input, cached input, output and catalog-based cost across pi-ai, the ACP agent's stored usage and the gateway. Cache usage is reported when present; a live cache hit is not required.
+
+The smoke-specific pi-ai configuration disables thinking, caps each response at 128 output tokens, sets 90-second request deadlines and disables retries. It limits the ACP phase to three requests and does not alter the ordinary agent configuration.
+
+With `--stub`, the same chain uses a local DeepSeek-compatible streaming fixture and a dummy upstream key. This verifies credential replacement, routing and cached-token metering through the real gateway without reading `.dev.env` or making paid requests. `loftdev check` includes this mode automatically; `check --fast` skips it with the other gateway end-to-end test.
+
+The upstream key only goes to the temporary gateway's private credential file, not to the client, Nix or the dev VM. Temporary state and processes are removed on completion, including failure. The command reports recorded token counts and catalog-based cost, not provider response bodies. This consumes real API credits; ordinary `loftdev check` and `loftdev check --fast` remain deterministic and never read `.dev.env`.
+
+## `loftdev smoke oidc`
+
+Runs the real portal's OIDC flow against local signed identity fixtures. All four presets (Google, Microsoft Entra, generic and Dex) must admit the expected user and admin, establish a workspace entry session, derive the tenant from issuer and subject, provision the tenant's volume and gateway key, and refuse an account outside the configured admission policy. Discovery and callback errors are covered as well. The tests run in `loftdev check` and `check --fast`; no provider registration, credentials or external login is needed. The fixture cannot prove that a real organization's OAuth client, redirect URI, consent or group mapping is configured correctly. The Dex login on a booted dev host is covered by `check host`; Google/Entra/generic production login requires the configured IdP and user.
+
+## `loftdev smoke agents`
+
+This opt-in check builds the actual pinned Claude Code and Codex ACP packages and profile dependencies from `examples/agents/` and the example host. Unlike the default agent smoke it launches the published adapter processes over ACP stdio. It first runs the Loftbox sign-in/vault fixture tests, then verifies each real adapter's clean-home `initialize` and sign-in method in user mode (Claude's terminal method and Codex's ChatGPT device-code method). It never calls `authenticate`.
+
+In gateway mode it uses separate private homes, empty workspaces outside the checkout (in a private temporary directory under the user's Loftdev cache, or an external temporary directory) and a virtual gateway key, launches each profile with its format-compatible model, creates an ACP session and streams a text-only answer. The gateway must meter at least one successful request per selected model. The local provider fixture never requests tools, and the smoke client rejects every permission. Existing account credentials and homes are not inherited. The gateway policy stays unchanged and no model request reaches a real provider.
+
+The default fixture ids are `claude-sonnet-4-5` (Anthropic Messages) and `gpt-6.2-sol` (OpenAI Responses), also the example host's default GPT. [OpenAI's model catalog](https://developers.openai.com/api/docs/models) lists GPT-6.2 Sol and Astra, and both are already priced in the pinned pi-ai catalog. Codex CLI 0.172.0 (the upstream native package pinned in Nix) passes with both GPT-6.2 models and with GPT-5.2, which previously sent a refused freeform custom tool with the older CLI. No gateway tool policy was loosened. Use `--claude-model <id>` or `--codex-model <id>` to test a different pinned model of the matching format without spending API credits.
+
+```bash
+loftdev smoke agents --list-models
+loftdev smoke agents
+loftdev smoke agents --codex-model gpt-6.2-astra
+```
+
+`--list-models` reads the same embedded priced catalog used for entitlement and metering; it does not build the agents, make a request to the provider's authenticated model-list endpoint or guarantee that any given account has access to every id. These checks are not real Claude or ChatGPT subscription logins, nor a full guest boot. Run the prompt checks explicitly, because Claude Code is an optional unfree package.
+
 ## `loftdev check --fast`
 
-Runs `lint --only go`, `lint --only web`, the lint rule self-tests, `go test -p 1 ./...` and the four app test suites, then stops. When Nix is on `PATH` it also runs `nix build .#loftbox-vet --no-link`, which proves the vet `vendorHash` and the lint module's dependency set ([nix.md](nix.md)). It prints the steps it skipped and why: the pi-ai pin, the gateway end-to-end test and the rest of the Nix checks. Use it while iterating; the full `loftdev check` is still the one that proves a change is ready.
+Runs `lint --only go`, `lint --only web`, the lint rule self-tests, `go test -p 1 ./...` and the four app test suites, then stops. When Nix is on `PATH` it also runs `nix build .#loftbox-vet --no-link`, which proves the vet `vendorHash` and the lint module's dependency set ([nix.md](nix.md)). It prints the steps it skipped and why: the pi-ai pin, the gateway end-to-end test and fixture smoke, and the rest of the Nix checks. Use it while iterating; the full `loftdev check` is still the one that proves a change is ready.
 
 ## Browser layout regression
 
@@ -28,6 +80,10 @@ It lives in `cmd/loftdev/check_host.go` and nothing automates it, so it is the p
 |---|---|
 | Anything | `loftdev check` |
 | Iterating, or no Nix access | `loftdev check --fast` |
+| Real model integration | `loftdev smoke` with a local DeepSeek key |
+| Gateway and ACP smoke without a provider key | `loftdev smoke --stub` |
+| OIDC preset integration | `loftdev smoke oidc` |
+| Actual Claude Code and Codex ACP compatibility | `loftdev smoke agents` |
 | One Go package or app | `loftdev test <pkg>` ([tooling.md](tooling.md)) |
 | Guest-visible: `loftd`, guest module, setup, gate, agent | `loftdev up`, then `/status` on the guest, then `loftdev check host` |
 | Portal, gateway, egress, deployment | `loftdev up`, then `loftdev check host` |

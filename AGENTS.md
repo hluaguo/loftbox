@@ -29,7 +29,7 @@ This file is the entry point: the project in one screen, the rules that bite, an
 
 ## Invariants and discipline
 
-- **Secrets never reach git or `/nix/store`** (P7). Use `loftbox secrets set`; never commit `.lab/`, `.lab-ssh/` or anything under `deploy/` with a secret in it.
+- **Secrets never reach git or `/nix/store`** (P7). Use `loftbox secrets set`; never commit `.dev.env`, `.lab/`, `.lab-ssh/` or anything under `deploy/` with a secret in it.
 - **`PRODUCT.md` §1 (P1–P10) holds until changed there.** Changing one needs an explicit decision recorded in that table, and the static ones stay Nix assertions, `loftbox-vet` analyzers or `loft-oxlint` rules.
 - **A recurring mistake becomes a check, not prose:** an analyzer in `lint/vet/`, a `loftbox-guard` rule with a fixture in `lint/oxlint/test-rules.mjs`, a Go test, or a Nix assertion.
 - **A review finding is proved before it is fixed.** Reading the code is how a finding is found; it is not the evidence. Before a fix, reproduce it: a test that fails on the current tree, a measured number (contrast from the tokens, peak RSS, a `nix eval` value, a request that is accepted when it should be refused), or an `rg` count for a structural rule. The fix comes with the same reproduction failing before and passing after, and where possible the reproduction becomes a permanent check so it cannot come back.
@@ -40,8 +40,13 @@ This file is the entry point: the project in one screen, the rules that bite, an
 ```bash
 go build -o .lab/bin/loftdev ./cmd/loftdev
 .lab/bin/loftdev lint                 # loftbox-vet, loft-oxlint, typecheck agent/, web/portal, web/admin, web/workspace; --only go|web for one half
-.lab/bin/loftdev check                # lint, rule self-tests, go test -p 1, agent and web tests, pi-ai pin, gateway e2e, nix checks
-.lab/bin/loftdev check --fast         # same through the app tests, plus .#loftbox-vet when nix is on PATH; skips pi-ai pin, gateway e2e and full nix checks
+.lab/bin/loftdev check                # lint, rule self-tests, go test -p 1, agent and web tests, pi-ai pin, gateway e2e, fixture smoke, nix checks
+.lab/bin/loftdev check --fast         # same through the app tests, plus .#loftbox-vet when nix is on PATH; skips pi-ai pin, gateway e2e, fixture smoke and full nix checks
+.lab/bin/loftdev smoke all            # all offline suites, including the optional packaged agents
+.lab/bin/loftdev smoke gateway        # all three native gateway formats
+.lab/bin/loftdev smoke deepseek [--stub] # ACP, file approval, replay and metering; live key in .dev.env or local fixture
+.lab/bin/loftdev smoke oidc           # Google, Entra, generic OIDC and Dex round trips with local signed identity fixtures
+.lab/bin/loftdev smoke agents [--list-models]  # opt-in real packaged Claude Code and Codex ACP adapters (GPT-6.2 Sol), or list priced ids
 .lab/bin/loftdev test <go pkg|app>... # go test -p 1 or pnpm test for agent, portal, admin or workspace
 .lab/bin/loftdev up | status | ssh <cmd> | down   # dev host VM (nixos qemu-vm, examples/dev.nix)
 .lab/bin/loftdev gen prices -from <pi-ai dir> [-check]

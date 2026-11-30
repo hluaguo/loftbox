@@ -52,9 +52,11 @@ The full run is the useful number: one vet process now peaks at about 938 MB ove
 loftdev test ./gateway internal/shared/addr   # two Go packages, one after another
 loftdev test workspace                        # web/workspace pnpm test
 loftdev check --fast                          # lint, self-tests, Go tests, app tests, vet derivation
+loftdev smoke deepseek --stub                 # gateway and ACP lifecycle, metering, no real provider
+loftdev smoke all                             # all offline smoke suites, including packaged agents
 ```
 
-`check --fast` builds `.#loftbox-vet` when Nix is on `PATH`, which proves the vet dependency set and its `vendorHash`, then prints the skipped steps: the pi-ai pin, the gateway end-to-end test, and the rest of the Nix checks. Without Nix it says so and continues. It is for iteration; the full `loftdev check` is still the pre-finish gate.
+`check --fast` builds `.#loftbox-vet` when Nix is on `PATH`, which proves the vet dependency set and its `vendorHash`, then prints the skipped steps: the pi-ai pin, the gateway end-to-end test and fixture smoke, and the rest of the Nix checks. Without Nix it says so and continues. It is for iteration; the full `loftdev check` is still the pre-finish gate.
 
 ## What one worker may safely run at once
 

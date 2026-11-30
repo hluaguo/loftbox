@@ -27,6 +27,7 @@ One flake builds the host binary, the guest binary, the agent, the linters, the 
 The other derivations:
 
 - `loft-agent.nix` fetches pnpm deps (`fetcherVersion = 5`), runs `pnpm typecheck` in `buildPhase`, `pnpm test` in `checkPhase`, and installs with `pnpm install --prod --offline`, wrapped around Node with `--disable-warning=ExperimentalWarning` and `NODE_ENV=production`.
+- `codex-cli.nix` pins the published Codex CLI 0.172.0 native npm distribution and companion resources for each Linux architecture, checks the installed CLI version, and leaves the binaries unmodified. The optional Codex profile points its ACP adapter at that package instead of the older CLI in the flake-wide nixpkgs pin, so GPT-6.2 works without upgrading the entire host.
 - `loft-oxlint.nix` carries the oxlint JS plugins, pinned so its hash is platform independent (`supportedArchitectures`).
 - `cua-computer-server.nix` pins the Python service the guest runs on loopback.
 - `loftbox-vet.nix` builds the analyzer binary used by `loftdev lint` and by every Go derivation's `checkPhase`. `.#loftbox-vet` (the same derivation as `checks.<system>.loftbox-vet`) is the one that proves the vet dependency set: its `vendorHash` covers every import under `lint/`, including `honnef.co/go/tools/lintcmd/*`, and every Go derivation depends on it. `loftdev check --fast` builds it with `nix build .#loftbox-vet --no-link` when Nix is on `PATH`; the full check reaches it through `checks.<system>`.
@@ -41,7 +42,7 @@ Static invariants are assertions rather than prose. The host module asserts that
 
 ## Iterating
 
-- The flake is git-filtered: `git add -N <new-file>` before `nix build`, or Nix reports "path is not tracked".
+- The checkout's flake is git-filtered: `git add -N <new-file>` before `nix build`, or Nix reports "path is not tracked". `loftdev check` also uses a Git flake reference for its impure evaluations, and checks that `.dev.env`, `.lab` and `.lab-ssh` are absent from the flake source. An explicit `path:` reference to the checkout or `builtins.getFlake (toString ./.)` can put ignored files in the Nix store; do not use that form with local credentials.
 - Evaluate first, build the derivation separately on a small builder: `nix eval --raw .#…drvPath`, then `nix build "$drv^out"`, one check per invocation, with `max-jobs = 1`.
 - One guest evaluation serves every slot (`microvm.vms.slot-N.evaluatedConfig`); per-slot drive, 9p and NIC args come from `loftbox qemu-args` at runtime, so slot wiring is tested in `internal/host/slotvm`, not in Nix.
 - `LOFTDEV_NIX` wraps every `nix` call `loftdev` makes, for building inside a container.

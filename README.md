@@ -15,10 +15,33 @@ Planned capabilities and their priorities are tracked in the [roadmap](docs/road
 Requires Nix with flakes on `x86_64-linux` or `aarch64-linux`; booting guests needs `/dev/kvm`.
 
 ```bash
+nix develop
 go build -o .lab/bin/loftdev ./cmd/loftdev
-.lab/bin/loftdev check           # lint, tests, gateway end-to-end, Nix checks
+.lab/bin/loftdev check           # lint, tests, gateway end-to-end, fixture smoke, Nix checks
 .lab/bin/loftdev up              # dev host VM with Dex (admin, alice, bob @loftbox.test) and a stub provider
 ```
+
+All offline smoke suites run without a VM or provider credentials:
+
+```bash
+.lab/bin/loftdev smoke all
+.lab/bin/loftdev smoke agents --list-models
+```
+
+Run individual suites with `smoke gateway`, `smoke deepseek --stub`, `smoke oidc` or `smoke agents`. The last builds the actual packaged Claude Code and Codex adapters (GPT-6.2 Sol). The ordinary `loftdev check` includes the gateway and DeepSeek fixture checks and OIDC tests; the optional packaged-agent check is explicit.
+
+To test a real model without booting a VM, put your key in the ignored `.dev.env` file at the repository root:
+
+```dotenv
+DEEPSEEK_API_KEY=<your key>
+```
+
+```bash
+chmod 600 .dev.env
+.lab/bin/loftdev smoke deepseek
+```
+
+The live test runs five bounded `deepseek-flash` requests through the gateway, verifies tool approval, session replay and usage reconciliation, and incurs real API charges. The model smoke checks share the same isolated in-process gateway and private temporary state; offline runs use the shared Go stub instead of a real model. See [verification](docs/infra/verification.md) for details.
 
 ## Deploy
 

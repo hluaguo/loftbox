@@ -21,7 +21,7 @@
         "anthropic"
       ];
       defaultModels = [
-        "gpt-5.2"
+        "gpt-6.2-sol"
         "claude-sonnet-4-5"
       ];
     };

@@ -1,6 +1,7 @@
 { lib, pkgs, ... }:
 
 let
+  codexCli = pkgs.callPackage ../../nix/packages/codex-cli.nix { };
   codexAcpSrc = pkgs.fetchurl {
     url = "https://registry.npmjs.org/@agentclientprotocol/codex-acp/-/codex-acp-2.12.1.tgz";
     hash = "sha256-6wgj7RKFYZNiTdGuryk/T+Y9TUTvgmZqNaRWeSOYbM4=";
@@ -17,7 +18,7 @@ let
       cp -r dist package.json $out/lib/codex-acp/
       makeWrapper ${lib.getExe pkgs.nodejs_24} $out/bin/codex-acp \
         --add-flags "$out/lib/codex-acp/dist/index.js" \
-        --set-default CODEX_PATH ${lib.getExe pkgs.codex}
+        --set-default CODEX_PATH ${lib.getExe codexCli}
       runHook postInstall
     '';
   };
