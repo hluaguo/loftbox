@@ -2,7 +2,7 @@
 
 Normative userflows for Loftbox as a general knowledge-work workspace, aligned with [PRINCIPLES.md](PRINCIPLES.md), [DESIGN.md](../design-rules/DESIGN.md), and [PRODUCT.md](../../PRODUCT.md).
 
-> **Note on zero-interstitial wake (Flow 1):** Today [PRODUCT.md](../../PRODUCT.md) (§2.1, §4.1, §5.4) specifies a `/wake` page on `publicUrl`. Flow 1 below adopts zero-interstitial entry straight into `web/workspace` on `workspaceUrl` so users never stare at a VM-boot screen; implementing that host routing change updates `PRODUCT.md` in the same backend commit.
+> **Note on zero-interstitial wake (Flow 1):** Today a workspace that is not running sends the browser to the `/wake` page on `publicUrl` ([PRODUCT.md](../../PRODUCT.md) §2.1, §4.1, §5.4). Flow 1 below adopts zero-interstitial entry straight into `web/workspace` on `workspaceUrl` so users never stare at a VM-boot screen; implementing that host routing change updates `PRODUCT.md` in the same backend commit.
 
 ---
 
@@ -25,7 +25,7 @@ Tenant content never loads on the portal origin.
 
 1. **Unauthenticated entry:** Visiting `publicUrl` or an unauthenticated `workspaceUrl` opens the OIDC sign-in screen listing configured providers (`Google`, `Microsoft`, generic, or dev `Dex`).
 2. **Admission gate:**
-   - *Not admitted* or *Suspended*: renders a clear inline state on `publicUrl` explaining why access is blocked (`not_admitted` or `suspended`) and offering **Sign in with another account** (never a raw HTTP error or generic retry).
+   - *Refused* or *Suspended*: the sign-in page on `publicUrl` explains why access is blocked in one sentence mapped from `?error=` (`refused`, `suspended`, or a sign-in failure) above the provider list, never as a raw HTTP error.
    - *Admitted*: portal sets `loftbox_session`, redirects through `/_loftbox/enter?code=…` on `workspaceUrl` to set `loftbox_ws`, and opens `web/workspace` immediately with **no `/wake` interstitial**.
 3. **Silent background wake:**
    - The workspace shell renders immediately; the user can browse history or start typing right away.
@@ -49,7 +49,7 @@ Tenant content never loads on the portal origin.
    - Drag, drop, paste, or pick files directly in the composer (`PUT /files/*`, creating attachment chips with zero redundant upload confirmation), or type `@` to reference existing workspace files. Same-name uploads get a new name. Sending waits for successful uploads; failed uploads leave the draft unsent, and navigating to another task never sends the old draft there.
 3. **Agent selection and user sign-in:**
    - New task opens a draft. The composer’s model picker offers the enabled ACP agents. Settings lets the user choose a default agent for this browser, falling back to the workspace default.
-   - If an agent configured for `signIn: "user"` is unauthenticated, an inline **Sign in to \<Agent\>** card renders its ACP `authMethods` (automatically opening the **Terminal** tab when `auth.terminal` is required) and resumes the task once sign-in finishes.
+   - If an agent configured for `signIn: "user"` is unauthenticated, one line above the conversation says **Sign in to \<Agent\> to continue**. Its **Sign in** action opens **Settings → Agent accounts**, which offers that agent's ACP `authMethods`: a terminal method runs in a small sign-in terminal in the row, and a device-code method shows the provider's link and code. The waiting task starts again once sign-in succeeds.
 
 ---
 
@@ -144,3 +144,13 @@ Tenant content never loads on the portal origin.
 | **Sessions** | Inspect each tenant's session inventory, live task status and history capture coverage; confirm cancellation of a running turn, create backups on running workspaces, and download dated backups. Inspect sleeping workspaces without waking them. |
 | **Egress** | Switch `denylist` / `allowlist` mode, see automatically protected provider hosts, and add, edit or remove global or per-agent domain rules |
 | **Activity** | Inspect gateway request logs, egress audit decisions, and VM lifecycle events for all tenants or one tenant and a chosen time range; refresh or load older retained rows within stated limits |
+
+---
+
+## Flow 9 — Routines, Marketplace, and Settings
+
+**Surface:** `web/workspace` (center-pane tabs; [PRODUCT.md](../../PRODUCT.md) §7.5)
+
+1. **Routines:** Save an instruction with a reminder (once, daily or weekly). A due reminder stays visible until it is marked handled. **Prepare task** fills a new draft for the user to review and send; nothing runs by itself and no approval changes. Edit, pause, resume and delete live in the row menu.
+2. **Marketplace:** Browse the active agent's skills, the web app catalog and the admin's connectors. **Add** offers an app in the composer's **Skills and apps** menu and grants nothing: the user signs in to a web app on the desktop, or through a connector's own sign-in page. **Use in a task** fills the composer and never sends.
+3. **Settings:** **Account** shows who is signed in, **Open admin** for an admin, and **Sign out**, which ends this browser's workspace and portal sessions. **Agent accounts** holds sign-in for agents on the user's own subscription. The default agent for new tasks is saved for this browser. If this browser does not hold an agent's vault key, **Sign in again** asks before it resets that agent's encrypted home.

@@ -8,11 +8,11 @@ This file is the entry point: the project in one screen, the rules that bite, an
 
 | Piece | Lives in | Spec |
 |---|---|---|
-| Host and operator binary `loftbox`: services, deployment, secrets, `qemu-args` | `cmd/loftbox`, `internal/host` | `PRODUCT.md` §2–§6, §9 |
+| Host and operator binary `loftbox`: services, deployment, secrets, `qemu-args` | `cmd/loftbox`, `internal/host` | `PRODUCT.md` §2–§6, §9, §11 |
 | Guest binary `loftd`: workspace UI, ACP client, files, desktop, terminal, Cua gate | `cmd/loftd`, `internal/guest` | §7 |
 | Pass-through model gateway with budgets and metering | `gateway/` | §6 |
 | Default ACP agent | `agent/` | §7.4 |
-| Web apps (design system, workspace prototype) | `web/` | §2.1, §7.5 |
+| Web apps: `workspace`, `portal`, `admin`, `desktop`, the `shared` design system, and the Playwright suite `e2e` | `web/` | §2.1, §6, §7.5 |
 | Nix modules, packages, deployment profiles | `nix/`, `examples/` | §10–§12 |
 | Local development tooling (no shell scripts) | `cmd/loftdev` | §2.1, §11, §14 |
 | Linters: `loftbox-vet`, `loft-oxlint` | `lint/` | §13 |

@@ -18,6 +18,7 @@ Notable ones, because they shape the code more than they catch bugs:
 - `boundaries` keeps `internal/host` and `internal/guest` from importing each other, and keeps `gateway/` dependent only on itself and `internal/shared`.
 - `listenaddr` and `httpclient` force listeners and clients through `internal/shared/addr` and `internal/shared/httpx`, so timeouts and bind addresses are consistent.
 - `confinedfs` keeps `loftd` from calling `os` file functions on request input; everything goes through `internal/shared/confined`.
+- `gofmt` fails a file `gofmt` would change, so formatting needs no separate step.
 - `ctxflow`, `nosleep`, `nofatal`, `errwrap`, `testskip` remove the usual escape hatches.
 
 The exemption file is also checked here: a stale entry, a glob, a count over `budget`, or a `budget` higher than on `main` fails the run.
@@ -27,9 +28,9 @@ The exemption file is also checked here: a stale entry, a glob, a count over `bu
 `lint/oxlint` wraps oxlint with the `correctness` and `suspicious` categories as errors, `eslint-plugin-solid`, `@interfere/landmines` for test hygiene, and the `loftbox-guard` plugin. `run.mjs` is the entry point, `loftbox-guard.mjs` holds the rules, and `test-rules.mjs` holds their fixtures, run by `loftdev check`.
 
 - Everywhere: `loftbox-guard/no-comments`, `no-cross-boundary-import`, and the `landmines` rules (no fixed sleeps, no silent catches, no conditional expects, no test doubles).
-- `web/`: Solid reactivity rules, `no-raw-effect`, `no-direct-fetch-in-ui`, `no-unsafe-dom-html`, and `no-raw-colors`, which confines raw colours and Tailwind palette classes to `web/shared`. `no-static-file-input-value` rejects a literal `value={[]}` on the UI SDK `FileInput` in source, including aliased imports; controlled pickers must commit their selection, or use an uncontrolled picker.
+- `web/`: Solid reactivity rules, `no-raw-effect`, `no-direct-fetch-in-ui`, `no-unsafe-dom-html`, and `no-raw-colors`, which confines raw colours in TypeScript and JSX to `web/shared/src/theme`. `no-static-file-input-value` rejects a literal `value={[]}` on the UI SDK `FileInput` in source, including aliased imports; controlled pickers must commit their selection, or use an uncontrolled picker.
 - `web/workspace/src/`: `no-raw-workspace-storage` confines direct browser storage access to the tenant-scoped `state/storage.ts` module; it checks global references, not local names or test fixtures.
-- `agent/`: `no-unconfined-fs` (`node:fs` only through `agent/confined`), `no-child-process` (outside `agent/tools/shell`), `no-provider-literal` (models only from `LOFT_MODELS_FILE`; only `catalog.ts` reads pi-ai's `providers/*.models`), and `no-unbounded-fetch` (network calls carry an `AbortSignal` timeout).
+- `agent/`: `no-unconfined-fs` (`node:fs` only through `agent/src/confined`), `no-child-process` (outside `agent/src/tools/shell`), `no-provider-literal` (models only from `LOFT_MODELS_FILE`; only `catalog.ts` reads pi-ai's `providers/*.models`), and `no-unbounded-fetch` (network calls carry an `AbortSignal` timeout).
 
 ## Adding a rule
 
@@ -44,4 +45,4 @@ The exemption file is also checked here: a stale entry, a glob, a count over `bu
 
 The oxlint JS plugins reserve a large fixed address range; on a Linux box with little RAM and heuristic overcommit they panic in `oxc_allocator`. Give the process more memory or set `vm.overcommit_memory=1`.
 
-`loftbox-vet` now loads one package's syntax at a time through staticcheck's cached runner, in batches of `-batch` packages (default 64). A cold run over the whole repo peaks at about 1 GB and takes 14 s at any batch size; a run with nothing changed takes 0.5 s, against 4.1 s at the earlier batch of 4, because each batch lists its packages again. One package is 217 MB. `loftdev lint` sets `GOMEMLIMIT=2GiB` by default (`LOFTDEV_VET_MEMLIMIT` overrides it) and `LOFTDEV_VET_BATCH` sets the batch size; the soft limit is a backstop, and one full run per host stays the rule ([devex.md](devex.md)).
+`loftbox-vet` loads one package's syntax at a time through staticcheck's cached runner, in batches of `-batch` packages (default 64). A cold run over the whole repo peaks at about 1 GB and takes 14 s at any batch size; a run with nothing changed takes 0.5 s, against 4.1 s at the earlier batch of 4, because each batch lists its packages again. One package is 217 MB. `loftdev lint` sets `GOMEMLIMIT=2GiB` by default (`LOFTDEV_VET_MEMLIMIT` overrides it) and `LOFTDEV_VET_BATCH` sets the batch size; the soft limit is a backstop, and one full run per host stays the rule ([devex.md](devex.md)).

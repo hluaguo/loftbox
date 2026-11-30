@@ -13,7 +13,7 @@ The guest has no nameserver. `loft-setup` writes `gateway.internal → 10.77.<n+
 
 ## Host firewall
 
-`nix/modules/host/default.nix` sets the NixOS firewall (TCP 80 and 443, plus SSH from `deploy.sshAllowFrom` and `3001`/`3128` on each TAP interface) and adds an `inet loftbox` table on top: traffic from `loft-s*` to port 80 is redirected to the gateway's inference port, the input chain accepts only `{3001, 3128}` on that slot's own host address and drops the rest, and both directions of `forward` are dropped. The internal listeners (portal, gateway control, hostfwd, metrics) bind `127.0.0.1`.
+`nix/modules/host/default.nix` sets the NixOS firewall (TCP 80 and 443, plus SSH from `deploy.sshAllowFrom` and `3001`/`3128` on each TAP interface) and adds an `inet loftbox` table on top: traffic from `loft-s*` to port 80 is redirected to the gateway's inference port, the input chain accepts only `{3001, 3128}` on that slot's own host address and drops the rest, and both directions of `forward` are dropped. The internal listeners (portal, gateway control, hostfwd) bind `127.0.0.1`; the portal and the gateway serve `/metrics` on those same listeners.
 
 ## Caddy
 
@@ -29,12 +29,13 @@ Policy decides in this order: deny `localhost` and single-label hosts, deny inte
 
 `retentionDays` (30) feeds two things: a logrotate rule for `/var/lib/loftbox/egress/audit.jsonl` that rotates daily, keeps 30 compressed generations and uses `copytruncate`, and `gateway.json`'s `requestRetentionDays`. A file per day has no size cap, so a tenant in a retry loop can fill the data disk inside a single day; the audit line is written per request, and tunnels carry no idle deadline, so a long tunnel is one line but an unbounded byte count.
 
-Nothing prunes the rest:
+What grows, and what bounds it:
 
 | State | Grows with | Retention |
 |---|---|---|
 | `gateway/gateway.db` `requests` table | one row per inference request, about 168 bytes each | `retentionDays` (30): the gateway deletes rows older than that at startup and at most once an hour, so the table holds one retention window of traffic and the file plateaus at its peak, since SQLite reuses the freed pages instead of shrinking |
-| `portal.db` | tenants, sessions, events, enter codes | none |
+| `portal.db` | tenants, sessions, events, enter codes | expired sessions, enter codes and session links are deleted hourly; events are never pruned |
+| `tenants/<T>/session-backups/` | one ZIP per distinct session backup | none: kept until the operator removes them or the tenant is deleted |
 | `tenants/<T>/state.img` | guest sessions, workspace, vaults | `guest.stateMiB`, checked only to be at least 1024 MiB |
 | `/var/log/journal` | every host unit, Caddy and the portal included | systemd's default, `SystemMaxUse` = 10% of the filesystem capped at 4 GiB; nothing here sets it |
 

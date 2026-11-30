@@ -1,6 +1,6 @@
 # Guest
 
-`loftd` (`cmd/loftd`) has four subcommands: `setup` (runs once as root from `/etc/loft`), `serve` (the daemon), `computer-mcp` (the stdio MCP server agents get) and `pty` (the terminal bridge, started per connection by `loft-terminal@.service`). The behaviour is recorded in `PRODUCT.md` §7; the unit and user wiring is `nix/modules/guest/default.nix`.
+`loftd` (`cmd/loftd`) has five subcommands: `setup` (runs once as root from `/etc/loft`), `serve` (the daemon), `computer-mcp` (the stdio MCP server agents get), `pty` (the terminal bridge, started per connection by `loft-terminal@.service` and `loft-auth-<name>@.service`) and `vault` (the root helper behind `loft-vault@.service`). The behaviour is recorded in `PRODUCT.md` §7; the unit and user wiring is `nix/modules/guest/default.nix`.
 
 ## Units and users
 
@@ -8,10 +8,14 @@
 |---|---|---|
 | `loft-setup` | root | reads `/etc/loft`, renders env files, writes `/etc/hosts`, creates workspace dirs |
 | `loftd` | `loftd` | inbound listener, workspace UI, ACP client, files, desktop and terminal WebSockets, Cua gate |
-| `loft-desktop` | `computer` | `Xvnc -nolisten tcp -UseBlacklist 0`, openbox, Chromium. The socket is 0660 and only `loftd` reaches it, and `-SecurityTypes None` gives the blacklist nothing to protect, so a client's repeated connections can never lock every viewer out (the failure that made Take control return 1008) |
+| `loft-computer.path` → `loft-computer.target` | root | starts the desktop units once `loftd` writes `/run/loft/computer-wake/request` |
+| `loft-desktop` | `computer` (group `loftvnc`) | `Xvnc -nolisten tcp -nolisten local -UseBlacklist 0` on `/run/loft/desktop/vnc.sock`. The socket is 0660 and only `loftd` reaches it, and `-SecurityTypes None` gives the blacklist nothing to protect, so a client's repeated connections can never lock every viewer out (the failure that made Take control return 1008) |
+| `loft-desktop-wm`, `loft-desktop-browser` | `computer` | openbox; Chromium with its profile under `/var/lib/loft/browser` |
 | `loft-computer-cua` | `computer` | `cua-computer-server` on `127.0.0.1:8000` |
 | `loft-agent-<name>.socket` → `loft-agent-<name>@.service` | `agent-<name>` | one agent process per `loftd` connection |
+| `loft-auth-<name>.socket` → `loft-auth-<name>@.service` | `agent-<name>` | one sign-in terminal per connection, for `/auth/<name>/terminal` |
 | `loft-terminal.socket` → `loft-terminal@.service` | `loft` | `loftd pty` for `/terminal/ws` |
+| `loft-vault.socket` → `loft-vault@.service` | root | creates, opens and resets an agent's encrypted home ([byo-subscription.md](byo-subscription.md#the-vault)) |
 
 Shared state goes through group `loftws` (gid 910, setgid `2770`) on `/var/lib/loft/workspace`. `loftvnc` (911) gates the VNC socket. Agent users are `agent-<name>` with gids from 920.
 
@@ -47,7 +51,7 @@ Every guest socket is `Accept=yes`, so each connection it accepts is a process: 
 | `/files/{path}` GET of a directory | no bound: one JSON array with every entry, and a `ReadDir` of a workspace with 100k files builds it in the guest's memory |
 | `/preview/{path}` GET or HEAD | 4 MiB for HTML and SVG, 32 MiB for supported raster images and PDFs; larger files remain downloadable |
 
-The `/acp/ws` limit is what a pasted prompt or an image block runs into. At 32 KiB a paste of a few pages of text closed the socket, which the workspace UI shows as a dropped connection; 1 MiB lets a prompt carry a large diff or a log and still bounds one connection's memory. Both numbers are now in `internal/guest/acp/ws.go` rather than in the library's default.
+The `/acp/ws` limit is what a pasted prompt or an image block runs into. At 32 KiB a paste of a few pages of text closed the socket, which the workspace UI shows as a dropped connection; 1 MiB lets a prompt carry a large diff or a log and still bounds one connection's memory. The limit is `maxWSMessage` in `internal/guest/acp/ws.go`.
 
 A subscriber's outgoing queue is capped at 2048 messages and 8 MiB (`maxQueuedMessages`, `maxQueuedBytes`). Past either the subscriber is closed and `/acp/ws` answers with `StatusTryAgainLater`, so a tab that stops reading (a suspended laptop, a stalled network) reconnects and re-attaches instead of growing the guest until it OOMs. Session replay of a 100 MB log still builds that whole log in memory when it is read, before the queue sees it; `SessionStore.Read` has no cap.
 
@@ -63,7 +67,7 @@ A line that cannot be appended is not the turn's result, so the turn carries on:
 
 ## Surface
 
-Every request needs `X-Loftbox-Tenant` and a constant-time match on `X-Loftbox-Key`; Caddy adds both from `/auth`, so another host process that reaches the hostfwd port gets nothing. Routes are in `internal/guest/loftd/server.go`; `/status`, `/acp/ws`, `/auth/{agent}/terminal`, `/terminal/ws`, `/desktop/`, `/desktop/ws`, `/desktop/wake` (POST), `/files/{path}` (GET, PUT, DELETE), `/preview/{path}` (GET, HEAD), `/routines` (GET, POST), `/routines/{id}` (PUT, PATCH, DELETE) and `/`.
+Every request needs `X-Loftbox-Tenant` and a constant-time match on `X-Loftbox-Key`; Caddy adds both from `/auth`, so another host process that reaches the hostfwd port gets nothing. Routes are in `internal/guest/loftd/server.go`; `/status`, `/acp/ws`, `/_loftbox/control/sessions` (GET, plus POST `/backup` and `/{id}/cancel`, host-only with a derived control header), `/auth/{agent}/terminal`, `/terminal/ws`, `/desktop/`, `/desktop/ws`, `/desktop/wake` (POST), `/files/{path}` (GET, PUT, DELETE), `/preview/{path}` (GET, HEAD), `/routines` (GET, POST), `/routines/{id}` (PUT, PATCH, DELETE) and `/`.
 
 File access runs through `internal/shared/confined`, which opens with `openat2` and `RESOLVE_BENEATH`, so symlinks cannot leave the workspace. Uploads land in unique, exclusively created temporary files and are renamed into place, and `PUT` creates any missing parent directories inside the workspace one segment at a time. `If-None-Match: *` uses an atomic no-replace rename and returns 412 on a collision. Downloads are always `Content-Disposition: attachment`; the separate preview route uses allowlisted inline content types, `nosniff` and a restrictive content security policy, including sandboxing for HTML and SVG.
 
@@ -75,7 +79,7 @@ Routines use `internal/guest/loftd/routines.go` and store a bounded list of defi
 
 - `/run/loft/agents/<name>.env`, mode 0600 owned by `agent-<name>`, with the gateway URL and key, `LOFT_MODELS_FILE`, `LOFT_DEFAULT_MODEL`, `LOFT_WORKSPACE` and the per-identity `HTTP_PROXY`;
 - `/run/loft/terminal.env`, mode 0600 owned by `loft`, the same shape for identity `terminal`;
-- `/run/loft/models.json`, mode 0640 root:`loftws`;
+- `/run/loft/models.json`, mode 0640 root:`loftws`, and `/run/loft/agents.json`, which tells `loftd` the agents this tenant may use;
 - `/etc/hosts` (`gateway.internal` to the slot's host TAP address) and an Xauthority file for the desktop.
 
 ## Computer use

@@ -9,6 +9,8 @@
 | `gateway/gateway.go` | `Gateway`, providers, options, limits (32 MiB request, 64 MiB response) |
 | `gateway/inference.go` | `authenticate`, `admit`, `forward`, request log and metrics |
 | `gateway/checks.go` | `prepare`: refused fields, hosted tools, the provider-fetch walker, `stream_options` |
+| `gateway/body.go` | request body edits |
+| `gateway/config.go` | `gateway.json` and the secrets it names |
 | `gateway/meter.go` | usage extraction per format |
 | `gateway/format.go` | served paths, error shapes per format |
 | `gateway/catalog.go`, `gateway/prices.json` | model catalog and cost rates, generated from pi-ai |
