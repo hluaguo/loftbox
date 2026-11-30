@@ -58,12 +58,21 @@ export function createAcpApp(opts: AcpServerOptions): { app: AgentApp; mcp: McpR
       protocolVersion: PROTOCOL_VERSION,
       agentCapabilities: {
         loadSession: true,
+        sessionCapabilities: { list: {} },
         promptCapabilities: { image: true },
       },
       agentInfo: {
         name: "loft-agent",
         version: "1.0.0",
       },
+    }))
+    .onRequest("session/list", async ({ params }) => ({
+      sessions: params.cwd && path.resolve(params.cwd) !== path.resolve(opts.workspaceDir) ? [] : opts.store.sessions().map((session) => ({
+        sessionId: session.id,
+        cwd: opts.workspaceDir,
+        title: session.title,
+        updatedAt: new Date(session.updated).toISOString(),
+      })),
     }))
     .onRequest("session/new", async ({ params }) => {
       const session = await opts.agent.createSession({});

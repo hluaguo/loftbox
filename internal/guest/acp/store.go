@@ -28,6 +28,7 @@ type SessionMeta struct {
 	Title          string    `json:"title"`
 	Created        time.Time `json:"created"`
 	Updated        time.Time `json:"updated"`
+	Imported       bool      `json:"imported,omitempty"`
 }
 
 type SessionLog struct {
@@ -57,6 +58,7 @@ type storeLine struct {
 	AgentSessionID string             `json:"agentSessionId,omitempty"`
 	Title          string             `json:"title,omitempty"`
 	Created        time.Time          `json:"created,omitempty"`
+	Imported       bool               `json:"imported,omitempty"`
 	At             time.Time          `json:"at,omitempty"`
 	Update         json.RawMessage    `json:"update,omitempty"`
 	ConfigOptions  []json.RawMessage  `json:"configOptions,omitempty"`
@@ -94,17 +96,7 @@ func (s *SessionStore) Create(meta SessionMeta, configOptions []json.RawMessage,
 	if err != nil {
 		return fmt.Errorf("create session %s: %w", meta.ID, err)
 	}
-	line := storeLine{
-		Type:           "header",
-		ID:             meta.ID,
-		Agent:          meta.Agent,
-		AgentSessionID: meta.AgentSessionID,
-		Title:          meta.Title,
-		Created:        meta.Created,
-		ConfigOptions:  configOptions,
-		Modes:          modes,
-		Models:         models,
-	}
+	line := sessionHeader(meta, configOptions, modes, models)
 	werr := writeJSONLine(f, line)
 	cerr := f.Close()
 	if werr == nil && cerr != nil {
@@ -119,6 +111,10 @@ func (s *SessionStore) Create(meta SessionMeta, configOptions []json.RawMessage,
 		return fmt.Errorf("create session %s: %w", meta.ID, err)
 	}
 	return nil
+}
+
+func sessionHeader(meta SessionMeta, configOptions []json.RawMessage, modes, models json.RawMessage) storeLine {
+	return storeLine{Type: "header", ID: meta.ID, Agent: meta.Agent, AgentSessionID: meta.AgentSessionID, Title: meta.Title, Created: meta.Created, At: meta.Updated, Imported: meta.Imported, ConfigOptions: configOptions, Modes: modes, Models: models}
 }
 
 func (s *SessionStore) AppendUpdate(id string, at time.Time, update json.RawMessage) error {
@@ -214,6 +210,10 @@ func (s *SessionStore) Read(id string) (SessionLog, error) {
 					Title:          line.Title,
 					Created:        line.Created,
 					Updated:        line.Created,
+					Imported:       line.Imported,
+				}
+				if line.At.After(log.Meta.Updated) {
+					log.Meta.Updated = line.At
 				}
 				log.ConfigOptions = line.ConfigOptions
 				log.Modes = line.Modes
@@ -314,6 +314,13 @@ func (s *SessionStore) Summary(id string) (SessionMeta, error) {
 				meta.AgentSessionID = line.AgentSessionID
 				meta.Title = line.Title
 				meta.Created = line.Created
+				meta.Imported = line.Imported
+				if line.Imported {
+					meta.Updated = line.Created
+				}
+				if line.At.After(meta.Updated) {
+					meta.Updated = line.At
+				}
 				seen = true
 			case line.Type == "meta" && line.Title != "":
 				meta.Title = line.Title
@@ -349,19 +356,12 @@ func (s *SessionStore) Summary(id string) (SessionMeta, error) {
 }
 
 func (s *SessionStore) List() ([]SessionMeta, error) {
-	entries, err := s.root.ReadDir(".")
+	ids, err := s.sessionIDs()
 	if err != nil {
-		return nil, fmt.Errorf("list sessions: %w", err)
+		return nil, err
 	}
-	out := make([]SessionMeta, 0, len(entries))
-	for _, entry := range entries {
-		if entry.IsDir() || !strings.HasSuffix(entry.Name, ".jsonl") {
-			continue
-		}
-		id := strings.TrimSuffix(entry.Name, ".jsonl")
-		if !validID(id) {
-			continue
-		}
+	out := make([]SessionMeta, 0, len(ids))
+	for _, id := range ids {
 		meta, err := s.Summary(id)
 		if err != nil {
 			if errors.Is(err, os.ErrNotExist) || errors.Is(err, errCorrupt) {
@@ -381,6 +381,23 @@ func (s *SessionStore) List() ([]SessionMeta, error) {
 		return out[i].ID < out[j].ID
 	})
 	return out, nil
+}
+
+func (s *SessionStore) sessionIDs() ([]string, error) {
+	entries, err := s.root.ReadDir(".")
+	if err != nil {
+		return nil, fmt.Errorf("list sessions: %w", err)
+	}
+	var ids []string
+	for _, entry := range entries {
+		if !entry.IsDir() && strings.HasSuffix(entry.Name, ".jsonl") {
+			id := strings.TrimSuffix(entry.Name, ".jsonl")
+			if validID(id) {
+				ids = append(ids, id)
+			}
+		}
+	}
+	return ids, nil
 }
 
 func writeJSONLine(w io.Writer, line storeLine) error {

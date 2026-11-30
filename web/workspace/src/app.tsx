@@ -493,6 +493,14 @@ export function App() {
           </div>
         )}
       </Show>
+      <Show when={active()?.historyPending && !signInAgent()}>
+        <div class="mx-auto flex w-full max-w-3xl shrink-0 items-center gap-2 px-6 pt-2 text-xs text-ink-muted">
+          <Show when={activeView()?.actionError} fallback={<><Spinner class="size-3.5" /> <span>Opening saved task…</span></>}>
+            <p class="flex-1">Saved task hasn’t opened yet.</p>
+            <Button size="xs" onClick={() => { const id = state.activeId; if (id) workspace.retryAttach(id) }}>Open again</Button>
+          </Show>
+        </div>
+      </Show>
       <Show
         when={state.activeId}
         keyed
@@ -543,7 +551,7 @@ export function App() {
                       onDraft={(value) => setDraftFor(id, value, epoch)}
                       onAddAttachment={(path) => addDraftAttachment(id, path, epoch)}
                       awaitingApproval={pendingPermission(open()) !== null}
-                      canSend={state.phase === "live"}
+                      canSend={state.phase === "live" && !active()?.historyPending}
                       onSend={(prompt) => epoch === storageEpoch && send(id, prompt)}
                       onCancel={() => workspace.cancel(id)}
                       onAnswer={(requestId, optionId) => workspace.answer(id, requestId, optionId)}

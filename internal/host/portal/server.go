@@ -39,17 +39,18 @@ const (
 )
 
 type Deps struct {
-	Units      Units
-	Imager     Imager
-	Prober     StatusProber
-	Memory     slotvm.Memory
-	SlotGIDs   SlotGIDs
-	Clock      clock.Clock
-	Log        *slog.Logger
-	HTTP       *http.Client
-	Web        fs.FS
-	PollEvery  time.Duration
-	SecretsDir string
+	Units          Units
+	Imager         Imager
+	Prober         StatusProber
+	SessionControl SessionControl
+	Memory         slotvm.Memory
+	SlotGIDs       SlotGIDs
+	Clock          clock.Clock
+	Log            *slog.Logger
+	HTTP           *http.Client
+	Web            fs.FS
+	PollEvery      time.Duration
+	SecretsDir     string
 }
 
 type Server struct {
@@ -66,8 +67,10 @@ type Server struct {
 	wsHost    string
 	pubHost   string
 
-	pendingMu sync.Mutex
-	pending   map[string]pendingEntry
+	pendingMu        sync.Mutex
+	pending          map[string]pendingEntry
+	backupDownloadMu sync.Mutex
+	backupDownloads  map[string]backupDownload
 }
 
 type pendingEntry struct {
@@ -119,18 +122,19 @@ func New(ctx context.Context, cfg Config, deps Deps) (*Server, error) {
 	ws, _ := url.Parse(cfg.WorkspaceURL)
 	reg := &metrics.Registry{}
 	s := &Server{
-		cfg:       cfg,
-		store:     st,
-		gateway:   &gatewayClient{base: strings.TrimRight(cfg.GatewayControl, "/"), token: token, client: deps.HTTP},
-		providers: map[string]*oidcProvider{},
-		clock:     deps.Clock,
-		log:       deps.Log,
-		web:       deps.Web,
-		metrics:   reg,
-		secure:    pub.Scheme == "https",
-		pubHost:   pub.Host,
-		wsHost:    ws.Host,
-		pending:   map[string]pendingEntry{},
+		cfg:             cfg,
+		store:           st,
+		gateway:         &gatewayClient{base: strings.TrimRight(cfg.GatewayControl, "/"), token: token, client: deps.HTTP},
+		providers:       map[string]*oidcProvider{},
+		clock:           deps.Clock,
+		log:             deps.Log,
+		web:             deps.Web,
+		metrics:         reg,
+		secure:          pub.Scheme == "https",
+		pubHost:         pub.Host,
+		wsHost:          ws.Host,
+		pending:         map[string]pendingEntry{},
+		backupDownloads: map[string]backupDownload{},
 	}
 	for name, pc := range cfg.Providers {
 		sec, err := secret.ReadFile(pc.ClientSecretFile)
@@ -149,6 +153,7 @@ func New(ctx context.Context, cfg Config, deps Deps) (*Server, error) {
 		units:           deps.Units,
 		imager:          deps.Imager,
 		prober:          deps.Prober,
+		sessionControl:  deps.SessionControl,
 		gateway:         s.gateway,
 		store:           st,
 		clock:           deps.Clock,
@@ -237,6 +242,10 @@ func (s *Server) Handler() http.Handler {
 	portal.HandleFunc("PUT /api/admin/agents/{agent}", s.withAdmin(s.adminPutAgent))
 	portal.HandleFunc("PUT /api/admin/agents/{agent}/tenants/{tenant}", s.withAdmin(s.adminPutAgentOverride))
 	portal.HandleFunc("DELETE /api/admin/agents/{agent}/tenants/{tenant}", s.withAdmin(s.adminDeleteAgentOverride))
+	portal.HandleFunc("GET /api/admin/agent-sessions/{tenant}", s.withAdmin(s.adminSessionInventory))
+	portal.HandleFunc("POST /api/admin/agent-sessions/{tenant}/backup", s.withAdmin(s.adminSessionBackup))
+	portal.HandleFunc("POST /api/admin/agent-sessions/{tenant}/{id}/cancel", s.withAdmin(s.adminSessionCancel))
+	portal.HandleFunc("POST /api/admin/agent-sessions/{tenant}/backup/{id}/download", s.withAdmin(s.adminSessionBackupLink))
 	portal.HandleFunc("GET /api/admin/events", s.withAdmin(s.adminEvents))
 	portal.HandleFunc("GET /api/admin/egress-audit", s.withAdmin(s.adminEgressAudit))
 	portal.HandleFunc("/api/admin/gateway/{path...}", s.withAdmin(s.adminGateway))
@@ -250,6 +259,7 @@ func (s *Server) Handler() http.Handler {
 	workspace := http.NewServeMux()
 	workspace.HandleFunc("GET /_loftbox/enter", s.enter)
 	workspace.HandleFunc("POST /_loftbox/logout", s.workspaceLogout)
+	workspace.HandleFunc("GET /_loftbox/session-backup", s.downloadSessionBackup)
 
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("X-Content-Type-Options", "nosniff")

@@ -38,6 +38,7 @@ type vm struct {
 	key        secret.Value
 	reason     string
 	stopping   bool
+	backupMu   sync.Mutex
 }
 
 type VMView struct {
@@ -101,6 +102,7 @@ type manager struct {
 	units           Units
 	imager          Imager
 	prober          StatusProber
+	sessionControl  SessionControl
 	gateway         *gatewayClient
 	store           *store
 	clock           clock.Clock
@@ -535,6 +537,20 @@ func (m *manager) sweep(ctx context.Context) {
 		m.mu.Unlock()
 		if err != nil || st.Busy || st.Desktop.Control || !idle {
 			continue
+		}
+		if m.sessionControl != nil {
+			m.backupBeforeIdleStop(ctx, c.id, c.vm)
+			st, err = m.prober.Status(ctx, c.s, c.id, c.key)
+			m.mu.Lock()
+			last = max(st.LastInput, st.Desktop.LastInput)
+			if err == nil && last > c.vm.lastAction.Unix() {
+				c.vm.lastAction = time.Unix(last, 0)
+			}
+			idle = m.vms[c.id] == c.vm && !c.vm.stopping && m.clock.Now().Sub(c.vm.lastAction) >= m.idleTimeout
+			m.mu.Unlock()
+			if err != nil || st.Busy || st.Desktop.Control || !idle {
+				continue
+			}
 		}
 		if err := m.stop(ctx, c.id, "idle"); err != nil {
 			m.log.Error("idle stop", "tenant", c.id, "err", err)

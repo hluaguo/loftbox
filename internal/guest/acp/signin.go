@@ -127,9 +127,12 @@ func (m *Manager) finishSignIn(agentName, methodID string, ok bool) {
 	}
 	agents := m.Agents()
 	m.mu.Lock()
-	defer m.mu.Unlock()
 	m.broadcastAllLocked(wsServerMsg{Type: "authenticated", Agent: agentName, MethodID: methodID, OK: boolPtr(ok)})
 	m.broadcastAllLocked(wsServerMsg{Type: "agents", DefaultAgent: m.cfg.DefaultAgent, Agents: agents})
+	m.mu.Unlock()
+	if ok {
+		m.refreshCatalogAsync(agentName)
+	}
 }
 
 func (m *Manager) verifySignIn(ctx context.Context, agentName string) bool {
@@ -149,6 +152,10 @@ func (m *Manager) probeAgentSession(ctx context.Context, agentName string) error
 	probeCtx, cancel := context.WithTimeout(ctx, signInProbeTimeout)
 	defer cancel()
 	ac := m.agentConns[agentName]
+	if err := ac.lockCatalog(probeCtx); err != nil {
+		return err
+	}
+	defer ac.unlockCatalog()
 	m.mu.Lock()
 	conn := ac.conn
 	m.mu.Unlock()
@@ -165,6 +172,16 @@ func (m *Manager) probeAgentSession(ctx context.Context, agentName string) error
 		McpServers: m.mcpServers(),
 	}, &res); err != nil {
 		return fmt.Errorf("session/new %s: %w", agentName, err)
+	}
+	if res.SessionID != "" {
+		m.mu.Lock()
+		defer m.mu.Unlock()
+		if m.closed {
+			return errors.New("acp manager closed")
+		}
+		if err := m.cfg.Sessions.ignoreNative(nativeTaskID(agentName, res.SessionID)); err != nil {
+			return err
+		}
 	}
 	return nil
 }
@@ -359,9 +376,12 @@ func (m *Manager) authenticateAsync(sub *wsSubscriber, agentName, methodID strin
 		ok := m.verifySignIn(m.ctx, agentName)
 		agents := m.Agents()
 		m.mu.Lock()
-		defer m.mu.Unlock()
 		m.clearSignInElicitationsLocked(agentName)
 		m.broadcastAllLocked(wsServerMsg{Type: "authenticated", Agent: agentName, MethodID: method, OK: boolPtr(ok)})
 		m.broadcastAllLocked(wsServerMsg{Type: "agents", DefaultAgent: m.cfg.DefaultAgent, Agents: agents})
+		m.mu.Unlock()
+		if ok {
+			m.refreshCatalogAsync(agentName)
+		}
 	}()
 }

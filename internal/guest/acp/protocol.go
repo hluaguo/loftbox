@@ -77,9 +77,31 @@ type InitializeParams struct {
 }
 
 type AgentCapabilities struct {
-	LoadSession        bool            `json:"loadSession"`
-	PromptCapabilities json.RawMessage `json:"promptCapabilities,omitempty"`
-	McpCapabilities    json.RawMessage `json:"mcpCapabilities,omitempty"`
+	LoadSession         bool                `json:"loadSession"`
+	PromptCapabilities  json.RawMessage     `json:"promptCapabilities,omitempty"`
+	McpCapabilities     json.RawMessage     `json:"mcpCapabilities,omitempty"`
+	SessionCapabilities SessionCapabilities `json:"sessionCapabilities,omitempty"`
+}
+
+type SessionCapabilities struct {
+	List *struct{} `json:"list,omitempty"`
+}
+
+type ListSessionsParams struct {
+	Cwd    string `json:"cwd"`
+	Cursor string `json:"cursor,omitempty"`
+}
+
+type SessionInfo struct {
+	SessionID string `json:"sessionId"`
+	Cwd       string `json:"cwd"`
+	Title     string `json:"title,omitempty"`
+	UpdatedAt string `json:"updatedAt,omitempty"`
+}
+
+type ListSessionsResult struct {
+	Sessions   []SessionInfo `json:"sessions"`
+	NextCursor string        `json:"nextCursor,omitempty"`
 }
 
 type AuthMethod struct {

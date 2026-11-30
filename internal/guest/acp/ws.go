@@ -294,6 +294,7 @@ func (m *Manager) handleWSMessage(ctx context.Context, sub *wsSubscriber, req ws
 		}
 		sub.enqueue(wsServerMsg{Type: "sessions", Sessions: &sessions, RequestID: req.RequestID})
 		m.mu.Unlock()
+		m.refreshCatalogsAsync()
 
 	case "session.new":
 		m.touchInput()
@@ -328,6 +329,10 @@ func (m *Manager) handleWSMessage(ctx context.Context, sub *wsSubscriber, req ws
 		m.mu.Unlock()
 
 	case "session.attach":
+		if err := m.adoptNative(ctx, sid); err != nil {
+			sub.enqueue(requestError(req, err))
+			return
+		}
 		m.mu.Lock()
 		snap, err := m.attachSessionLocked(sid, sub)
 		if err != nil {
@@ -349,7 +354,10 @@ func (m *Manager) handleWSMessage(ctx context.Context, sub *wsSubscriber, req ws
 			Replay:        true,
 		})
 		for _, event := range snap.Events {
-			msg := wsServerMsg{Type: "update", ID: meta.ID, Update: event.Update, Replay: true, At: event.At.Format(time.RFC3339Nano)}
+			msg := wsServerMsg{Type: "update", ID: meta.ID, Update: event.Update, Replay: true}
+			if !event.At.IsZero() {
+				msg.At = event.At.Format(time.RFC3339Nano)
+			}
 			if event.Status != "" {
 				msg.Type = "turn"
 				msg.Status = event.Status
