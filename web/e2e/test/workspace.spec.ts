@@ -1,4 +1,4 @@
-import { test, expect, openWorkspace } from "./fixtures.ts"
+import { test, expect, knownDefect, openWorkspace } from "./fixtures.ts"
 import { composer, expectReply, sendPrompt, sidebar, taskRow } from "./workspace-helpers.ts"
 import type { WebSocketRoute } from "@playwright/test"
 
@@ -33,8 +33,8 @@ test("rotated starter suggestions can be activated by a pointer", async ({ page,
   const suggestion = page.getByRole("button", { name: "Draft a follow-up email from my notes", exact: true })
   await expect(suggestion).toBeVisible()
   test.fail(true, "Known workspace pointer defect: hovering a rotated suggestion changes the composer layout and may lose its click.")
-  await suggestion.click()
-  await expect(composer(page)).toHaveValue(/Draft a short, friendly follow-up/)
+  await suggestion.click(knownDefect)
+  await expect(composer(page)).toHaveValue(/Draft a short, friendly follow-up/, knownDefect)
 })
 
 test("Shift+Enter preserves a multiline draft while Enter submits it", async ({ page, fixture }) => {
@@ -118,8 +118,8 @@ test("the task action menu is pointer-reachable above the conversation", async (
   const settle = page.getByRole("menuitem", { name: "Settle task" })
   await expect(settle).toBeVisible()
   test.fail(true, "Known task-rail popup defect: the conversation intercepts clicks on the open menu.")
-  await settle.click()
-  await expect(page.getByText(/Moved to Settled/)).toBeVisible()
+  await settle.click(knownDefect)
+  await expect(page.getByText(/Moved to Settled/)).toBeVisible(knownDefect)
 })
 
 test("approval is required before writing a file and can be collapsed and answered by keyboard", async ({ page, context, fixture }) => {

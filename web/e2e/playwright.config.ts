@@ -11,7 +11,7 @@ export default defineConfig({
   reporter: [["list"], ["html", { outputFolder: artifacts + "report", open: "never" }]],
   timeout: 30_000,
   expect: { timeout: 8_000 },
-  workers: 1,
+  workers: Number(process.env.LOFTDEV_E2E_WORKERS ?? 1),
   retries: 0,
   forbidOnly: true,
   use: {

@@ -1,4 +1,4 @@
-import { test, expect, openAdmin, provisionBob, signIn, withAccountPage } from "./fixtures.ts"
+import { test, expect, knownDefect, openAdmin, provisionBob, signIn, withAccountPage } from "./fixtures.ts"
 import type { Locator, Page } from "@playwright/test"
 import { readFile } from "node:fs/promises"
 
@@ -176,7 +176,7 @@ test("opening an inline price editor focuses its input for keyboard editing", as
   const input = page.getByRole("textbox", { name: "Input price for stub-completions" })
   await expect(input).toBeEditable()
   test.fail(true, "Known admin focus defect: InlineAmount focuses its input before it is attached to the document.")
-  await expect(input).toBeFocused()
+  await expect(input).toBeFocused(knownDefect)
 })
 
 test("default and existing-tenant budgets are edited independently and invalid RPM is rejected", async ({ page, fixture }) => {
