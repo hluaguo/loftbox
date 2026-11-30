@@ -56,6 +56,8 @@ type fakeMockAgent struct {
 	newErr     *acp.RPCError
 	promptErr  *acp.RPCError
 	cancelHook func()
+	listHook   func(acp.ListSessionsParams) (acp.ListSessionsResult, *acp.RPCError)
+	loadErr    *acp.RPCError
 
 	activeMu    sync.Mutex
 	activeConns []net.Conn
@@ -139,13 +141,13 @@ func (m *fakeMockAgent) serveConn(c net.Conn) {
 		_, err = c.Write(b)
 		return err
 	}
-	sendUpdate := func(upd any) {
+	sendUpdate := func(sessionID string, upd any) {
 		raw, _ := json.Marshal(upd)
 		m.mu.Lock()
 		m.history = append(m.history, raw)
 		m.mu.Unlock()
 		params, _ := json.Marshal(map[string]any{
-			"sessionId": "agent-s1",
+			"sessionId": sessionID,
 			"update":    json.RawMessage(raw),
 		})
 		_ = writeMsg(fakeRPC{JSONRPC: "2.0", Method: "session/update", Params: params})
@@ -202,7 +204,7 @@ func (m *fakeMockAgent) serveConn(c net.Conn) {
 func (m *fakeMockAgent) handleRPC(
 	msg fakeRPC,
 	writeMsg func(fakeRPC) error,
-	sendUpdate func(any),
+	sendUpdate func(string, any),
 	callClient func(string, any, any) error,
 ) {
 	reply := func(res any, rerr *acp.RPCError) {
@@ -222,11 +224,16 @@ func (m *fakeMockAgent) handleRPC(
 		_ = json.Unmarshal(msg.Params, &p)
 		m.mu.Lock()
 		m.initParams = &p
+		caps := acp.SessionCapabilities{}
+		if m.listHook != nil {
+			caps.List = &struct{}{}
+		}
 		m.mu.Unlock()
 		reply(acp.InitializeResult{
 			ProtocolVersion: acp.ProtocolVersion,
 			AgentCapabilities: acp.AgentCapabilities{
-				LoadSession: m.supportsL,
+				LoadSession:         m.supportsL,
+				SessionCapabilities: caps,
 			},
 			AuthMethods: []acp.AuthMethod{
 				{ID: "oauth", Name: "Sign in", Meta: json.RawMessage(`{"api-key":{"provider":"openai"}}`)},
@@ -277,17 +284,38 @@ func (m *fakeMockAgent) handleRPC(
 			ConfigOptions: []json.RawMessage{opt},
 		}, nil)
 
+	case "session/list":
+		var p acp.ListSessionsParams
+		_ = json.Unmarshal(msg.Params, &p)
+		m.mu.Lock()
+		hook := m.listHook
+		m.mu.Unlock()
+		if hook == nil {
+			m.t.Error("session/list called without advertised capability")
+			reply(nil, &acp.RPCError{Code: -32601, Message: "unknown method"})
+			return
+		}
+		res, err := hook(p)
+		reply(res, err)
+
 	case "session/load":
+		var p acp.LoadSessionParams
+		_ = json.Unmarshal(msg.Params, &p)
 		m.loadCount.Add(1)
 		m.mu.Lock()
 		hist := slices.Clone(m.history)
+		loadErr := m.loadErr
 		m.mu.Unlock()
 		for _, upd := range hist {
 			params, _ := json.Marshal(map[string]any{
-				"sessionId": "agent-s1",
+				"sessionId": p.SessionID,
 				"update":    upd,
 			})
 			_ = writeMsg(fakeRPC{JSONRPC: "2.0", Method: "session/update", Params: params})
+		}
+		if loadErr != nil {
+			reply(nil, loadErr)
+			return
 		}
 		opt, _ := json.Marshal(map[string]any{
 			"id":           "model",
@@ -302,6 +330,7 @@ func (m *fakeMockAgent) handleRPC(
 	case "session/prompt":
 		var p acp.PromptParams
 		_ = json.Unmarshal(msg.Params, &p)
+		update := func(value any) { sendUpdate(p.SessionID, value) }
 		m.mu.Lock()
 		hook := m.promptHook
 		promptErr := m.promptErr
@@ -311,7 +340,7 @@ func (m *fakeMockAgent) handleRPC(
 			return
 		}
 		if hook != nil {
-			res, err := hook(sendUpdate, callClient, p)
+			res, err := hook(update, callClient, p)
 			if err != nil {
 				reply(nil, &acp.RPCError{Code: -32603, Message: err.Error()})
 				return
@@ -319,7 +348,7 @@ func (m *fakeMockAgent) handleRPC(
 			reply(res, nil)
 			return
 		}
-		sendUpdate(map[string]any{
+		update(map[string]any{
 			"sessionUpdate": "agent_message_chunk",
 			"content":       map[string]any{"type": "text", "text": "hello back"},
 		})

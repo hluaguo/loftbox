@@ -64,6 +64,47 @@ export type AdminMe = {
 
 export type TenantAction = "suspend" | "resume" | "stop"
 
+export type SessionHistory = "captured" | "pending" | "unreadable"
+
+export type AgentSession = {
+  id: string
+  agent: string
+  created: string
+  updated: string
+  busy: boolean
+  awaitingApproval: boolean
+  history: SessionHistory
+}
+
+export type SessionCoverage = {
+  agent: string
+  state: "listed" | "not-checked" | "unsupported" | "locked" | "sign-in" | "unavailable"
+}
+
+export type SessionInventory = {
+  sessions: AgentSession[]
+  agents: SessionCoverage[]
+}
+
+export type SessionBackup = {
+  id: string
+  storedAt: string
+  bytes: number
+  manifest?: {
+    version: number
+    tenant: string
+    capturedAt: string
+    agents: SessionCoverage[]
+    sessions: (AgentSession & { bytes: number; sha256?: string })[]
+  }
+}
+
+export type AgentSessionsView = {
+  vm: VmView
+  inventory?: SessionInventory
+  backups: SessionBackup[]
+}
+
 export type OverrideBody = {
   enabled?: boolean
   signIn?: SignInMode
@@ -194,6 +235,12 @@ export function createAdminApi(options?: ApiOptions) {
     deleteTenant: async (id: string) => {
       await request(`/api/admin/tenants/${encoded(id)}`, { method: "DELETE" }, options)
     },
+    agentSessions: (tenant: string) => requestJson<AgentSessionsView>(`/api/admin/agent-sessions/${encoded(tenant)}`, {}, options),
+    backupSessions: (tenant: string) => requestJson<SessionBackup>(`/api/admin/agent-sessions/${encoded(tenant)}/backup`, { method: "POST", timeoutMs: 330_000 }, options),
+    cancelSession: async (tenant: string, id: string) => {
+      await request(`/api/admin/agent-sessions/${encoded(tenant)}/${encoded(id)}/cancel`, { method: "POST" }, options)
+    },
+    sessionBackupLink: (tenant: string, id: string) => requestJson<{ url: string }>(`/api/admin/agent-sessions/${encoded(tenant)}/backup/${encoded(id)}/download`, { method: "POST" }, options),
     agents: () => requestJson<AgentsView>("/api/admin/agents", {}, options),
     saveAgent: (name: string, policy: AgentPolicy) =>
       requestJson<AgentRow>(

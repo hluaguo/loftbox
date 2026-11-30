@@ -109,10 +109,14 @@ test("ACP lifecycle: initialize, MCP computer_* tools, permissions, config optio
       clientInfo: { name: "test", version: "1.0.0" },
     });
     assert.equal(init.agentCapabilities?.loadSession, true);
+    assert.deepEqual(init.agentCapabilities?.sessionCapabilities?.list, {});
     assert.equal(init.agentCapabilities?.promptCapabilities?.image, true);
 
     const created = await ctx.request<NewSessionResponse>("session/new", { cwd: wsDir, mcpServers: mcpCfg });
     createdSessionId = created.sessionId;
+    const listed = await ctx.request("session/list", { cwd: wsDir });
+    assert.deepEqual(listed.sessions.map((session) => [session.sessionId, session.cwd]), [[createdSessionId, wsDir]]);
+    assert.deepEqual((await ctx.request("session/list", { cwd: dir })).sessions, []);
     assert.equal(created.configOptions?.length, 2);
     const modelOptions = created.configOptions?.find((option) => option.id === "model");
     assert.ok(modelOptions?.type === "select");

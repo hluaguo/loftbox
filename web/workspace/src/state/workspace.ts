@@ -469,9 +469,9 @@ type ConfigRequest = {
   value: string
 }
 
-function messageTime(at: string | undefined): number {
+function messageTime(at: string | undefined, replay = false): number {
   const value = at === undefined ? NaN : Date.parse(at)
-  return Number.isFinite(value) ? value : Date.now()
+  return Number.isFinite(value) ? value : replay ? 0 : Date.now()
 }
 
 const CONNECTION_ERROR = "The workspace connection isn't ready. Try again after it reconnects."
@@ -777,7 +777,7 @@ export function createWorkspace(channel: AcpChannel, keys: VaultKeys = createVau
             if (message.update.sessionUpdate === "config_option_update") {
               if (!message.replay) applyConfig(message.id, v, message.update.configOptions)
             }
-            else applyUpdate(v, message.update, messageTime(message.at))
+            else applyUpdate(v, message.update, messageTime(message.at, message.replay))
           }
           const owner = draft.sessions.find((s) => s.id === message.id)?.agent
           if (owner && message.update.sessionUpdate === "available_commands_update") {
@@ -810,7 +810,7 @@ export function createWorkspace(channel: AcpChannel, keys: VaultKeys = createVau
           v.items.push({
             kind: "permission",
             key: nextKey("permission"),
-            at: messageTime(message.at),
+            at: messageTime(message.at, message.replay),
             requestId: message.requestId,
             toolCall: message.toolCall,
             options: message.options,
@@ -840,7 +840,7 @@ export function createWorkspace(channel: AcpChannel, keys: VaultKeys = createVau
         }
         case "turn": {
           const v = draft.views[message.id] ?? (!message.replay && (message.status === "error" || message.status === "cancelled") ? view(message.id, draft) : undefined)
-          const at = messageTime(message.at)
+          const at = messageTime(message.at, message.replay)
           if (message.replay) {
             if (!v) return
             if (message.status === "started") v.chunkBoundary = true
@@ -904,6 +904,11 @@ export function createWorkspace(channel: AcpChannel, keys: VaultKeys = createVau
           draft.signInPrompts = draft.signInPrompts.filter((p) => p.agent !== message.agent)
           if (message.ok) {
             draft.agents = draft.agents.map((agent) => (agent.name === message.agent ? { ...agent, connected: true, needsSignIn: false } : agent))
+            const saved = draft.sessions.find((session) => session.id === draft.activeId && session.agent === message.agent && session.historyPending)
+            if (saved) {
+              view(saved.id, draft).actionError = null
+              reattach = saved.id
+            }
             const pending = draft.pendingNew
             if (pending?.agent === message.agent && pending.waitingAuth) {
               restart = { ...pending, requestId: requestKey(), waitingAuth: false }
@@ -1183,6 +1188,10 @@ export function createWorkspace(channel: AcpChannel, keys: VaultKeys = createVau
       const v = state.views[id]
       const last = v ? lastPrompt(v) : null
       if (last) prompt(id, last)
+    },
+    retryAttach(id: string) {
+      setState((draft) => { view(id, draft).actionError = null })
+      attach(id, true)
     },
     cancel(id: string) {
       if (!send({ type: "cancel", id })) setState((draft) => { view(id, draft).actionError = CONNECTION_ERROR })

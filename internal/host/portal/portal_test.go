@@ -219,19 +219,20 @@ func (p *fakeProber) setLastInput(id tenant.ID, ts int64) {
 }
 
 type env struct {
-	t         *testing.T
-	idp       *idp
-	gw        *gateway.Gateway
-	gwControl *httptest.Server
-	gwInfer   *httptest.Server
-	cfg       portal.Config
-	srv       *portal.Server
-	portal    *httptest.Server
-	units     *fakeUnits
-	prober    *fakeProber
-	memory    slotvm.Memory
-	clock     *clock.Fake
-	stateDir  string
+	t              *testing.T
+	idp            *idp
+	gw             *gateway.Gateway
+	gwControl      *httptest.Server
+	gwInfer        *httptest.Server
+	cfg            portal.Config
+	srv            *portal.Server
+	portal         *httptest.Server
+	units          *fakeUnits
+	prober         *fakeProber
+	sessionControl portal.SessionControl
+	memory         slotvm.Memory
+	clock          *clock.Fake
+	stateDir       string
 }
 
 func newEnv(t *testing.T, capacity int, mutate ...func(*portal.ProviderConfig)) *env {
@@ -305,7 +306,7 @@ func newEnv(t *testing.T, capacity int, mutate ...func(*portal.ProviderConfig)) 
 func (e *env) start() {
 	e.t.Helper()
 	web := fstest.MapFS{"portal/index.html": {Data: []byte("<!doctype html>portal")}, "admin/index.html": {Data: []byte("<!doctype html>admin")}}
-	srv, err := portal.New(e.t.Context(), e.cfg, portal.Deps{Units: e.units, Imager: fakeImager{}, Prober: e.prober, Memory: e.memory, Clock: e.clock, Web: web, HTTP: httpx.Client(5 * time.Second), SlotGIDs: fakeSlotGIDs{gid: os.Getegid()}})
+	srv, err := portal.New(e.t.Context(), e.cfg, portal.Deps{Units: e.units, Imager: fakeImager{}, Prober: e.prober, SessionControl: e.sessionControl, Memory: e.memory, Clock: e.clock, Web: web, HTTP: httpx.Client(5 * time.Second), SlotGIDs: fakeSlotGIDs{gid: os.Getegid()}})
 	if err != nil {
 		e.t.Fatal(err)
 	}

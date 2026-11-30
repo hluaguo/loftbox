@@ -144,6 +144,32 @@ test("session.attach seeds the view from the server's session metadata", () => {
   dispose()
 })
 
+test("opening a discovered native task retries history without submitting a prompt", () => {
+  const channel = new FakeChannel()
+  const { workspace, dispose } = mount(channel)
+  const saved = { ...meta("native-1", "Native report"), agent: "codex" }
+  channel.deliver({ type: "sessions", sessions: [{ ...saved, busy: false, historyPending: true }] })
+  flush()
+  workspace.open(saved.id)
+  flush()
+  const first = channel.last("session.attach")
+  channel.deliver({ type: "error", id: saved.id, operation: "session.attach", requestId: first.requestId, message: "History unavailable" })
+  flush()
+  expect(workspace.state.views[saved.id]?.actionError).toBe("History unavailable")
+  workspace.retryAttach(saved.id)
+  flush()
+  const retry = channel.last("session.attach")
+  expect(retry.requestId).not.toBe(first.requestId)
+  channel.deliver({ type: "session", id: saved.id, session: saved, configOptions: CONFIG, busy: false, requestId: retry.requestId, replay: true })
+  channel.deliver({ type: "update", id: saved.id, replay: true, update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "Saved answer" } } })
+  channel.deliver({ type: "replay.done", id: saved.id, requestId: retry.requestId })
+  flush()
+  expect(workspace.state.sessions[0]?.historyPending).toBeUndefined()
+  expect(workspace.state.views[saved.id]?.items).toEqual([expect.objectContaining({ kind: "agent", at: 0, text: "Saved answer" })])
+  expect(channel.sent.some((message) => message.type === "prompt")).toBe(false)
+  dispose()
+})
+
 test("a started turn keeps running and only a finished turn clears it and resumes the queue", () => {
   const channel = new FakeChannel()
   const { workspace, dispose } = mount(channel)

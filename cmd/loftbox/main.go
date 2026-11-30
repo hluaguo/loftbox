@@ -100,7 +100,8 @@ func runPortal(ctx context.Context, log *slog.Logger, args []string) error {
 	}
 	srv, err := portal.New(ctx, cfg, portal.Deps{
 		Units: portal.Systemctl{}, Imager: portal.Mkfs{}, Prober: portal.HTTPProber{Client: httpx.Client(3 * time.Second)},
-		Log: log, Web: portal.Web(),
+		SessionControl: portal.HTTPSessionControl{Client: httpx.Streaming(3 * time.Minute)},
+		Log:            log, Web: portal.Web(),
 	})
 	if err != nil {
 		return err

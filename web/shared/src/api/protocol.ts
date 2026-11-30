@@ -52,6 +52,7 @@ export type SessionSummary = {
   readonly updated: string
   readonly busy: boolean
   readonly pendingPermission?: PendingPermission
+  readonly historyPending?: boolean
 }
 
 export type ClientMessage =

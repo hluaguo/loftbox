@@ -62,7 +62,7 @@ test("signing in again explains the reset before sending anything", async () => 
   expect(document.activeElement).toBe(confirm)
   expect(screen.getByRole("button", { name: "Cancel" })).toBeTruthy()
   expect(screen.getByRole("region", { name: "Sign in to Claude Code" }).textContent).toContain(
-    "This browser gets a new key, Claude Code signs in again from scratch, its local conversation history is deleted, and other browsers are signed out.",
+    "This browser gets a new key, Claude Code signs in again from scratch, the agent's own conversation history is deleted, and other browsers are signed out. Tasks already saved by Loftbox and session backups remain.",
   )
   expect(vaultMessages(sent)).toEqual([])
 })

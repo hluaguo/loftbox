@@ -6,7 +6,7 @@ import { Button } from "@ui-sdk/solid/button"
 import type { JSX } from "@solidjs/web"
 import { For, Show } from "solid-js"
 
-export type Page = "tenants" | "agents" | "models" | "egress" | "activity"
+export type Page = "tenants" | "agents" | "sessions" | "models" | "egress" | "activity"
 
 type Destination = {
   readonly page: Page
@@ -18,6 +18,7 @@ type Destination = {
 const destinations: readonly Destination[] = [
   { page: "tenants", label: "Tenants", icon: "table", href: "/admin/tenants" },
   { page: "agents", label: "Agents", icon: "spark", href: "/admin/agents" },
+  { page: "sessions", label: "Sessions", icon: "listChecks", href: "/admin/sessions" },
   { page: "models", label: "Models & budgets", icon: "layers", href: "/admin/models" },
   { page: "egress", label: "Egress", icon: "globe", href: "/admin/egress" },
   { page: "activity", label: "Activity", icon: "listChecks", href: "/admin/activity" },

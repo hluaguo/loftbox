@@ -43,13 +43,14 @@ test("a first load shows a quiet skeleton before the empty tenant list", async (
   expect(screen.queryByRole("table")).toBeNull()
 })
 
-test("the rail has five rows and every row has a route", async () => {
+test("the rail has six rows and every row has a route", async () => {
   const server = shellServer()
   render(() => <App api={server.api} />)
   const rail = nav()
   expect([...rail.querySelectorAll("a, button")].map((row) => row.textContent)).toEqual([
     "Tenants",
     "Agents",
+    "Sessions",
     "Models & budgets",
     "Egress",
     "Activity",
@@ -58,6 +59,7 @@ test("the rail has five rows and every row has a route", async () => {
   expect(tenants.getAttribute("href")).toBe("/admin/tenants")
   expect(tenants.getAttribute("aria-current")).toBe("page")
   expect(within(rail).getByRole("link", { name: "Agents" }).getAttribute("href")).toBe("/admin/agents")
+  expect(within(rail).getByRole("link", { name: "Sessions" }).getAttribute("href")).toBe("/admin/sessions")
   expect(within(rail).getByRole("link", { name: "Models & budgets" }).getAttribute("href")).toBe("/admin/models")
   expect(within(rail).getByRole("link", { name: "Egress" }).getAttribute("href")).toBe("/admin/egress")
   expect(within(rail).getByRole("link", { name: "Activity" }).getAttribute("href")).toBe("/admin/activity")
@@ -76,10 +78,11 @@ test("the footer opens the workspace and signs out", async () => {
   expect(signOut?.getAttribute("action")).toBe("/logout")
 })
 
-test("each of the three new rail rows routes", async () => {
+test("each additional rail row routes", async () => {
   const server = shellServer()
   render(() => <App api={server.api} />)
   const pages = [
+    { label: "Sessions", path: "/admin/sessions" },
     { label: "Models & budgets", path: "/admin/models" },
     { label: "Egress", path: "/admin/egress" },
     { label: "Activity", path: "/admin/activity" },
