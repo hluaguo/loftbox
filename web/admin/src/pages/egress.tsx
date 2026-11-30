@@ -6,7 +6,7 @@ import { Button } from "@loftbox/shared/ui/button"
 import { ChoiceSelect, type Choice } from "@loftbox/shared/ui/select"
 import { Segmented, type Segment } from "@loftbox/shared/ui/segmented"
 import { Input } from "@ui-sdk/solid/input"
-import { createMemo, createSignal, Show, untrack } from "solid-js"
+import { createMemo, createSignal, For, Show, untrack } from "solid-js"
 
 const modes: readonly Segment[] = [
   { value: "denylist", label: "denylist" },
@@ -43,6 +43,7 @@ export function EgressPage(props: { api: AdminApi }) {
   const [error, setError] = createSignal<string | null>(null)
   const [savingMode, setSavingMode] = createSignal(false)
   const [drafting, setDrafting] = createSignal(false)
+  const [editing, setEditing] = createSignal<string | null>(null)
   const [host, setHost] = createSignal("")
   const [action, setAction] = createSignal<"allow" | "deny">("allow")
   const [agent, setAgent] = createSignal("")
@@ -65,28 +66,45 @@ export function EgressPage(props: { api: AdminApi }) {
 
   const meaning = () =>
     policy()?.mode === "allowlist"
-      ? "Only the hosts in these rules may be reached."
-      : "Every host may be reached except those in these rules."
+      ? "Unmatched public hosts are denied."
+      : "Unmatched public hosts are allowed."
 
   const agentLabel = (name: string) => agents().find((row) => row.name === name)?.label ?? name
 
-  const agentItems = (): readonly Choice[] => [
-    { value: "", label: "Every agent" },
-    { value: "guest", label: "Guest" },
-    { value: "terminal", label: "Terminal" },
-    ...agents().map((row) => ({ value: row.name, label: row.label })),
-  ]
+  const agentItems = (): readonly Choice[] => {
+    const items = [
+      { value: "", label: "Every agent" },
+      { value: "guest", label: "Guest" },
+      { value: "terminal", label: "Terminal" },
+      ...agents().map((row) => ({ value: row.name, label: row.label })),
+    ]
+    if (!items.some((item) => item.value === agent())) items.push({ value: agent(), label: agent() })
+    return items
+  }
 
   const beginDraft = () => {
     setError(null)
+    setConfirming(null)
+    setEditing(null)
     setHost("")
     setAction("allow")
     setAgent("")
     setDrafting(true)
   }
 
+  const beginEdit = (rule: RuleRow) => {
+    setError(null)
+    setConfirming(null)
+    setEditing(rule.key)
+    setHost(rule.host)
+    setAction(rule.action)
+    setAgent(rule.agent ?? "")
+    setDrafting(true)
+  }
+
   const cancelDraft = () => {
     setDrafting(false)
+    setEditing(null)
     setHost("")
   }
 
@@ -108,26 +126,30 @@ export function EgressPage(props: { api: AdminApi }) {
     }
   }
 
-  const addRule = async () => {
+  const saveRule = async () => {
     const value = host().trim().toLowerCase()
     if (!policy() || pendingRule() || value === "") return
     const rule: EgressRule = { host: value, action: action(), ...(agent() === "" ? {} : { agent: agent() }) }
+    const editKey = editing()
     setPendingRule(true)
     setError(null)
     try {
       await enqueue(() => untrack(async () => {
         const current = policy()
         if (!current) return
-        if (current.rules.some((candidate) => ruleKey(candidate) === ruleKey(rule))) {
+        const target = rows().find((candidate) => candidate.key === editKey)
+        if (editKey !== null && !target) throw new Error("rule unavailable")
+        if (current.rules.some((candidate, index) => index !== target?.index && ruleKey(candidate) === ruleKey(rule))) {
           setError("That rule already exists.")
           return
         }
-        const saved = await api.saveEgress({ mode: current.mode, rules: [...current.rules, rule] })
+        const rules = target ? current.rules.map((candidate, index) => index === target.index ? rule : candidate) : [...current.rules, rule]
+        const saved = await api.saveEgress({ mode: current.mode, rules })
         setPolicy({ ...current, ...saved })
         cancelDraft()
       }))
     } catch {
-      setError("Couldn't add the rule.")
+      setError(editKey === null ? "Couldn't add the rule." : "Couldn't save the rule.")
     } finally {
       setPendingRule(false)
     }
@@ -172,11 +194,13 @@ export function EgressPage(props: { api: AdminApi }) {
         <Show
           when={confirming() === rule.key}
           fallback={
+          <span class="inline-flex items-center gap-1">
+            <Button size="xs" variant="ghost" aria-label={`Edit ${rule.host}`} disabled={drafting() || removing() !== null} onClick={() => beginEdit(rule)}>Edit</Button>
             <Button
               size="xs"
               variant="ghost"
               aria-label={`Remove ${rule.host}`}
-              disabled={removing() !== null}
+              disabled={drafting() || removing() !== null}
               onClick={() => {
                 setError(null)
                 setConfirming(rule.key)
@@ -184,6 +208,7 @@ export function EgressPage(props: { api: AdminApi }) {
             >
               Remove
             </Button>
+          </span>
           }
         >
           <span class="inline-flex items-center justify-end gap-2">
@@ -209,36 +234,38 @@ export function EgressPage(props: { api: AdminApi }) {
     <tr class="border-t border-line bg-surface">
       <td class="px-3 py-2">
         <Input
-          aria-label="New rule host"
+          aria-label={editing() === null ? "New rule host" : "Edit rule host"}
           placeholder="api.example.com"
           value={host()}
           disabled={pendingRule()}
           onValueChange={(value) => setHost(value)}
           onKeyDown={(event) => {
-            if (event.key === "Enter") {
+            if (event.key === "Enter" && !event.isComposing) {
               event.preventDefault()
-              void addRule()
+              void saveRule()
             }
-            if (event.key === "Escape") {
+            if (event.key === "Escape" && !pendingRule()) {
               event.preventDefault()
               cancelDraft()
             }
           }}
+          ref={(element) => element.focus()}
           class="h-7 w-full rounded-lg border border-line-strong bg-surface px-2 text-[13px] text-ink"
         />
       </td>
       <td class="px-3 py-2">
         <ChoiceSelect
-          label="New rule action"
+          label={editing() === null ? "New rule action" : "Edit rule action"}
           items={actions}
           value={action()}
+          disabled={pendingRule()}
           onValueChange={(value) => {
             if (value === "allow" || value === "deny") setAction(value)
           }}
         />
       </td>
       <td class="px-3 py-2">
-        <ChoiceSelect label="New rule agent" items={agentItems()} value={agent()} onValueChange={setAgent} />
+        <ChoiceSelect label={editing() === null ? "New rule agent" : "Edit rule agent"} items={agentItems()} value={agent()} disabled={pendingRule()} onValueChange={setAgent} />
       </td>
       <td class="px-3 py-2 text-right">
         <Button size="xs" variant="ghost" disabled={pendingRule()} onClick={cancelDraft}>
@@ -249,9 +276,9 @@ export function EgressPage(props: { api: AdminApi }) {
           size="xs"
           variant="secondary"
           disabled={pendingRule() || host().trim() === ""}
-          onClick={() => void addRule()}
+          onClick={() => void saveRule()}
         >
-          Add
+          {editing() === null ? "Add" : "Save rule"}
         </Button>
       </td>
     </tr>
@@ -261,7 +288,7 @@ export function EgressPage(props: { api: AdminApi }) {
     <Page
       title="Egress"
       action={
-        <Button size="sm" variant="secondary" disabled={!policy() || drafting()} onClick={beginDraft}>
+        <Button size="sm" variant="secondary" disabled={!policy() || drafting() || removing() !== null} onClick={beginDraft}>
           Add rule
         </Button>
       }
@@ -281,7 +308,17 @@ export function EgressPage(props: { api: AdminApi }) {
                   }}
                 />
                 <p class="text-sm text-ink-muted">{meaning()}</p>
+                <p class="text-xs text-ink-muted">Matching deny rules take precedence over matching allows. Changes govern new connections after the proxy refreshes (normally within 30 seconds).</p>
               </div>
+              <section aria-label="Protected provider hosts" class="mb-6 flex flex-col gap-2 rounded-xl border border-line bg-surface p-3">
+                <h2 class="text-sm font-medium text-ink">Protected provider hosts</h2>
+                <p class="text-xs text-ink-muted">Provider API hosts are blocked automatically in both modes. Configured sign-in hosts for agents using personal provider accounts are handled by their agent policy. Internal network restrictions still apply.</p>
+                <Show when={current().providerHosts.length > 0} fallback={<p class="text-xs text-ink-subtle">No provider hosts listed.</p>}>
+                  <ul class="flex flex-wrap gap-2">
+                    <For each={current().providerHosts}>{(name) => <li class="break-all rounded-lg border border-line px-2 py-1 font-mono text-xs text-ink-muted">{name}</li>}</For>
+                  </ul>
+                </Show>
+              </section>
               <Show when={error()}>
                 {(message) => (
                   <div class="mb-3">

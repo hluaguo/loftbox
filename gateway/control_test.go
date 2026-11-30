@@ -99,6 +99,30 @@ func TestDefaultsRefuseAnUnpricedHostedTool(t *testing.T) {
 	}
 }
 
+func TestDefaultModelsMustBePriced(t *testing.T) {
+	h := newHarness(t, func(cfg *gateway.Config) {
+		cfg.Defaults.Models = []string{"stub-completions"}
+	})
+	_, before := h.do(h.control, "GET", "/control/defaults", h.admin, nil)
+	var d gateway.Defaults
+	if err := json.Unmarshal(before, &d); err != nil {
+		t.Fatal(err)
+	}
+	d.Models = []string{"stub-completions", "stub-unpriced"}
+	resp, body := h.do(h.control, "PUT", "/control/defaults", h.admin, d)
+	if resp.StatusCode != http.StatusBadRequest || !strings.Contains(string(body), "not served with a price") {
+		t.Fatalf("unpriced default model: %d %s", resp.StatusCode, body)
+	}
+	if _, after := h.do(h.control, "GET", "/control/defaults", h.admin, nil); string(after) != string(before) {
+		t.Fatalf("refused setting changed defaults: %s", after)
+	}
+	d.Models = []string{"stub-completions", "stub-responses", "stub-completions"}
+	resp, body = h.do(h.control, "PUT", "/control/defaults", h.admin, d)
+	if err := json.Unmarshal(body, &d); err != nil || resp.StatusCode != http.StatusOK || !slices.Equal(d.Models, []string{"stub-completions", "stub-responses"}) {
+		t.Fatalf("priced defaults: %d %s %v", resp.StatusCode, body, err)
+	}
+}
+
 func TestRemovingModelPriceRetiresUnavailableEntitlement(t *testing.T) {
 	h := newHarness(t)
 	h.key(alice)

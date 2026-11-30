@@ -36,13 +36,15 @@ const accessChoices: readonly Choice[] = [
 const signInChoices: readonly Choice[] = [{ value: "inherit", label: "Inherit sign-in" }, ...modes]
 
 type ScopeChoice = "all" | "none" | "selected"
+type AccessChoice = "inherit" | "enabled" | "disabled"
+type SignInChoice = "inherit" | SignInMode
 
 function scopeChoiceOf(scope: TenantScope): ScopeChoice {
   return typeof scope === "string" ? scope : "selected"
 }
 
 function signInMeaning(mode: SignInMode): string {
-  return mode === "gateway" ? "The workspace pays with its own key." : "Each person signs in with their own account."
+  return mode === "gateway" ? "Uses the organization's gateway and budget." : "Uses each person's provider account, outside gateway metering."
 }
 
 function SignInControl(props: {
@@ -81,7 +83,7 @@ function SignInControl(props: {
 export function AgentsPage(props: { api: AdminApi }) {
   const api = untrack(() => props.api)
   const enqueue = mutationQueue()
-  const [view, setView] = createStore<{ agents: AgentRow[] }>({ agents: [] })
+  const [view, setView] = createStore<{ defaultAgent: string; agents: AgentRow[] }>({ defaultAgent: "", agents: [] })
   const [loaded, setLoaded] = createSignal(false)
   const [tenants, setTenants] = createSignal<readonly TenantRow[]>([])
   const [loadError, setLoadError] = createSignal(false)
@@ -91,6 +93,8 @@ export function AgentsPage(props: { api: AdminApi }) {
   const [sheetPending, setSheetPending] = createSignal(false)
   const [sheetError, setSheetError] = createSignal<string | null>(null)
   const [addTarget, setAddTarget] = createSignal<string | null>(null)
+  const [newAccess, setNewAccess] = createSignal<AccessChoice>("inherit")
+  const [newSignIn, setNewSignIn] = createSignal<SignInChoice>("inherit")
   const [scopeChoice, setScopeChoice] = createSignal<ScopeChoice>("all")
   const [scopeDraft, setScopeDraft] = createSignal<readonly string[]>([])
 
@@ -98,6 +102,7 @@ export function AgentsPage(props: { api: AdminApi }) {
     try {
       const [agentsView, tenantList] = await Promise.all([api.agents(), api.tenants()])
       setView((current) => {
+        current.defaultAgent = agentsView.defaultAgent
         current.agents = [...agentsView.agents]
       })
       setTenants(tenantList)
@@ -128,11 +133,15 @@ export function AgentsPage(props: { api: AdminApi }) {
     setOpenName(null)
     setSheetError(null)
     setAddTarget(null)
+    setNewAccess("inherit")
+    setNewSignIn("inherit")
   }
 
   const openAgent = (agent: AgentRow) => {
     setSheetError(null)
     setAddTarget(null)
+    setNewAccess("inherit")
+    setNewSignIn("inherit")
     setScopeChoice(scopeChoiceOf(agent.policy.tenants))
     setScopeDraft(typeof agent.policy.tenants === "string" ? [] : [...agent.policy.tenants])
     setOpenName(agent.name)
@@ -200,16 +209,20 @@ export function AgentsPage(props: { api: AdminApi }) {
 
   const addOverride = async (agent: AgentRow) => {
     const tenant = addTarget() ?? remaining()[0]?.id
-    if (!tenant || sheetPending()) return
+    const access = newAccess()
+    const signIn = newSignIn()
+    if (!tenant || sheetPending() || (access === "inherit" && signIn === "inherit")) return
+    const body: OverrideBody = { enabled: access === "inherit" ? undefined : access === "enabled", signIn: signIn === "inherit" ? undefined : signIn }
     setSheetPending(true)
     setSheetError(null)
     try {
       await enqueue(() => untrack(async () => {
-        const current = currentAgent(agent.name)
-        const saved = await api.addOverride(agent.name, tenant, { enabled: true, signIn: current.policy.signIn })
+        const saved = await api.addOverride(agent.name, tenant, body)
         patchAgent(agent.name, (draft) => { reconcile(saved.overrides, "tenant")(draft.overrides) })
       }))
       setAddTarget(null)
+      setNewAccess("inherit")
+      setNewSignIn("inherit")
     } catch {
       setSheetError(`Couldn't add the override for ${tenantName(tenant)}.`)
     } finally {
@@ -259,7 +272,12 @@ export function AgentsPage(props: { api: AdminApi }) {
   }
 
   const columns: readonly Column<AgentRow>[] = [
-    { key: "agent", header: "Agent", cell: (agent) => agent.label },
+    { key: "agent", header: "Agent", cell: (agent) => (
+      <span class="flex flex-col gap-0.5">
+        <span>{agent.label}</span>
+        <Show when={agent.name === view.defaultAgent}><span class="text-xs font-normal text-ink-muted">Configured default</span></Show>
+      </span>
+    ) },
     {
       key: "signIn",
       header: "Sign-in",
@@ -290,6 +308,7 @@ export function AgentsPage(props: { api: AdminApi }) {
 
   return (
     <Page title="Agents">
+      <p class="mb-4 text-sm text-ink-muted">Access and sign-in changes apply on the tenant's next workspace start. Gateway budgets do not cover agents using personal provider accounts.</p>
       <Show when={!loadError()} fallback={<LoadFailure message="Couldn't load agents." onRetry={() => void load()} />}>
         <Show when={loaded()} fallback={<TableSkeleton label="Loading agents…" columns={3} />}>
           <Show when={view.agents.length > 0} fallback={<Empty icon="spark" message="No agents are installed." />}>
@@ -416,9 +435,9 @@ export function AgentsPage(props: { api: AdminApi }) {
                     </Show>
                     <Show
                       when={remaining().length > 0}
-                      fallback={<p class="text-xs text-ink-subtle">Every tenant has an override.</p>}
+                      fallback={<p class="text-xs text-ink-subtle">{tenants().length === 0 ? "No tenants have signed in yet." : "Every tenant has an override."}</p>}
                     >
-                      <div class="flex items-end gap-2">
+                      <div class="flex flex-col gap-2 rounded-xl border border-line bg-surface p-3">
                         <div class="min-w-0 flex-1">
                           <div class="mb-1 text-xs text-ink-subtle">Add a tenant</div>
                           <ChoiceSelect
@@ -429,14 +448,13 @@ export function AgentsPage(props: { api: AdminApi }) {
                             disabled={sheetPending()}
                           />
                         </div>
-                        <Button
-                          size="sm"
-                          variant="secondary"
-                          disabled={sheetPending()}
-                          onClick={() => void addOverride(agent())}
-                        >
-                          Add override
-                        </Button>
+                        <div class="flex flex-wrap items-center gap-2">
+                          <ChoiceSelect label="Access for new override" items={accessChoices} value={newAccess()} disabled={sheetPending()} onValueChange={(value) => { if (value === "inherit" || value === "enabled" || value === "disabled") setNewAccess(value) }} />
+                          <ChoiceSelect label="Sign-in for new override" items={signInChoices} value={newSignIn()} disabled={sheetPending()} onValueChange={(value) => { if (value === "inherit" || value === "gateway" || value === "user") setNewSignIn(value) }} />
+                        </div>
+                        <div>
+                          <Button size="sm" variant="secondary" disabled={sheetPending() || (newAccess() === "inherit" && newSignIn() === "inherit")} onClick={() => void addOverride(agent())}>Add override</Button>
+                        </div>
                       </div>
                     </Show>
                     <Show when={sheetError()}>{(message) => <RowError message={message()} />}</Show>

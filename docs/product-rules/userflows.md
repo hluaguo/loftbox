@@ -13,7 +13,7 @@ Tenant content never loads on the portal origin.
 | Origin | App | Role |
 | --- | --- | --- |
 | Portal (`publicUrl`) | `web/portal` | OIDC sign-in, signed-out, and admission-denied states |
-| Portal (`publicUrl/admin/*`) | `web/admin` | Operator/admin console (Tenants, Models & budgets, Agents, Egress, Activity) |
+| Portal (`publicUrl/admin/*`) | `web/admin` | Operator/admin console (Tenants, Agents, Sessions, Models & budgets, Egress, Activity) |
 | Workspace (`workspaceUrl`) | `web/workspace` | Main knowledge-work desk (Task rail, Conversation, Deliverable Preview, Files, Desktop, Terminal) |
 | Workspace (`workspaceUrl/desktop/`) | `web/desktop` | Embedded and full-window noVNC desktop viewer |
 
@@ -138,8 +138,9 @@ Tenant content never loads on the portal origin.
 
 | Page | Capabilities |
 | --- | --- |
-| **Tenants** | View tenant identity, slot, VM state, last seen, and spend vs. budget; `Suspend` (immediate VM stop, key disable, session delete), `Resume`, `Stop VM`, and `Delete` (explicit confirmation) |
-| **Models & budgets** | Inspect catalog, override base, cache and tier pricing, set entitled models, budgets, RPM, and optional USD/hour limits, and enable individual hosted-tool types for defaults or individual tenants once priced ([PRODUCT.md](../../PRODUCT.md) §1 P10) |
-| **Agents** | Configure default and per-tenant access and `gateway` vs. `user` sign-in policy independently for each installed ACP agent |
-| **Egress** | Switch `denylist` / `allowlist` mode and edit global or per-agent domain rules |
-| **Activity** | Inspect gateway request logs, egress audit decisions, and VM lifecycle events; load older retained rows within stated limits |
+| **Tenants** | Search and filter identities, refresh VM state and spend vs. budget, distinguish missing or unavailable key data, and inspect slot and queue details; `Suspend` (VM stop, key disable, session delete), `Resume`, `Stop VM`, and `Delete` (explicit confirmation) |
+| **Models & budgets** | Set limits for new and existing tenants independently of model selection, choose the global reset period, inspect the catalog, override base, cache and tier pricing (including tier thresholds), set entitled models, and enable individual hosted-tool types for defaults or individual tenants once priced ([PRODUCT.md](../../PRODUCT.md) §1 P10) |
+| **Agents** | Configure default and per-tenant access and `gateway` vs. `user` sign-in policy independently for each installed ACP agent, explicitly choosing which fields to override and which to inherit |
+| **Sessions** | Inspect each tenant's session inventory, live task status and history capture coverage; confirm cancellation of a running turn, create backups on running workspaces, and download dated backups. Inspect sleeping workspaces without waking them. |
+| **Egress** | Switch `denylist` / `allowlist` mode, see automatically protected provider hosts, and add, edit or remove global or per-agent domain rules |
+| **Activity** | Inspect gateway request logs, egress audit decisions, and VM lifecycle events for all tenants or one tenant and a chosen time range; refresh or load older retained rows within stated limits |

@@ -169,12 +169,8 @@ func (h *hostCheck) checkAdmissionOutsider(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	code, err := outsider.login(ctx, "outsider@outside.test", devPassword)
-	if err != nil {
+	if err := outsider.expectSignInRefusal(ctx, "outsider@outside.test", "refused"); err != nil {
 		return fmt.Errorf("outsider login: %w", err)
-	}
-	if code != http.StatusForbidden {
-		return fmt.Errorf("outsider admission status = %d, want 403", code)
 	}
 	return nil
 }
@@ -1374,12 +1370,8 @@ func (h *hostCheck) checkSuspend(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	loginCode, err := suspendedLogin.login(ctx, "bob@loftbox.test", devPassword)
-	if err != nil {
-		return err
-	}
-	if loginCode != http.StatusForbidden {
-		return fmt.Errorf("suspended tenant login status = %d, want 403", loginCode)
+	if err := suspendedLogin.expectSignInRefusal(ctx, "bob@loftbox.test", "suspended"); err != nil {
+		return fmt.Errorf("suspended tenant login: %w", err)
 	}
 	if _, code, err := h.admin.doText(ctx, h.admin.client, http.MethodPost, devPortalURL+"/api/admin/tenants/"+string(h.bob.id)+"/resume", nil, nil); err != nil || code >= 300 {
 		return fmt.Errorf("resume bob: code=%d err=%w", code, err)
@@ -1621,6 +1613,41 @@ type devSession struct {
 	email    string
 }
 
+type devSignInError struct{ reason string }
+
+func (e *devSignInError) Error() string { return "portal sign-in: " + e.reason }
+
+func portalSignInFailure(u *url.URL) error {
+	if u.Scheme+"://"+u.Host == devPortalURL && u.Path == "/" {
+		if reason := u.Query().Get("error"); reason != "" {
+			return &devSignInError{reason: reason}
+		}
+	}
+	return nil
+}
+
+func (s *devSession) expectSignInRefusal(ctx context.Context, email, reason string) error {
+	code, err := s.login(ctx, email, devPassword)
+	var failure *devSignInError
+	if !errors.As(err, &failure) {
+		if err != nil {
+			return err
+		}
+		return fmt.Errorf("login returned %d without a %q refusal", code, reason)
+	}
+	if code != http.StatusOK || failure.reason != reason {
+		return fmt.Errorf("login returned %d with refusal %q, want 200 with %q", code, failure.reason, reason)
+	}
+	_, code, err = s.doText(ctx, s.client, http.MethodGet, devPortalURL+"/api/me", nil, nil)
+	if err != nil {
+		return err
+	}
+	if code != http.StatusUnauthorized {
+		return fmt.Errorf("refused login /api/me = %d, want 401", code)
+	}
+	return nil
+}
+
 func newDevSession() (*devSession, error) {
 	tr := httpx.Transport()
 	dialer := &net.Dialer{Timeout: 10 * time.Second}
@@ -1673,6 +1700,9 @@ func (s *devSession) login(ctx context.Context, email, password string) (int, er
 		}
 		if resp.StatusCode == http.StatusForbidden {
 			return resp.StatusCode, nil
+		}
+		if err := portalSignInFailure(resp.Request.URL); err != nil {
+			return resp.StatusCode, err
 		}
 		if resp.Request.URL.Host == "ws.loftbox.localhost:8080" || (resp.Request.URL.Host == "portal.loftbox.localhost:8080" && resp.Request.URL.Path == "/wake") {
 			return http.StatusOK, nil

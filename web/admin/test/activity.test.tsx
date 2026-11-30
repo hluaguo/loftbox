@@ -1,7 +1,7 @@
 import { render, screen, waitFor, within } from "@solidjs/testing-library"
 import { beforeEach, expect, test } from "vitest"
 import { App } from "../src/app.tsx"
-import { createServer, egressLine, gatewayRequest, vmEvent } from "./fixtures.ts"
+import { createServer, egressLine, gatewayRequest, tenant, vmEvent } from "./fixtures.ts"
 
 beforeEach(() => {
   window.history.replaceState({}, "", "/admin/activity")
@@ -17,6 +17,12 @@ function sinceOf(url: string): number | null {
 function insideRange<T extends { ts: string }>(rows: readonly T[], url: string): T[] {
   const since = sinceOf(url)
   return since === null ? [...rows] : rows.filter((row) => Date.parse(row.ts) >= since * 1000)
+}
+
+function scoped<T extends { ts: string; tenant: string }>(rows: T[], url: string, initial: number) {
+  const query = new URL(url, "http://admin.test").searchParams
+  const id = query.get("tenant")
+  return insideRange(rows, url).filter((row) => id === null || row.tenant === id).slice(0, Number(query.get("limit") ?? initial))
 }
 
 function activityServer() {
@@ -110,4 +116,62 @@ test("activity filters by kind and opens the raw record", async () => {
   expect(within(events).getByText("started")).toBeTruthy()
   expect(within(events).getByText("slot 2")).toBeTruthy()
   expect(screen.queryByText("api.example.com")).toBeNull()
+})
+
+test("selecting a tenant filters every kind before record limits, and refresh keeps the chosen limit", async () => {
+  const requestRows = [gatewayRequest({ tenant: "retired", model: "retired-model" }), ...Array.from({ length: 101 }, (_, index) => gatewayRequest({ id: `bob-${index}`, tenant: "globex", model: `bob-model-${index}` }))]
+  const auditRows = [egressLine({ tenant: "acme" }), egressLine({ tenant: "globex", host: "bob.example.test" })]
+  const eventRows = [vmEvent({ tenant: "acme" }), vmEvent({ tenant: "globex", detail: "Bob's event" })]
+  const server = createServer((request) => {
+    if (request.url === "/api/me") return { body: { tenant: "acme", role: "admin", name: "A", email: "a@corp.test" } }
+    if (request.url === "/api/admin/tenants") return { body: [tenant(), tenant({ id: "globex", name: "Bob", email: "bob@corp.test" })] }
+    if (request.url.startsWith(endpoints[0])) return { body: scoped(requestRows, request.url, 100) }
+    if (request.url.startsWith(endpoints[1])) return { body: scoped(auditRows, request.url, 200) }
+    if (request.url.startsWith(endpoints[2])) return { body: scoped(eventRows, request.url, 500) }
+    return { status: 404 }
+  })
+  render(() => <App api={server.api} />)
+  const table = await screen.findByRole("table", { name: "Requests" })
+  expect(within(table).getByText("retired-model")).toBeTruthy()
+  await waitFor(() => expect(within(table).getAllByText("Bob").length).toBeGreaterThan(0))
+  screen.getByRole("combobox", { name: "Activity tenant" }).click()
+  const bob = await screen.findByRole("option", { name: /Bob.*bob@corp.test/ })
+  bob.click()
+  await waitFor(() => expect(screen.queryByText("retired-model")).toBeNull())
+  for (const endpoint of endpoints) await waitFor(() => expect(server.calls.some((call) => call.url.startsWith(endpoint) && new URL(call.url, "http://admin.test").searchParams.get("tenant") === "globex")).toBe(true))
+  await screen.findByRole("table", { name: "Requests" })
+  screen.getByRole("button", { name: "Load older records" }).click()
+  expect(await screen.findByText("bob-model-100")).toBeTruthy()
+  screen.getByRole("button", { name: "Refresh activity" }).click()
+  await waitFor(() => expect(server.calls.filter((call) => call.url.startsWith(endpoints[0]) && call.url.includes("limit=200") && call.url.includes("tenant=globex"))).toHaveLength(2))
+  const kinds = screen.getByRole("radiogroup", { name: "Activity kind" })
+  within(kinds).getByRole("radio", { name: "Egress" }).click()
+  expect(await screen.findByText("bob.example.test")).toBeTruthy()
+  expect(screen.queryByText("api.example.com")).toBeNull()
+  within(kinds).getByRole("radio", { name: "VM events" }).click()
+  expect(await screen.findByText("Bob's event")).toBeTruthy()
+  screen.getByRole("combobox", { name: "Activity tenant" }).click()
+  expect(await screen.findByRole("option", { name: "retired" })).toBeTruthy()
+})
+
+test("refresh preserves a selected tenant even when it was deleted and has no retained activity", async () => {
+  let rows = [tenant({ name: "Former member", id: "former", email: "former@corp.test" })]
+  const server = createServer((request) => {
+    if (request.url === "/api/me") return { body: { tenant: "acme", role: "admin", name: "A", email: "a@corp.test" } }
+    if (request.url === "/api/admin/tenants") return { body: rows }
+    if (endpoints.some((endpoint) => request.url.startsWith(endpoint))) return { body: [] }
+    return { status: 404 }
+  })
+  render(() => <App api={server.api} />)
+  await screen.findByText("No requests in the last 24 hours.")
+  screen.getByRole("combobox", { name: "Activity tenant" }).click()
+  const former = await screen.findByRole("option", { name: /Former member/ })
+  former.click()
+  await waitFor(() => expect(screen.getByRole("combobox", { name: "Activity tenant" }).textContent).toContain("Former member"))
+  await screen.findByText("No requests in the last 24 hours.")
+  rows = []
+  screen.getByRole("button", { name: "Refresh activity" }).click()
+  await waitFor(() => expect(screen.getByRole("combobox", { name: "Activity tenant" }).textContent).toContain("former"))
+  screen.getByRole("combobox", { name: "Activity tenant" }).click()
+  expect(await screen.findByRole("option", { name: "former" })).toBeTruthy()
 })

@@ -1,5 +1,5 @@
-import { dateTime, relativeTime, spend } from "../format.ts"
-import type { AdminApi, EgressAuditLine, GatewayRequest, VmEvent } from "../http.ts"
+import { dateTime, relativeTime, spend, tenantLabel } from "../format.ts"
+import type { AdminApi, EgressAuditLine, GatewayRequest, TenantRow, VmEvent } from "../http.ts"
 import { Empty, LoadFailure, Page } from "../page.tsx"
 import { DataTable, TableSkeleton, type Column } from "../table.tsx"
 import { ChoiceSelect, type Choice } from "@loftbox/shared/ui/select"
@@ -56,6 +56,17 @@ function tenantOf(entry: Entry): string {
   return entry.record.tenant
 }
 
+function TenantIdentity(props: { id: string; tenant?: TenantRow }) {
+  return (
+    <span class="flex flex-col gap-0.5 text-ink-muted">
+      <span>{props.tenant ? tenantLabel(props.tenant) : props.id || "Unknown tenant"}</span>
+      <Show when={props.tenant && props.tenant.email !== tenantLabel(props.tenant)}>
+        <span class="text-xs text-ink-subtle">{props.tenant?.email}</span>
+      </Show>
+    </span>
+  )
+}
+
 export function ActivityPage(props: { api: AdminApi }) {
   const api = untrack(() => props.api)
   const [requests, setRequests] = createSignal<readonly GatewayRequest[]>([])
@@ -65,24 +76,58 @@ export function ActivityPage(props: { api: AdminApi }) {
   const [limits, setLimits] = createSignal(initialLimits)
   const [kind, setKind] = createSignal<Kind>("requests")
   const [range, setRange] = createSignal("24h")
+  const [tenantFilter, setTenantFilter] = createSignal("")
+  const [tenants, setTenants] = createSignal<readonly TenantRow[]>([])
+  const [seenTenants, setSeenTenants] = createSignal<readonly string[]>([])
+  const [directoryError, setDirectoryError] = createSignal(false)
   const [selected, setSelected] = createSignal<Entry | null>(null)
 
   let generation = 0
   let since = sinceFor("24h")
 
-  const loadKind = async (which: Kind, current: number, start: number | undefined, limit: number, markLoading = true) => {
+  const tenantFor = (id: string) => tenants().find((row) => row.id === id)
+  const tenantDescription = (id: string) => {
+    const row = tenantFor(id)
+    if (!row) return id || "Unknown tenant"
+    const name = tenantLabel(row)
+    return row.email && row.email !== name ? `${name} · ${row.email}` : name
+  }
+
+  const tenantItems = (): readonly Choice[] => {
+    const ids = [...new Set([...tenants().map((row) => row.id), ...seenTenants(), tenantFilter()].filter(Boolean))]
+    return [{ value: "", label: "All tenants" }, ...ids.map((id) => ({ value: id, label: tenantDescription(id) }))]
+  }
+
+  const remember = (records: readonly { tenant: string }[]) => setSeenTenants((current) => [...new Set([...current, ...records.map((row) => row.tenant).filter(Boolean)])])
+
+  const loadDirectory = async () => {
+    try {
+      setTenants(await api.tenants())
+      setDirectoryError(false)
+    } catch {
+      setDirectoryError(true)
+    }
+  }
+
+  const loadKind = async (which: Kind, current: number, start: number | undefined, limit: number, tenant: string, markLoading = true) => {
     if (markLoading) setStatus((previous) => ({ ...previous, [which]: "loading" }))
     const requested = limit === initialLimits[which] ? undefined : limit
     try {
       if (which === "requests") {
-        const list = await api.requests(start, requested)
-        if (current === generation) setRequests(list)
+        const list = await api.requests(start, requested, tenant || undefined)
+        if (current !== generation) return
+        setRequests(list)
+        remember(list)
       } else if (which === "egress") {
-        const list = await api.egressAudit(start, requested)
-        if (current === generation) setAudit(list)
+        const list = await api.egressAudit(start, requested, tenant || undefined)
+        if (current !== generation) return
+        setAudit(list)
+        remember(list)
       } else {
-        const list = await api.events(start, requested)
-        if (current === generation) setEvents(list)
+        const list = await api.events(start, requested, tenant || undefined)
+        if (current !== generation) return
+        setEvents(list)
+        remember(list)
       }
       if (current !== generation) return
       setStatus((previous) => ({ ...previous, [which]: "loaded" }))
@@ -92,36 +137,50 @@ export function ActivityPage(props: { api: AdminApi }) {
     }
   }
 
-  const load = (value: string) => {
+  const load = (value: string, tenant: string, resetLimits: boolean) => {
     const current = ++generation
     since = sinceFor(value)
-    setLimits(initialLimits)
+    const nextLimits = resetLimits ? initialLimits : limits()
+    setLimits(nextLimits)
     setRequests([])
     setAudit([])
     setEvents([])
-    void loadKind("requests", current, since, initialLimits.requests)
-    void loadKind("egress", current, since, initialLimits.egress)
-    void loadKind("events", current, since, initialLimits.events)
+    void loadKind("requests", current, since, nextLimits.requests, tenant)
+    void loadKind("egress", current, since, nextLimits.egress, tenant)
+    void loadKind("events", current, since, nextLimits.events, tenant)
   }
-  void loadKind("requests", generation, since, initialLimits.requests, false)
-  void loadKind("egress", generation, since, initialLimits.egress, false)
-  void loadKind("events", generation, since, initialLimits.events, false)
+  void loadDirectory()
+  void loadKind("requests", generation, since, initialLimits.requests, "", false)
+  void loadKind("egress", generation, since, initialLimits.egress, "", false)
+  void loadKind("events", generation, since, initialLimits.events, "", false)
 
   const count = () => kind() === "requests" ? requests().length : kind() === "egress" ? audit().length : events().length
   const limit = () => limits()[kind()]
-  const possiblyMore = () => count() >= limit() || kind() === "egress"
+  const possiblyMore = () => count() >= limit()
   const loadOlder = () => {
     const which = kind()
     if (status()[which] !== "loaded") return
     const next = Math.min(limit() * 2, maximumLimits[which])
     setLimits((previous) => ({ ...previous, [which]: next }))
-    void loadKind(which, generation, since, next)
+    void loadKind(which, generation, since, next, tenantFilter())
   }
 
   const chooseRange = (value: string) => {
     setRange(value)
     setSelected(null)
-    load(value)
+    load(value, tenantFilter(), true)
+  }
+
+  const chooseTenant = (value: string) => {
+    setTenantFilter(value)
+    setSelected(null)
+    load(range(), value, true)
+  }
+
+  const refresh = () => {
+    setSelected(null)
+    void loadDirectory()
+    load(range(), tenantFilter(), false)
   }
 
   const emptyMessage = () => {
@@ -142,7 +201,7 @@ export function ActivityPage(props: { api: AdminApi }) {
       header: "Time",
       cell: (row) => <span class="text-ink-muted">{relativeTime(row.ts)}</span>,
     },
-    { key: "tenant", header: "Tenant", cell: (row) => <span class="text-ink-muted">{row.tenant}</span> },
+    { key: "tenant", header: "Tenant", cell: (row) => <TenantIdentity id={row.tenant} tenant={tenantFor(row.tenant)} /> },
     { key: "status", header: "Status", align: "end", cell: (row) => <span class="text-ink-muted">{row.status}</span> },
     { key: "cost", header: "Spend", align: "end", cell: (row) => spend(row.cost_usd) },
   ]
@@ -154,8 +213,10 @@ export function ActivityPage(props: { api: AdminApi }) {
       header: "Time",
       cell: (row) => <span class="text-ink-muted">{relativeTime(row.ts)}</span>,
     },
-    { key: "tenant", header: "Tenant", cell: (row) => <span class="text-ink-muted">{row.tenant}</span> },
+    { key: "tenant", header: "Tenant", cell: (row) => <TenantIdentity id={row.tenant} tenant={tenantFor(row.tenant)} /> },
+    { key: "identity", header: "Identity", cell: (row) => <span class="text-ink-muted">{row.identity}</span> },
     { key: "action", header: "Action", align: "end", cell: (row) => <span class="text-ink-muted">{row.action}</span> },
+    { key: "reason", header: "Reason", cell: (row) => <span class="text-ink-muted">{row.reason || "–"}</span> },
   ]
 
   const eventColumns: readonly Column<VmEvent>[] = [
@@ -165,7 +226,7 @@ export function ActivityPage(props: { api: AdminApi }) {
       header: "Time",
       cell: (row) => <span class="text-ink-muted">{relativeTime(row.ts)}</span>,
     },
-    { key: "tenant", header: "Tenant", cell: (row) => <span class="text-ink-muted">{row.tenant}</span> },
+    { key: "tenant", header: "Tenant", cell: (row) => <TenantIdentity id={row.tenant} tenant={tenantFor(row.tenant)} /> },
     {
       key: "detail",
       header: "Detail",
@@ -174,7 +235,7 @@ export function ActivityPage(props: { api: AdminApi }) {
   ]
 
   return (
-    <Page title="Activity">
+    <Page title="Activity" action={<Button size="sm" variant="secondary" aria-label="Refresh activity" disabled={status()[kind()] === "loading"} onClick={refresh}>Refresh</Button>}>
           <div class="mb-4 flex flex-wrap items-center gap-2">
             <Segmented
               label="Activity kind"
@@ -186,8 +247,10 @@ export function ActivityPage(props: { api: AdminApi }) {
               }}
             />
             <ChoiceSelect label="Time range" items={ranges} value={range()} onValueChange={chooseRange} />
+            <ChoiceSelect label="Activity tenant" items={tenantItems()} value={tenantFilter()} onValueChange={chooseTenant} />
           </div>
-      <Show when={status()[kind()] !== "error"} fallback={<LoadFailure message="Couldn't load activity." onRetry={() => void loadKind(kind(), generation, since, limit())} />}>
+      <Show when={directoryError()}><p class="mb-3 text-xs text-ink-muted">{tenants().length > 0 ? "Couldn't refresh tenant names. Showing the last known identities." : "Couldn't load tenant names. Activity is still available by tenant ID."}</p></Show>
+      <Show when={status()[kind()] !== "error"} fallback={<LoadFailure message="Couldn't load activity." onRetry={() => void loadKind(kind(), generation, since, limit(), tenantFilter())} />}>
         <Show when={status()[kind()] === "loaded"} fallback={<TableSkeleton label="Loading activity…" columns={5} />}>
           <div class="mb-3 flex flex-wrap items-center justify-between gap-2 text-xs text-ink-muted">
             <p>
@@ -226,7 +289,7 @@ export function ActivityPage(props: { api: AdminApi }) {
                 label="Egress decisions"
                 columns={auditColumns}
                 rows={audit()}
-                rowKey={(row) => `${row.ts} ${row.host} ${row.port}`}
+                rowKey={(row) => `${row.ts} ${row.tenant} ${row.identity} ${row.host} ${row.port}`}
                 openLabel={(row) => `Open ${row.host}`}
                 onOpen={(row) => open({ kind: "egress", record: row })}
                 openOnRowPress
@@ -237,7 +300,7 @@ export function ActivityPage(props: { api: AdminApi }) {
                 label="VM events"
                 columns={eventColumns}
                 rows={events()}
-                rowKey={(row) => `${row.ts} ${row.kind} ${row.detail}`}
+                rowKey={(row) => `${row.ts} ${row.tenant} ${row.kind} ${row.detail}`}
                 openLabel={(row) => `Open ${row.kind}`}
                 onOpen={(row) => open({ kind: "events", record: row })}
                 openOnRowPress
@@ -263,7 +326,7 @@ export function ActivityPage(props: { api: AdminApi }) {
                   <div class="min-w-0 flex-1">
                     <DrawerTitle class="truncate text-base font-semibold text-ink">{entryTitle(entry())}</DrawerTitle>
                     <div class="truncate text-xs text-ink-subtle">
-                      {dateTime(entry().record.ts)} · {tenantOf(entry())}
+                      {dateTime(entry().record.ts)} · {tenantDescription(tenantOf(entry()))}
                     </div>
                   </div>
                   <DrawerClose

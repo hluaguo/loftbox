@@ -1,7 +1,8 @@
 import { InlineAmount, InlineRemove, InlineText } from "../edit.tsx"
-import { budget, rate, spend, tenantLabel, tokens } from "../format.ts"
+import { BudgetDefaults, BudgetFact, TenantBudgets } from "../budgets.tsx"
+import { rate, spend, tenantLabel, tokens } from "../format.ts"
 import { gatewayHostedTools, hostedToolLabel } from "../hosted-tools.ts"
-import type { AdminApi, GatewayDefaults, GatewayKey, GatewayModel, HostedToolPrices, KeyPatch, ModelPrice, PriceRates, TenantRow } from "../http.ts"
+import type { AdminApi, GatewayDefaults, GatewayKey, GatewayModel, HostedToolPrices, KeyPatch, ModelPrice, PriceRates, PriceTier, TenantRow } from "../http.ts"
 import { NewPrice, PriceSchedule } from "../model-rates.tsx"
 import { mutationQueue } from "../mutations.ts"
 import { Empty, LoadFailure, Page, RowError } from "../page.tsx"
@@ -10,17 +11,7 @@ import { Icon } from "@loftbox/shared/ui/icon"
 import { Button } from "@loftbox/shared/ui/button"
 import { Checkbox, CheckboxIndicator } from "@ui-sdk/solid/checkbox"
 import { Drawer, DrawerBackdrop, DrawerClose, DrawerContent, DrawerTitle } from "@ui-sdk/solid/drawer"
-import type { JSX } from "@solidjs/web"
 import { createSignal, createStore, For, reconcile, Show, untrack } from "solid-js"
-
-function Fact(props: { label: string; children: JSX.Element }) {
-  return (
-    <div class="flex flex-col gap-0.5 bg-surface p-3">
-      <div class="text-sm font-medium tabular-nums text-ink">{props.children}</div>
-      <div class="text-xs text-ink-subtle">{props.label}</div>
-    </div>
-  )
-}
 
 function changedList(values: readonly string[], value: string, enabled: boolean): string[] {
   return enabled ? [...new Set([...values, value])] : values.filter((candidate) => candidate !== value)
@@ -65,6 +56,7 @@ export function ModelsPage(props: { api: AdminApi }) {
   const [prices, setPrices] = createSignal<HostedToolPrices>({})
   const [tenants, setTenants] = createSignal<readonly TenantRow[]>([])
   const [loadError, setLoadError] = createSignal(false)
+  const [keyRefreshError, setKeyRefreshError] = createSignal(false)
   const [openId, setOpenId] = createSignal<string | null>(null)
   const [openTool, setOpenTool] = createSignal<string | null>(null)
   const [defaultError, setDefaultError] = createSignal<string | null>(null)
@@ -85,6 +77,7 @@ export function ModelsPage(props: { api: AdminApi }) {
       setKeys(keyList)
       setTenants(tenantList)
       setLoadError(false)
+      setKeyRefreshError(false)
     } catch {
       setLoadError(true)
     }
@@ -136,11 +129,19 @@ export function ModelsPage(props: { api: AdminApi }) {
     const current = defaults()
     if (!current) throw new Error("defaults unavailable")
     const next = change(current)
+    next.models = pricedModels(next.models)
     if (next.allowedHostedTools) next.allowedHostedTools = pricedTools(next.allowedHostedTools)
-    setDefaults(await api.saveGatewayDefaults(next))
+    const saved = await api.saveGatewayDefaults(next)
+    setDefaults(saved)
+    if (saved.budgetReset !== current.budgetReset) {
+      try {
+        setKeys(await api.keys())
+        setKeyRefreshError(false)
+      } catch {
+        setKeyRefreshError(true)
+      }
+    }
   }))
-
-  const saveBudget = (value: number) => saveDefaults((current) => ({ ...current, budgetUsd: value }))
 
   const toggleDefault = async (kind: "models" | "allowedHostedTools", id: string, checked: boolean) => {
     setDefaultError(null)
@@ -170,6 +171,25 @@ export function ModelsPage(props: { api: AdminApi }) {
       : { ...model.cost, tiers: model.cost.tiers?.map((tier) => tier.inputTokensAbove === threshold ? { ...tier, [field]: value } : tier) }
     replaceModel(await api.saveModel({ ...model, cost }))
   }))
+
+  const changeTiers = (id: string, change: (tiers: readonly PriceTier[]) => PriceTier[]) => enqueue(() => untrack(async () => {
+    const model = currentModel(id)
+    if (!model.cost) throw new Error("model has no price")
+    const tiers = change(model.cost.tiers ?? []).toSorted((a, b) => a.inputTokensAbove - b.inputTokensAbove)
+    replaceModel(await api.saveModel({ ...model, cost: { ...model.cost, tiers } }))
+  }))
+
+  const saveThreshold = (id: string, previous: number, next: number) => changeTiers(id, (tiers) => {
+    if (!Number.isSafeInteger(next) || next < 0 || !tiers.some((tier) => tier.inputTokensAbove === previous) || tiers.some((tier) => tier.inputTokensAbove === next)) throw new Error("invalid threshold")
+    return tiers.map((tier) => tier.inputTokensAbove === previous ? { ...tier, inputTokensAbove: next } : tier)
+  })
+
+  const addTier = (id: string, tier: PriceTier) => changeTiers(id, (tiers) => {
+    if (tiers.some((candidate) => candidate.inputTokensAbove === tier.inputTokensAbove)) throw new Error("duplicate threshold")
+    return [...tiers, tier]
+  })
+
+  const removeTier = (id: string, threshold: number) => changeTiers(id, (tiers) => tiers.filter((tier) => tier.inputTokensAbove !== threshold))
 
   const setPrice = (id: string, cost: ModelPrice) => enqueue(() => untrack(async () => {
     const model = currentModel(id)
@@ -324,23 +344,16 @@ export function ModelsPage(props: { api: AdminApi }) {
     <Page title="Models & budgets">
       <Show when={!loadError()} fallback={<LoadFailure message="Couldn't load models and budgets." onRetry={() => void load()} />}>
         <Show when={models() && defaults()} fallback={<TableSkeleton label="Loading models…" columns={8} />}>
-          <section
-            aria-label="Defaults"
-            class="mb-6 grid grid-cols-2 gap-px overflow-hidden rounded-xl border border-line bg-line sm:grid-cols-3"
-          >
-            <Fact label="Default budget">
-              <InlineAmount
-                label="Default budget"
-                value={defaults()?.budgetUsd ?? null}
-                format={budget}
-                errorLabel="Couldn't save the default budget."
-                size="sm"
-                onSave={saveBudget}
-              />
-            </Fact>
+          <p class="mb-6 text-sm text-ink-muted">These limits and prices apply to gateway traffic, not agents using their own provider accounts. Model access is enforced by the gateway; the workspace's model picker updates on its next start.</p>
+          <section aria-label="Defaults" class="mb-6 flex flex-col gap-3">
+            <h2 class="text-base font-semibold text-ink">Defaults</h2>
+            <Show when={defaults()}>{(value) => <BudgetDefaults value={value()} onSave={(patch) => saveDefaults((current) => ({ ...current, ...patch }))} />}</Show>
+            <h3 class="text-sm font-medium text-ink">Hosted tools</h3>
+            <p class="text-xs text-ink-muted">USD per call. A tool must have a price before it can be allowed.</p>
+            <div class="grid grid-cols-2 gap-px overflow-hidden rounded-xl border border-line bg-line sm:grid-cols-3">
             <For each={tools()}>
               {(tool) => (
-                <Fact label={hostedToolLabel(tool)}>
+                <BudgetFact label={hostedToolLabel(tool)}>
                   <div class="flex flex-wrap items-center gap-2">
                     <InlineAmount
                       label={`Price of ${hostedToolLabel(tool)}`}
@@ -363,10 +376,13 @@ export function ModelsPage(props: { api: AdminApi }) {
                       Permissions
                     </Button>
                   </div>
-                </Fact>
+                </BudgetFact>
               )}
             </For>
+            </div>
           </section>
+          <TenantBudgets keys={keys()} tenantName={tenantName} onSave={saveKey} refreshError={keyRefreshError()} />
+          <h2 class="mb-3 text-base font-semibold text-ink">Models</h2>
           <Show
             when={(models() ?? []).length > 0}
             fallback={<Empty icon="layers" message="No model has a price yet." />}
@@ -415,7 +431,13 @@ export function ModelsPage(props: { api: AdminApi }) {
                   <section aria-label="Pricing" class="flex flex-col gap-3">
                     <h3 class="text-sm font-medium text-ink">Pricing</h3>
                     <Show when={model().cost} fallback={<NewPrice onSave={(cost) => setPrice(model().id, cost)} />}>
-                      {(cost) => <PriceSchedule cost={cost()} onRate={(field, value, threshold) => savePrice(model().id, field, value, threshold)} />}
+                      {(cost) => <PriceSchedule
+                        cost={cost()}
+                        onRate={(field, value, threshold) => savePrice(model().id, field, value, threshold)}
+                        onThreshold={(previous, next) => saveThreshold(model().id, previous, next)}
+                        onAdd={(tier) => addTier(model().id, tier)}
+                        onRemove={(threshold) => removeTier(model().id, threshold)}
+                      />}
                     </Show>
                   </section>
                   <section aria-label={`Tenants entitled to ${model().id}`} class="flex flex-col gap-3">
@@ -450,39 +472,6 @@ export function ModelsPage(props: { api: AdminApi }) {
                                   {tenantName(key.tenant)}
                                 </span>
                                 <span class="text-xs tabular-nums text-ink-subtle">{spend(key.spentUsd)}</span>
-                              </div>
-                              <div class="flex flex-wrap items-baseline gap-x-4 gap-y-1 ps-6 text-xs text-ink-subtle">
-                                <span class="inline-flex items-baseline gap-1">
-                                  <InlineAmount
-                                    label={`Budget for ${tenantName(key.tenant)}`}
-                                    value={key.budgetUsd}
-                                    format={budget}
-                                    errorLabel={`Couldn't save the budget for ${tenantName(key.tenant)}.`}
-                                    onSave={(value) => saveKey(key.tenant, { budgetUsd: value })}
-                                  />
-                                  budget
-                                </span>
-                                <span class="inline-flex items-baseline gap-1">
-                                  <InlineAmount
-                                    label={`Hourly limit for ${tenantName(key.tenant)}`}
-                                    value={key.hourlyLimitUsd}
-                                    format={budget}
-                                    errorLabel={`Couldn't save the hourly limit for ${tenantName(key.tenant)}.`}
-                                    onSave={(value) => saveKey(key.tenant, { hourlyLimitUsd: value })}
-                                  />
-                                  hourly
-                                </span>
-                                <span class="inline-flex items-baseline gap-1">
-                                  <InlineAmount
-                                    label={`Requests per minute for ${tenantName(key.tenant)}`}
-                                    value={key.rpm}
-                                    min={1}
-                                    format={(value) => String(value)}
-                                    errorLabel={`Couldn't save the requests per minute for ${tenantName(key.tenant)}.`}
-                                    onSave={(value) => saveKey(key.tenant, { rpm: value })}
-                                  />
-                                  rpm
-                                </span>
                               </div>
                               <Show when={sheetError()}>
                                 {(error) => (

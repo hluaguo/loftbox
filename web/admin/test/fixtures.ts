@@ -65,6 +65,7 @@ export function tenant(overrides: Partial<TenantRow> = {}): TenantRow {
     spentUsd: 3.1,
     budgetUsd: 10,
     keyActive: true,
+    keyStatus: "active",
     ...overrides,
   }
 }
