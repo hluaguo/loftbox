@@ -19,9 +19,9 @@ export async function tempDir(prefix: string): Promise<string> {
   return mkdtemp(path.join(tmpdir(), prefix));
 }
 
-export async function harness(opts: { maxSteps?: number; compactAt?: number; keepRecent?: number } = {}) {
+export async function harness(opts: { maxSteps?: number; compactAt?: number; keepRecent?: number; contextWindow?: number; retryBaseMs?: number } = {}) {
   const dir = await tempDir("loft-agent-");
-  const faux = fauxProvider({ provider: providerId, models: [{ id: "m1", contextWindow: 1000, maxTokens: 100 }] });
+  const faux = fauxProvider({ provider: providerId, models: [{ id: "m1", contextWindow: opts.contextWindow ?? 100_000, maxTokens: 100 }] });
   const models = createModels();
   models.setProvider(faux.provider);
   const store = new Store(path.join(dir, "agent.db"));
@@ -34,6 +34,7 @@ export async function harness(opts: { maxSteps?: number; compactAt?: number; kee
     ...(opts.maxSteps === undefined ? {} : { maxSteps: opts.maxSteps }),
     ...(opts.compactAt === undefined ? {} : { compactAt: opts.compactAt }),
     ...(opts.keepRecent === undefined ? {} : { keepRecent: opts.keepRecent }),
+    retryBaseMs: opts.retryBaseMs ?? 1,
   });
   return { agent, faux, store, workspace };
 }
@@ -43,13 +44,13 @@ export async function acpHarness(opts: { maxSteps?: number; tokensPerSecond?: nu
   const workspaceDir = await tempDir("loft-acp-ws-");
   const faux = fauxProvider({
     provider: providerId,
-    models: [{ id: "m1", contextWindow: 1000, maxTokens: 100 }],
+    models: [{ id: "m1", contextWindow: 100_000, maxTokens: 100 }],
     ...(opts.tokensPerSecond === undefined ? {} : { tokensPerSecond: opts.tokensPerSecond }),
   });
   const models = createModels();
   models.setProvider(faux.provider);
   const store = new Store(path.join(dir, "agent.db"));
-  const agent = new Agent({ store, models, modelList, workspace: new Workspace(workspaceDir), ...(opts.maxSteps === undefined ? {} : { maxSteps: opts.maxSteps }) });
+  const agent = new Agent({ store, models, modelList, workspace: new Workspace(workspaceDir), retryBaseMs: 1, ...(opts.maxSteps === undefined ? {} : { maxSteps: opts.maxSteps }) });
   const { app, mcp } = createAcpApp({ agent, store, modelList, workspaceDir });
   const close = () => {
     mcp.closeAll();

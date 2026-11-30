@@ -83,7 +83,7 @@ func newHarness(t *testing.T, mutate ...func(*gateway.Config)) *harness {
 		GuestURL:        "http://gateway.internal",
 		Providers: []gateway.Provider{
 			{Name: "stub", Keyless: true, Models: []gateway.Model{
-				{ID: "stub-completions", API: gateway.Completions, BaseURL: upstream.URL + "/v1", Cost: price, ContextWindow: 1000, MaxTokens: 100},
+				{ID: "stub-completions", API: gateway.Completions, BaseURL: upstream.URL + "/v1", Cost: price, ContextWindow: 1000, MaxTokens: 100, Capabilities: &gateway.Capabilities{Reasoning: new(bool), Input: []string{"text"}}},
 				{ID: "stub-responses", API: gateway.Responses, BaseURL: upstream.URL + "/v1", Cost: price, ContextWindow: 1000, MaxTokens: 100},
 				{ID: "stub-messages", API: gateway.Messages, BaseURL: upstream.URL, Cost: price, ContextWindow: 1000, MaxTokens: 100},
 				{ID: "stub-unpriced", API: gateway.Completions, BaseURL: upstream.URL + "/v1"},
@@ -828,6 +828,49 @@ func TestModelLabelReachesTheModelsFile(t *testing.T) {
 	}
 	if name, description := find("stub-messages"); name != "stub-messages" || description != "" {
 		t.Fatalf("an unlabelled model is %q / %q in models.json", name, description)
+	}
+}
+
+func TestModelsFileCarriesCapabilitiesThroughAPriceOverride(t *testing.T) {
+	h := newHarness(t)
+	h.key(alice)
+	override := map[string]any{
+		"provider": "stub", "api": "openai-completions", "baseUrl": "http://127.0.0.1:1/v1",
+		"cost": map[string]any{"input": 1, "output": 1, "cacheRead": 0, "cacheWrite": 0}, "contextWindow": 10, "maxTokens": 5, "name": "Loft Fast",
+	}
+	capabilities := func() string {
+		_, body := h.do(h.control, "GET", "/control/keys/"+string(alice)+"/models", h.admin, nil)
+		var models []struct {
+			ID           string
+			Capabilities json.RawMessage
+		}
+		if err := json.Unmarshal(body, &models); err != nil {
+			t.Fatal(err)
+		}
+		i := slices.IndexFunc(models, func(m struct {
+			ID           string
+			Capabilities json.RawMessage
+		}) bool {
+			return m.ID == "stub-completions"
+		})
+		if i < 0 {
+			t.Fatalf("stub-completions is not in models.json: %s", body)
+		}
+		return string(models[i].Capabilities)
+	}
+	want := `{"reasoning":false,"input":["text"]}`
+	if got := capabilities(); got != want {
+		t.Fatalf("configured capabilities %s, want %s", got, want)
+	}
+	if resp, body := h.do(h.control, "PUT", "/control/prices/stub-completions", h.admin, override); resp.StatusCode != 200 {
+		t.Fatalf("override: %d %s", resp.StatusCode, body)
+	}
+	if got := capabilities(); got != want {
+		t.Fatalf("overridden capabilities %s, want %s", got, want)
+	}
+	override["capabilities"] = map[string]any{"input": []string{"audio"}}
+	if resp, body := h.do(h.control, "PUT", "/control/prices/stub-completions", h.admin, override); resp.StatusCode != 400 {
+		t.Fatalf("an unknown input was accepted: %d %s", resp.StatusCode, body)
 	}
 }
 

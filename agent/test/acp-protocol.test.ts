@@ -122,7 +122,7 @@ test("a cancel between chunks stops the upstream stream", async () => {
   }
 });
 
-test("token usage and cost reach the client as one cumulative usage_update", async () => {
+test("usage_update carries the tokens in context and the cumulative cost", async () => {
   const h = await acpHarness();
   const updates: SessionNotification[] = [];
   let sessionId = "";
@@ -130,19 +130,23 @@ test("token usage and cost reach the client as one cumulative usage_update", asy
     updates.push(params);
   });
   try {
-    h.faux.setResponses([fauxAssistantMessage("hello there")]);
+    h.faux.setResponses([fauxAssistantMessage("hello there"), fauxAssistantMessage("hello again")]);
     await cli.connectWith(h.app, async (ctx) => {
       await ctx.request("initialize", initializeParams);
       const created = await ctx.request("session/new", { cwd: h.workspaceDir, mcpServers: [] });
       sessionId = created.sessionId;
       await ctx.request("session/prompt", { sessionId, prompt: [{ type: "text", text: "hi" }] });
+      await ctx.request("session/prompt", { sessionId, prompt: [{ type: "text", text: "hi again" }] });
     });
     const total = h.store.usage(sessionId);
     assert.ok(total.input + total.output + total.cacheRead + total.cacheWrite > 0, "the turn must have spent tokens");
     const usage = updates.filter((u) => u.update.sessionUpdate === "usage_update").at(-1);
     assert.ok(usage && usage.update.sessionUpdate === "usage_update");
-    assert.equal(usage.update.used, total.input + total.output + total.cacheRead + total.cacheWrite);
-    assert.equal(usage.update.size, 1000);
+    const last = h.store.messages(sessionId).at(-1)?.message;
+    assert.ok(last?.role === "assistant");
+    assert.equal(usage.update.used, last.usage.totalTokens);
+    assert.ok(usage.update.used < total.input + total.output + total.cacheRead + total.cacheWrite, "the first turn's tokens must not be counted twice");
+    assert.equal(usage.update.size, 100_000);
     assert.deepEqual(usage.update.cost, { amount: total.costUsd, currency: "USD" });
   } finally {
     h.close();

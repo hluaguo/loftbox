@@ -62,8 +62,8 @@ test("ACP lifecycle: initialize, MCP computer_* tools, permissions, config optio
   const faux = fauxProvider({
     provider: providerId,
     models: [
-      { id: "m1", contextWindow: 1000, maxTokens: 100 },
-      { id: "m2", contextWindow: 2000, maxTokens: 200 },
+      { id: "m1", contextWindow: 100_000, maxTokens: 100 },
+      { id: "m2", contextWindow: 200_000, maxTokens: 200 },
     ],
   });
   const models = createModels();

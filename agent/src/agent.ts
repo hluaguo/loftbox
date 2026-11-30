@@ -1,10 +1,13 @@
 import type { ToolKind } from "@agentclientprotocol/sdk";
-import type { Api, AssistantMessage, ImageContent, Message, Model, Models, TextContent, ToolCall, UserMessage } from "@earendil-works/pi-ai";
+import { clampThinkingLevel, normalizeContext, type Api, type Context, type ImageContent, type Message, type Model, type Models, type TextContent, type ToolCall, type UserMessage } from "@earendil-works/pi-ai";
+import { estimateContextTokens } from "@earendil-works/pi-ai/utils/estimate";
 
+import { clipForSummary, cutPoint, resume, summaryAsk } from "./compaction.ts";
 import type { Workspace } from "./confined/index.ts";
 import { providerId, type GatewayModel } from "./models.ts";
+import { respond, type Deltas } from "./respond.ts";
 import type { Mode, Session, Store, Usage } from "./store.ts";
-import { findTool, baseTools, type ToolOutcome, type ToolSpec } from "./tools/index.ts";
+import { approvalScope, findTool, baseTools, type ToolOutcome, type ToolSpec } from "./tools/index.ts";
 
 export type AgentEvent =
   | { type: "status"; running: boolean }
@@ -21,7 +24,7 @@ export type AgentEvent =
       args?: unknown;
       outcome?: ToolOutcome;
     }
-  | { type: "usage"; usage: Usage; contextWindow: number }
+  | { type: "usage"; usage: Usage; contextTokens: number; contextWindow: number }
   | { type: "max_steps"; limit: number }
   | { type: "cancelled" }
   | { type: "error"; message: string };
@@ -29,6 +32,7 @@ export type AgentEvent =
 type Listener = (event: AgentEvent) => void;
 
 type Run = {
+  prompt: UserMessage;
   controller: AbortController;
   approvals: Map<string, (ok: boolean) => void>;
   extraTools: readonly ToolSpec[];
@@ -44,6 +48,8 @@ export type SendOptions = {
 
 export class BusyError extends Error {}
 export class NotFoundError extends Error {}
+
+const thinkingLevel = "medium";
 
 const basePrompt = (workspace: string) =>
   [
@@ -62,15 +68,18 @@ export type AgentOptions = {
   maxSteps?: number;
   compactAt?: number;
   keepRecent?: number;
+  retryBaseMs?: number;
 };
 
+type Defaults = "compactAt" | "keepRecent" | "retryBaseMs";
+
 export class Agent {
-  private readonly opts: Omit<AgentOptions, "compactAt" | "keepRecent"> & { compactAt: number; keepRecent: number };
+  private readonly opts: Omit<AgentOptions, Defaults> & Record<Defaults, number>;
   private readonly runs = new Map<string, Run>();
   private readonly listeners = new Map<string, Set<Listener>>();
 
   constructor(opts: AgentOptions) {
-    this.opts = { compactAt: 0.8, keepRecent: 6, ...opts };
+    this.opts = { compactAt: 0.8, keepRecent: 6, retryBaseMs: 1000, ...opts };
   }
 
   busy(): boolean {
@@ -136,7 +145,9 @@ export class Agent {
   send(id: string, input: string | (TextContent | ImageContent)[], sendOpts: SendOptions = {}): Promise<void> {
     const session = this.session(id);
     if (this.runs.has(id)) throw new BusyError("session is already running");
+    const user: UserMessage = { role: "user", content: input, timestamp: Date.now() };
     const run: Run = {
+      prompt: user,
       controller: new AbortController(),
       approvals: new Map(),
       extraTools: sendOpts.extraTools ?? [],
@@ -147,7 +158,6 @@ export class Agent {
     if (this.opts.store.messages(id, true).length === 0) {
       this.opts.store.updateSession(id, { title: deriveTitle(input) });
     }
-    const user: UserMessage = { role: "user", content: input, timestamp: Date.now() };
     this.emit(id, { type: "message", seq: this.opts.store.append(id, user), message: user });
     this.emit(id, { type: "status", running: true });
     return this.loop(session, run)
@@ -174,12 +184,27 @@ export class Agent {
     this.emit(id, { type: "message", seq: this.opts.store.append(id, message), message });
   }
 
-  context(session: Session, extraTools: readonly ToolSpec[] = []) {
-    return {
-      systemPrompt: session.systemPrompt,
-      tools: [...baseTools, ...extraTools].map((t) => t.tool),
-      messages: this.opts.store.messages(session.id).map((m) => m.message),
-    };
+  context(session: Session, extraTools: readonly ToolSpec[] = [], messages = this.opts.store.messages(session.id).map((m) => m.message)): Context {
+    return { systemPrompt: session.systemPrompt, tools: [...baseTools, ...extraTools].map((t) => t.tool), messages };
+  }
+
+  contextTokens(session: Session, extraTools: readonly ToolSpec[]): number {
+    const { messages } = normalizeContext(this.context(session, extraTools));
+    return estimateContextTokens(messages.map((m) => ({ ...m, timestamp: 0 }))).tokens;
+  }
+
+  respond(session: Session, model: Model<Api>, context: Context, signal: AbortSignal, deltas?: Deltas) {
+    const reasoning = clampThinkingLevel(model, thinkingLevel);
+    const options = { signal, sessionId: session.id, cacheRetention: "short" as const };
+    return respond({
+      open: (onResponse) =>
+        model.reasoning
+          ? this.opts.models.streamSimple(model, context, { ...options, onResponse, ...(reasoning === "off" ? {} : { reasoning }) })
+          : this.opts.models.stream(model, context, { ...options, onResponse }),
+      signal,
+      baseMs: this.opts.retryBaseMs,
+      deltas,
+    });
   }
 
   async loop(initial: Session, run: Run): Promise<void> {
@@ -188,24 +213,19 @@ export class Agent {
     for (let step = 0; this.opts.maxSteps === undefined || step < this.opts.maxSteps; step++) {
       const session = this.session(id);
       const model = this.model(session.model);
-      await this.compact(session, model, signal, run.extraTools);
-      const stream = this.opts.models.stream(model, this.context(session, run.extraTools), {
-        signal,
-        sessionId: id,
-        cacheRetention: "short",
+      await this.compact(session, model, run);
+      const reply = await this.respond(session, model, this.context(session, run.extraTools), signal, {
+        text: (delta) => this.emit(id, { type: "text", delta }),
+        thinking: (delta) => this.emit(id, { type: "thinking", delta }),
       });
-      for await (const event of stream) {
-        if (event.type === "text_delta") this.emit(id, { type: "text", delta: event.delta });
-        if (event.type === "thinking_delta") this.emit(id, { type: "thinking", delta: event.delta });
-      }
-      const reply = await stream.result();
       if (reply.stopReason === "error") {
-        this.emit(id, { type: "usage", usage: this.opts.store.usage(id), contextWindow: model.contextWindow });
+        if (/\bimage/i.test(reply.errorMessage ?? "") && this.dropUnseenImages(id)) continue;
+        this.emitUsage(session, model, run);
         this.emit(id, { type: "error", message: reply.errorMessage ?? "model request failed" });
         return;
       }
       this.record(id, reply);
-      this.emit(id, { type: "usage", usage: this.opts.store.usage(id), contextWindow: model.contextWindow });
+      this.emitUsage(session, model, run);
       const calls = reply.content.filter((b): b is ToolCall => b.type === "toolCall");
       if (reply.stopReason === "aborted" || calls.length === 0) {
         if (signal.aborted) this.emit(id, { type: "cancelled" });
@@ -227,6 +247,24 @@ export class Agent {
     }
   }
 
+  emitUsage(session: Session, model: Model<Api>, run: Run): void {
+    const contextTokens = this.contextTokens(session, run.extraTools);
+    this.emit(session.id, { type: "usage", usage: this.opts.store.usage(session.id), contextTokens, contextWindow: model.contextWindow });
+  }
+
+  dropUnseenImages(id: string): boolean {
+    const stored = this.opts.store.messages(id);
+    const unseen = stored.slice(stored.findLastIndex((m) => m.message.role === "assistant") + 1);
+    let dropped = false;
+    for (const { seq, message } of unseen) {
+      if (message.role !== "toolResult" || !message.content.some((b) => b.type === "image")) continue;
+      dropped = true;
+      const content = message.content.map((b) => (b.type === "image" ? { type: "text" as const, text: "[the model could not read this image]" } : b));
+      this.opts.store.replace(id, seq, { ...message, content, isError: true });
+    }
+    return dropped;
+  }
+
   async runTool(session: Session, run: Run, call: ToolCall): Promise<ToolOutcome> {
     const id = session.id;
     const store = this.opts.store;
@@ -235,8 +273,9 @@ export class Agent {
     const args = call.arguments as Record<string, unknown>;
     const kind = inferToolKind(spec, call.name, args);
     const mode = this.session(id).mode;
-    if (mode === "ask" && spec.needsApproval(args) && !run.alwaysAllowed.has(call.name)) {
-      if (run.alwaysDenied.has(call.name)) {
+    const scope = approvalScope(call.name, args);
+    if (mode === "ask" && spec.needsApproval(args) && !run.alwaysAllowed.has(scope.allow)) {
+      if (run.alwaysDenied.has(scope.deny)) {
         store.recordToolCall(id, call.id, call.name, args, "denied");
         this.emit(id, { type: "tool", callId: call.id, name: call.name, kind, state: "denied", args });
         return { content: [{ type: "text", text: "the user denied this tool call" }], isError: true };
@@ -284,51 +323,21 @@ export class Agent {
     });
   }
 
-  async compact(session: Session, model: Model<Api>, signal: AbortSignal, extraTools: readonly ToolSpec[] = []): Promise<void> {
+  async compact(session: Session, model: Model<Api>, run: Run): Promise<void> {
+    const limit = model.contextWindow * this.opts.compactAt;
+    if (limit <= 0 || this.contextTokens(session, run.extraTools) < limit) return;
     const stored = this.opts.store.messages(session.id);
-    const lastAssistant = stored
-      .map((m) => m.message)
-      .filter((m): m is AssistantMessage => m.role === "assistant")
-      .at(-1);
-    if (lastAssistant === undefined) return;
-    const u = lastAssistant.usage;
-    if (u.input + u.cacheRead + u.cacheWrite + u.output < model.contextWindow * this.opts.compactAt) return;
-    let cut = -1;
-    for (let i = stored.length - this.opts.keepRecent; i > 0; i--) {
-      if (stored[i]?.message.role === "user") {
-        cut = i;
-        break;
-      }
-    }
-    const first = stored[cut];
-    if (cut <= 0 || first === undefined || first.message.role !== "user") return;
-    const older = stored.slice(0, cut).map((m) => m.message);
-    const ask: UserMessage = {
-      role: "user",
-      content: "Summarize the conversation so far for your own future reference: the user's goals, decisions made, files touched, and open tasks. Reply with the summary only.",
-      timestamp: Date.now(),
-    };
-    const summary = await this.opts.models.complete(
-      model,
-      { systemPrompt: session.systemPrompt, tools: [...baseTools, ...extraTools].map((t) => t.tool), messages: [...older, ask] },
-      { signal, sessionId: session.id, cacheRetention: "short" },
-    );
+    const messages = stored.map((m) => m.message);
+    const cut = cutPoint(messages, { keep: this.opts.keepRecent, budget: limit / 2 });
+    if (cut === undefined) return;
+    const older = clipForSummary(messages.slice(0, cut), limit / 2);
+    const context = this.context(session, run.extraTools, [...older, { role: "user", content: summaryAsk, timestamp: Date.now() }]);
+    const summary = await this.respond(session, model, context, run.controller.signal);
     if (summary.stopReason !== "stop") return;
     this.record(session.id, summary);
-    const text = summary.content
-      .filter((b) => b.type === "text")
-      .map((b) => b.text)
-      .join("\n");
-    const kept = stored.slice(cut).map((m) => m.message);
     this.opts.store.hideThrough(session.id, this.opts.store.messages(session.id, true).at(-1)?.seq ?? 0);
-    const original = first.message.content;
-    const merged: UserMessage = {
-      role: "user",
-      content: typeof original === "string" ? `Summary of the earlier conversation:\n${text}\n\n${original}` : [{ type: "text", text: `Summary of the earlier conversation:\n${text}` }, ...original],
-      timestamp: first.message.timestamp,
-    };
-    this.opts.store.append(session.id, merged);
-    for (const m of kept.slice(1)) this.opts.store.append(session.id, m);
+    const text = summary.content.flatMap((b) => (b.type === "text" ? [b.text] : [])).join("\n");
+    for (const m of resume(text, messages.slice(cut), run.prompt)) this.opts.store.append(session.id, m);
   }
 }
 

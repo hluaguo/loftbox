@@ -7,6 +7,7 @@
   pnpmConfigHook,
   makeWrapper,
   bash,
+  poppler-utils,
 }:
 
 let
@@ -42,7 +43,10 @@ stdenvNoCC.mkDerivation (finalAttrs: {
     pnpmConfigHook
     makeWrapper
   ];
-  nativeCheckInputs = [ bash ];
+  nativeCheckInputs = [
+    bash
+    poppler-utils
+  ];
 
   buildPhase = ''
     runHook preBuild
@@ -64,6 +68,7 @@ stdenvNoCC.mkDerivation (finalAttrs: {
     cp -r package.json src node_modules $out/lib/loft-agent/
     makeWrapper ${lib.getExe nodejs_24} $out/bin/loft-agent \
       --add-flags "--disable-warning=ExperimentalWarning $out/lib/loft-agent/src/main.ts" \
+      --suffix PATH : ${lib.makeBinPath [ poppler-utils ]} \
       --set NODE_ENV production
     runHook postInstall
   '';

@@ -368,6 +368,8 @@ type guestModel struct {
 	ContextWindow int64  `json:"contextWindow"`
 	MaxTokens     int64  `json:"maxTokens"`
 	Cost          Cost   `json:"cost"`
+
+	Capabilities *Capabilities `json:"capabilities,omitempty"`
 }
 
 func (g *Gateway) tenantModels(w http.ResponseWriter, r *http.Request) {
@@ -392,7 +394,7 @@ func (g *Gateway) tenantModels(w http.ResponseWriter, r *http.Request) {
 		if !ok || m.Cost == nil || !k.allows(id) || slices.ContainsFunc(out, func(x guestModel) bool { return x.ID == id }) {
 			continue
 		}
-		out = append(out, guestModel{ID: m.ID, Provider: m.Provider, API: m.API, BaseURL: m.API.guestBaseURL(g.guestURL), Name: m.label(), Description: m.about(), ContextWindow: m.ContextWindow, MaxTokens: m.MaxTokens, Cost: *m.Cost})
+		out = append(out, guestModel{ID: m.ID, Provider: m.Provider, API: m.API, BaseURL: m.API.guestBaseURL(g.guestURL), Name: m.label(), Description: m.about(), ContextWindow: m.ContextWindow, MaxTokens: m.MaxTokens, Cost: *m.Cost, Capabilities: m.Capabilities})
 	}
 	httpx.WriteJSON(w, http.StatusOK, out)
 }
