@@ -1,4 +1,4 @@
-import { test, expect, openWorkspace } from "./fixtures.ts"
+import { test, expect, knownDefect, openWorkspace } from "./fixtures.ts"
 import { chooseFiles, composer, expectReply, openFiles, sendPrompt, sidebar, taskRow } from "./workspace-helpers.ts"
 import { readFile } from "node:fs/promises"
 
@@ -38,8 +38,8 @@ test("Escape exits a full-screen file preview without leaving its tab", async ({
   await expect(exit).toBeVisible()
   test.fail(true, "Known fullscreen Escape defect: the workspace closes the active file tab selection before the preview handles Escape.")
   await exit.press("Escape")
-  await expect(page.getByRole("tab", { name: "notes.md" })).toHaveAttribute("aria-selected", "true")
-  await expect(preview.getByRole("button", { name: "Full screen" })).toBeVisible()
+  await expect(page.getByRole("tab", { name: "notes.md" })).toHaveAttribute("aria-selected", "true", knownDefect)
+  await expect(preview.getByRole("button", { name: "Full screen" })).toBeVisible(knownDefect)
 })
 
 test("CSV and HTML files use the actual table and sandboxed preview representations", async ({ page, fixture }) => {
@@ -111,7 +111,7 @@ test("Ask to revise transfers keyboard focus to the composer", async ({ page, fi
   await page.getByRole("button", { name: "Ask to revise" }).click()
   await expect(page.getByRole("list", { name: "Files to send" }).getByText("browser-report.md", { exact: true })).toBeVisible()
   test.fail(true, "Known preview focus defect: Ask to revise attaches the file and returns to the task, but leaves focus outside the composer.")
-  await expect(composer(page)).toBeFocused()
+  await expect(composer(page)).toBeFocused(knownDefect)
 })
 
 test("a composer upload with a colliding filename keeps the original file and sends the renamed attachment", async ({ page, context, fixture }) => {

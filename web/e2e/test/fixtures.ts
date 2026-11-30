@@ -110,6 +110,8 @@ export const test = base.extend<{ fixture: Fixture }>({
 
 export { expect }
 
+export const knownDefect = { timeout: 2_000 }
+
 export function workspaceURL(fixture: Fixture) {
   if (fixture.workspaceUrl === undefined) throw new Error("Expected a portal fixture with a workspace origin")
   return fixture.workspaceUrl
