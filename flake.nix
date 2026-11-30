@@ -98,6 +98,10 @@
             pkgs.pnpm_12
             pkgs.chromium
           ];
+          shellHook = ''
+            rmdir "$NIX_BUILD_TOP" 2>/dev/null || true
+            unset NIX_BUILD_TOP TMPDIR TMP TEMP TEMPDIR
+          '';
         };
       });
 
