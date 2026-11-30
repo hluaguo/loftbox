@@ -22,9 +22,10 @@ type command struct {
 }
 
 var commands = map[string]command{
-	"stub-provider": {"stub-provider [-listen address]", "Serve the local development model provider.", runStub},
+	"stub-provider": {"stub-provider [-listen address] [-text-only]", "Serve the local development model provider.", runStub},
 	"lint":          {"lint [--only go|web]", "Run loftbox-vet, loft-oxlint and the web typechecks.", runLint},
 	"check":         {"check [--fast] [host [-real]]", "Run every check that needs no host, or the live host assertions.", runCheck},
+	"smoke":         {smokeUsage, "Run local smoke checks: DeepSeek (live or fixture), gateway formats, OIDC, packaged agents, or all offline fixtures.", runSmoke},
 	"gen":           {"gen prices -from <pi-ai package dir> [-check]", "Regenerate gateway/prices.json from the pinned pi-ai package, or check it.", runGen},
 	"slots":         {"slots [-n 254]", "Print the slot table: TAP name, host and guest IP, MAC and hostfwd.", runSlots},
 	"up":            {"up", "Boot the dev host VM from examples/dev.nix.", runUp},

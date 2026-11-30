@@ -8,9 +8,14 @@
 |---|---|
 | `lint [--only go\|web]` | `loftbox-vet`, `loft-oxlint`, typecheck of `agent/`, `web/portal`, `web/admin` and `web/workspace`; `--only go` is vet only, `--only web` is oxlint and typechecks ([lint.md](lint.md)) |
 | `check [--fast] [host [-real]]` | Everything in [verification.md](verification.md); `--fast` stops before the pi-ai pin and gateway e2e, builds `.#loftbox-vet` when Nix is present, and skips the rest of the Nix checks |
+| `smoke all` | all offline smoke suites (gateway, DeepSeek fixture, OIDC, packaged agents), without provider credentials |
+| `smoke gateway` | streamed tool-result conversations and cached follow-ups on all three gateway formats |
+| `smoke deepseek [--stub]` | gateway, pi-ai, ACP approval and file write, persisted session replay, follow-up and usage reconciliation; five small, billed DeepSeek Flash requests from `.dev.env`, or the same chain on a local fixture with `--stub`; legacy `smoke [--stub]` aliases this command |
+| `smoke oidc` | local signed OIDC discovery and sign-in round trips for all four presets, no external client secrets |
+| `smoke agents [--list-models] [--claude-model id] [--codex-model id]` | opt-in build and actual stdio ACP launch of the pinned Claude Code and Codex profiles, sign-in readiness and text-only fixture prompts (Codex defaults to GPT-6.2 Sol); `--list-models` lists matching priced ids without building the agents; no provider accounts or paid requests |
 | `test <go package\|app>...` | run `go test -p 1` for a Go package, or `pnpm test` for `agent`, `portal`, `admin` or `workspace`; each target prints its own timing |
 | `gen prices -from <pi-ai dir> [-check]` | regenerate `gateway/prices.json`, or verify it matches the pinned pi-ai |
-| `stub-provider [-listen address]` | serve the local model fixture |
+| `stub-provider [-listen address] [-text-only]` | serve the local model fixture; text-only mode never requests tools |
 | `slots [-n N]` | print the slot table (TAP name, host and guest IP, MAC, hostfwd) for N slots |
 | `up`, `status`, `ssh <cmd>`, `down` | the dev host VM ([deploy.md](deploy.md)) |
 | `web <workspace\|portal\|admin\|desktop>` | Vite dev server for one `web/` app on its real hostname at port 5173, with that app's backend paths proxied to the dev host VM; refuses when the VM is down |
@@ -29,6 +34,8 @@ Operator commands are documented in [deploy.md](deploy.md). Set `LOFTBOX_NIX` to
 ## Environment
 
 - `LOFTDEV_NIX` wraps every `nix` call, e.g. `LOFTDEV_NIX="podman exec -w /src <container> nix"` when Nix runs in a container.
+- Only live `loftdev smoke deepseek` (or the legacy bare `smoke`) reads `DEEPSEEK_API_KEY` from the repository-root `.dev.env`. Offline suites never need it. The ignored file accepts `KEY=value` assignments, optional single or double quotes, comments and an optional `export` prefix. It is parsed as data, never sourced, and the key is not exported to the agent process. Keep the file mode 0600.
+- Model smoke runs use private temporary directories outside the checkout, normally under the user's `loftdev` cache. The gateway and stubs run in-process on ephemeral loopback ports, with a fresh database and virtual key per run. Their client homes, databases, credentials and listeners are cleaned up on completion; no running dev VM is touched.
 - `loftdev lint`, `check`, `test` and `web` run `pnpm install --frozen-lockfile` once per workspace they use. The install roots are `agent/`, `lint/oxlint/` and `web/`.
 - `loftdev lint` runs `loftbox-vet` with `GOMEMLIMIT=2GiB` and batches of 4 packages; set `LOFTDEV_VET_MEMLIMIT` (for example `512MiB`, or `off`) and `LOFTDEV_VET_BATCH` to change them. The limit is soft: see the memory section in [devex.md](devex.md).
 - `loftdev help`, `loftdev --help` and `loftdev help <command>` exit 0; `loftdev <command> --help` prints that command's purpose.

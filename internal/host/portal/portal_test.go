@@ -41,6 +41,7 @@ import (
 type idp struct {
 	t      *testing.T
 	srv    *httptest.Server
+	issuer string
 	key    *rsa.PrivateKey
 	mu     sync.Mutex
 	codes  map[string]grant
@@ -65,7 +66,7 @@ func newIDP(t *testing.T) *idp {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /.well-known/openid-configuration", func(w http.ResponseWriter, r *http.Request) {
 		httpx.WriteJSON(w, 200, map[string]any{
-			"issuer": p.srv.URL, "authorization_endpoint": p.srv.URL + "/authorize", "token_endpoint": p.srv.URL + "/token",
+			"issuer": p.issuer, "authorization_endpoint": p.srv.URL + "/authorize", "token_endpoint": p.srv.URL + "/token",
 			"jwks_uri": p.srv.URL + "/jwks", "id_token_signing_alg_values_supported": []string{"RS256"},
 		})
 	})
@@ -74,6 +75,7 @@ func newIDP(t *testing.T) *idp {
 	})
 	mux.HandleFunc("POST /token", p.token)
 	p.srv = httptest.NewServer(mux)
+	p.issuer = p.srv.URL
 	t.Cleanup(p.srv.Close)
 	return p
 }
@@ -123,7 +125,7 @@ func (p *idp) token(w http.ResponseWriter, r *http.Request) {
 		p.t.Error(err)
 		return
 	}
-	claims := map[string]any{"iss": p.srv.URL, "aud": "portal-client", "exp": time.Now().Add(time.Hour).Unix(), "iat": time.Now().Unix(), "nonce": g.nonce}
+	claims := map[string]any{"iss": p.issuer, "aud": "portal-client", "exp": time.Now().Add(time.Hour).Unix(), "iat": time.Now().Unix(), "nonce": g.nonce}
 	for k, v := range g.claims {
 		claims[k] = v
 	}
@@ -133,6 +135,32 @@ func (p *idp) token(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	httpx.WriteJSON(w, 200, map[string]string{"id_token": tok, "token_type": "Bearer", "access_token": "x"})
+}
+
+type fixtureDiscovery struct {
+	issuer string
+	origin *url.URL
+	next   http.RoundTripper
+}
+
+func (f fixtureDiscovery) RoundTrip(r *http.Request) (*http.Response, error) {
+	if r.Method == http.MethodGet && r.URL.String() == f.issuer+"/.well-known/openid-configuration" {
+		r = r.Clone(r.Context())
+		target := *f.origin
+		target.Path = "/.well-known/openid-configuration"
+		r.URL = &target
+		r.Host = ""
+	}
+	return f.next.RoundTrip(r)
+}
+
+func (p *idp) client() *http.Client {
+	p.t.Helper()
+	origin, err := url.Parse(p.srv.URL)
+	if err != nil {
+		p.t.Fatal(err)
+	}
+	return httpx.ClientFor(fixtureDiscovery{issuer: p.issuer, origin: origin, next: httpx.Transport()}, 5*time.Second)
 }
 
 type fakeUnits struct {
@@ -271,6 +299,12 @@ func newEnv(t *testing.T, capacity int, mutate ...func(*portal.ProviderConfig)) 
 	for _, m := range mutate {
 		m(&pc)
 	}
+	switch pc.Preset {
+	case portal.Google:
+		p.issuer = "https://accounts.google.com"
+	case portal.Microsoft:
+		p.issuer = "https://login.microsoftonline.com/" + pc.Directory + "/v2.0"
+	}
 	p.claims["alice"] = map[string]any{"sub": "alice-sub", "email": "alice@corp.test", "email_verified": true, "name": "Alice", "groups": []string{"admins"}}
 	p.claims["bob"] = map[string]any{"sub": "bob-sub", "email": "bob@corp.test", "email_verified": true, "name": "Bob"}
 	p.claims["mallory"] = map[string]any{"sub": "m-sub", "email": "mallory@evil.test", "email_verified": true}
@@ -306,7 +340,7 @@ func newEnv(t *testing.T, capacity int, mutate ...func(*portal.ProviderConfig)) 
 func (e *env) start() {
 	e.t.Helper()
 	web := fstest.MapFS{"portal/index.html": {Data: []byte("<!doctype html>portal")}, "admin/index.html": {Data: []byte("<!doctype html>admin")}}
-	srv, err := portal.New(e.t.Context(), e.cfg, portal.Deps{Units: e.units, Imager: fakeImager{}, Prober: e.prober, SessionControl: e.sessionControl, Memory: e.memory, Clock: e.clock, Web: web, HTTP: httpx.Client(5 * time.Second), SlotGIDs: fakeSlotGIDs{gid: os.Getegid()}})
+	srv, err := portal.New(e.t.Context(), e.cfg, portal.Deps{Units: e.units, Imager: fakeImager{}, Prober: e.prober, SessionControl: e.sessionControl, Memory: e.memory, Clock: e.clock, Web: web, HTTP: e.idp.client(), SlotGIDs: fakeSlotGIDs{gid: os.Getegid()}})
 	if err != nil {
 		e.t.Fatal(err)
 	}
@@ -430,7 +464,7 @@ func eventually(t *testing.T, what string, cond func() bool) {
 }
 
 func (e *env) tenantID(account string) tenant.ID {
-	return tenant.Derive(e.idp.srv.URL, e.idp.claims[account]["sub"].(string))
+	return tenant.Derive(e.idp.issuer, e.idp.claims[account]["sub"].(string))
 }
 
 func (e *env) vmState(b *browser) portal.VMView {

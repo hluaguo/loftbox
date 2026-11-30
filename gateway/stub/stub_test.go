@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 )
 
@@ -96,5 +97,25 @@ func TestStubMultiTurnStickyToolResultAndExplicitOverride(t *testing.T) {
 	tc := overChoice["message"].(map[string]any)["tool_calls"].([]any)[0].(map[string]any)
 	if tc["function"].(map[string]any)["name"] != "computer_screenshot" {
 		t.Fatalf("expected computer_screenshot, got %v", tc)
+	}
+}
+
+func TestTextOnlyStubNeverRequestsTools(t *testing.T) {
+	h := NewTextOnly().Handler()
+	for _, tc := range []struct {
+		path string
+		body string
+	}{
+		{"/v1/chat/completions", `{"model":"stub","messages":[{"role":"user","content":"[stub-tool:shell]"}],"tools":[{"type":"function","function":{"name":"shell"}}]}`},
+		{"/v1/messages", `{"model":"stub","messages":[{"role":"user","content":"[stub-tool:shell]"}],"tools":[{"name":"shell","input_schema":{"type":"object"}}]}`},
+		{"/v1/responses", `{"model":"stub","input":[{"role":"user","content":"[stub-tool:shell]"}],"tools":[{"type":"function","name":"shell"}]}`},
+	} {
+		rec := httptest.NewRecorder()
+		req := httptest.NewRequest(http.MethodPost, tc.path, strings.NewReader(tc.body))
+		h.ServeHTTP(rec, req)
+		raw := rec.Body.String()
+		if rec.Code != http.StatusOK || !strings.Contains(raw, TextReply) || strings.Contains(raw, "tool_calls") || strings.Contains(raw, "tool_use") || strings.Contains(raw, "function_call") {
+			t.Fatalf("text-only %s: %d %s", tc.path, rec.Code, raw)
+		}
 	}
 }

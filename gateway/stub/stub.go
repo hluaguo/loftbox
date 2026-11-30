@@ -26,9 +26,16 @@ type Stub struct {
 	mu       sync.Mutex
 	prefixes map[[32]byte]bool
 	seen     []Seen
+	textOnly bool
 }
 
 func New() *Stub { return &Stub{prefixes: map[[32]byte]bool{}} }
+
+func NewTextOnly() *Stub {
+	s := New()
+	s.textOnly = true
+	return s
+}
 
 func (s *Stub) Requests() []Seen {
 	s.mu.Lock()
@@ -52,7 +59,9 @@ type turn struct {
 	model      string
 	stream     bool
 	tool       string
+	toolID     string
 	toolArgs   string
+	text       string
 	hosted     []string
 	mcpBlock   bool
 	toolResult bool
@@ -95,13 +104,15 @@ func (s *Stub) serve(f format) http.HandlerFunc {
 		info := f.conversation(body)
 		prompt := lastPromptText(info.msgs)
 		explicitTool := info.lastIsUser && strings.Contains(prompt, "[stub-tool:")
-		t.toolResult = info.toolResult && !explicitTool
-		t.toolArgs = "{}"
-		if len(info.tools) > 0 && !t.toolResult {
-			t.tool, t.toolArgs = selectTool(prompt, info.tools)
+		if !s.textOnly {
+			t.toolResult = info.toolResult && !explicitTool
+			t.toolArgs = "{}"
+			if len(info.tools) > 0 && !t.toolResult {
+				t.tool, t.toolArgs = selectTool(prompt, info.tools)
+			}
+			t.hosted = info.hosted
+			t.mcpBlock = info.mcpBlock
 		}
-		t.hosted = info.hosted
-		t.mcpBlock = info.mcpBlock
 		t.usage = s.meter(info.msgs, len(raw), strings.Contains(string(raw), `"cache_control"`))
 		s.mu.Lock()
 		s.seen = append(s.seen, Seen{Path: r.URL.Path, Header: r.Header.Clone(), Body: body})
@@ -151,6 +162,9 @@ func startSSE(w http.ResponseWriter) {
 }
 
 func reply(t turn) string {
+	if t.text != "" {
+		return t.text
+	}
 	if t.toolResult {
 		return ToolResultReply
 	}
@@ -314,8 +328,12 @@ func (completions) write(w http.ResponseWriter, t turn) {
 	msg := map[string]any{"role": "assistant", "content": reply(t)}
 	finish := "stop"
 	if t.tool != "" {
+		callID := t.toolID
+		if callID == "" {
+			callID = "call_stub"
+		}
 		msg = map[string]any{"role": "assistant", "content": nil, "tool_calls": []any{map[string]any{
-			"index": 0, "id": "call_stub", "type": "function",
+			"index": 0, "id": callID, "type": "function",
 			"function": map[string]string{"name": t.tool, "arguments": t.toolArgs},
 		}}}
 		finish = "tool_calls"

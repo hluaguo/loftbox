@@ -38,6 +38,8 @@ An agent has one package and two environments. `env` applies when the admin puts
 | Claude Code (`examples/agents/claude.nix`) | `ANTHROPIC_BASE_URL`/`ANTHROPIC_API_KEY` from the gateway, a wrapped `claude` with `--disallowedTools WebSearch,WebFetch` so P10 holds, telemetry off | `CLAUDE_CODE_EXECUTABLE` is `pkgs.claude-code` itself, unwrapped; `DISABLE_AUTOUPDATER=1` only |
 | Codex (`examples/agents/codex.nix`) | a `loftbox` model provider pointing at the gateway, `NO_BROWSER=1`, web search off | no `NO_BROWSER` (it hides the ChatGPT methods), the default OpenAI provider, `cli_auth_credentials_store = "file"` so `auth.json` lands in the vault, updates off |
 
+Both Codex sign-in modes use the same published CLI and companion binaries, pinned by the optional profile in `nix/packages/codex-cli.nix`. CLI 0.172.0 supports GPT-6.2 without changing the pinned ACP adapter or Loftbox's gateway tool policy.
+
 `NO_BROWSER` matters in both directions: `codex-acp` hides `chat-gpt` when it is set, and `claude-agent-acp` treats it, `SSH_*` and `CLAUDE_CODE_REMOTE` as a remote session and switches to `/login` inside the TUI.
 
 ## Sign-in

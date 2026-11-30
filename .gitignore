@@ -1,5 +1,6 @@
 /.lab/
 /.lab-ssh/
+/.dev.env
 /.pnpm-store/
 /result
 /result-*

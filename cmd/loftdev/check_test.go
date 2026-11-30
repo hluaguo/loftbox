@@ -34,7 +34,7 @@ func TestCheckFastArgs(t *testing.T) {
 func TestFastSkipsNameEverySkippedStep(t *testing.T) {
 	for _, nix := range []bool{false, true} {
 		got := strings.Join(fastSkips(nix), "\n")
-		for _, step := range []string{"pi-ai pin", "gateway end to end", "nix checks"} {
+		for _, step := range []string{"pi-ai pin", "gateway end to end", "fixture smoke", "nix checks"} {
 			if !strings.Contains(got, step) {
 				t.Fatalf("fastSkips(%v) is missing %s: %q", nix, step, got)
 			}
