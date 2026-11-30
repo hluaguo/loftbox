@@ -76,7 +76,7 @@ The browser supplies a unique `requestId` for creation, attachment, prompt and c
 { "type": "permission", "id": "9f2c1a4b8d3e", "requestId": "a1b2c3d4e5f60708", "optionId": "allow_once" }
 { "type": "permission", "id": "9f2c1a4b8d3e", "requestId": "a1b2c3d4e5f60708", "outcome": { "outcome": "cancelled" } }
 { "type": "config", "id": "9f2c1a4b8d3e", "configId": "model", "value": "claude-sonnet-4-5" }
-{ "type": "authenticate", "agent": "claude", "methodId": "claude-login" }
+{ "type": "authenticate", "agent": "claude", "methodId": "subscription-login" }
 ```
 
 `content` accepts three shapes in this order (`parsePromptBlocks`, `ws.go`): a JSON array of ACP `ContentBlock`s, a JSON string (wrapped as one `{ "type": "text", "text": ... }` block), or, when `content` is absent, the legacy `prompt` array. Anything else is `{"type":"error","id":...,"message":"invalid prompt content"}`. An empty result is rejected by the manager with `empty prompt` (`manager.go`). The browser should send the array form; the other two exist for the harness and older clients.
@@ -135,7 +135,7 @@ Every `vault.*` message ends in two frames: the `vault` reply and a fresh `agent
 { "type": "turn", "id": "9f2c1a4b8d3e", "status": "error", "error": "acp rpc -32603: Internal error: 429: rate limit reached", "busy": false }
 { "type": "error", "id": "9f2c1a4b8d3e", "message": "session is busy" }
 { "type": "error", "agent": "claude", "message": "agent \"claude\" uses \"gateway\" sign-in, not user authenticate" }
-{ "type": "authenticated", "agent": "claude", "methodId": "claude-login", "ok": true }
+{ "type": "authenticated", "agent": "claude", "methodId": "subscription-login", "ok": true }
 ```
 
 Field shapes come from `AgentStatus` (`manager.go`), `SessionSummary` (`manager.go`), `SessionMeta` (`internal/guest/acp/store.go`), `PermissionPrompt` (`manager.go`). `SessionMeta.agentSessionId` is the agent's own session id; it is not a credential and the browser has no use for it except debugging. `configOptions`, `modes` and `models` are the agent's `session/new` result passed through as raw JSON — `models` is our own extension, no ACP method defines it (`protocol.go`). Each option of a `select` is `{value, name, description?}`: the picker labels the choice with `name`, keeps `description` as its second line, and sends `value` back (`selectChoices` in `web/workspace/src/views/conversation.tsx`, `ChoiceSelect` in `web/shared/src/ui/select.tsx`). `loft-agent` puts the gateway model id in `value` and the admin's display name in `name` (`agent/src/acp.ts`), so the picker is a choice between names and the id only appears when no name is set; an agent that advertises its own models keeps its own names, which `loftd` passes through untouched. `ready` is a socket `stat`, `connected` is "a connection has been established and not closed" (`manager.go`); `authMethods` stays empty until the first connection to that agent. `needsSignIn` is set on an agent on `user` sign-in when `session/new` or `session/prompt` fails with ACP's auth-required error (`-32000`), cleared by the next success, a successful `authenticate` or a sign-in terminal exiting 0, and every change is broadcast as a fresh `agents` frame.

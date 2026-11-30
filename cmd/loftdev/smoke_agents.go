@@ -141,7 +141,7 @@ func runPackagedAgents(ctx context.Context, e *env, selected agentSmokeSelection
 	if err := pnpmInstalled(ctx, e, "agent"); err != nil {
 		return err
 	}
-	e.step("build the pinned Claude Code and Codex ACP profiles")
+	e.step("build the pinned Claude Code and Codex agent profiles")
 	raw, err := e.nixOutput(ctx, "build", "--max-jobs", "1", "--no-link", "--print-out-paths", "--impure", "--expr", agentSmokeManifestExpr)
 	if err != nil {
 		return err
@@ -158,7 +158,7 @@ func runPackagedAgents(ctx context.Context, e *env, selected agentSmokeSelection
 	for _, m := range models {
 		tc.models = append(tc.models, m.ID)
 	}
-	return e.timed(fmt.Sprintf("real ACP adapters through the text-only fixture gateway (%s, %s)", selected.claude, selected.codex), func() error {
+	return e.timed(fmt.Sprintf("packaged agents through the text-only fixture gateway (%s, %s)", selected.claude, selected.codex), func() error {
 		return tc.run(ctx, e)
 	})
 }

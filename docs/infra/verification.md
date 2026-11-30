@@ -4,7 +4,7 @@
 
 ## `loftdev check`
 
-In order: lint ([lint.md](lint.md)), the lint rule self-tests (the `lint/` module's Go tests plus the `loft-oxlint` fixtures), `go test -p 1 ./...`, `pnpm test` in `agent/` and the four web apps, headless Playwright (`loftdev e2e`), the pi-ai and `prices.json` pin, the gateway end-to-end test (pi-ai against the gateway on all three served formats, using the stub provider), `loftdev smoke --stub`, then the Nix checks: prove the Git-filtered flake excludes ignored developer secrets and lab files, build every `checks.<system>`, evaluate every host configuration, and confirm that every slot shares one runner, that `slots.nix` agrees with `internal/shared/addr`, and that 2048 MiB of guest RAM is refused (P9). Each step prints its duration, then the total.
+In order: lint ([lint.md](lint.md)), the lint rule self-tests (the `lint/` module's Go tests plus the `loft-oxlint` fixtures), `go test -p 1 ./...`, `pnpm test` in `agent/`, `claude/` and the four web apps, headless Playwright (`loftdev e2e`), the pi-ai and `prices.json` pin, the gateway end-to-end test (pi-ai against the gateway on all three served formats, using the stub provider), `loftdev smoke --stub`, then the Nix checks: prove the Git-filtered flake excludes ignored developer secrets and lab files, build every `checks.<system>`, evaluate every host configuration, and confirm that every slot shares one runner, that `slots.nix` agrees with `internal/shared/addr`, and that 2048 MiB of guest RAM is refused (P9). Each step prints its duration, then the total.
 
 Run it before finishing any change. It does not touch KVM, read `.dev.env` or make paid requests. Nothing else runs it: there is no CI on this repository, so the gate is local ([devex.md](devex.md)).
 
@@ -46,7 +46,7 @@ Runs the real portal's OIDC flow against local signed identity fixtures. All fou
 
 ## `loftdev smoke agents`
 
-This opt-in check builds the actual pinned Claude Code and Codex ACP packages and profile dependencies from `examples/agents/` and the example host. Unlike the default agent smoke it launches the published adapter processes over ACP stdio. It first runs the Loftbox sign-in/vault fixture tests, then verifies each real adapter's clean-home `initialize` and sign-in method in user mode (Claude's terminal method and Codex's ChatGPT device-code method). It never calls `authenticate`.
+This opt-in check builds the actual pinned Claude Code and Codex agent packages and profile dependencies from `examples/agents/` and the example host. Unlike the default agent smoke it launches `loft-claude` and the published Codex adapter over ACP stdio. It first runs the Loftbox sign-in/vault fixture tests, then verifies each agent's clean-home `initialize` and sign-in method in user mode (Claude's terminal method and Codex's ChatGPT device-code method). It never calls `authenticate`.
 
 In gateway mode it uses separate private homes, empty workspaces outside the checkout (in a private temporary directory under the user's Loftdev cache, or an external temporary directory) and a virtual gateway key, launches each profile with its format-compatible model, creates an ACP session and streams a text-only answer. The gateway must meter at least one successful request per selected model. The local provider fixture never requests tools, and the smoke client rejects every permission. Existing account credentials and homes are not inherited. The gateway policy stays unchanged and no model request reaches a real provider.
 
@@ -122,7 +122,7 @@ It lives in `cmd/loftdev/check_host.go` and nothing automates it, so it is the p
 | Real model integration | `loftdev smoke` with a local DeepSeek key |
 | Gateway and ACP smoke without a provider key | `loftdev smoke --stub` |
 | OIDC preset integration | `loftdev smoke oidc` |
-| Actual Claude Code and Codex ACP compatibility | `loftdev smoke agents` |
+| Actual packaged Claude Code and Codex agents | `loftdev smoke agents` |
 | One Go package or app | `loftdev test <pkg>` ([tooling.md](tooling.md)) |
 | Guest-visible: `loftd`, guest module, setup, gate, agent | `loftdev up`, then `/status` on the guest, then `loftdev check host` |
 | Portal, gateway, egress, deployment | `loftdev up`, then `loftdev check host` |

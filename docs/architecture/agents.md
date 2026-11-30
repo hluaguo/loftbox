@@ -37,6 +37,22 @@ A result from an MCP tool is refused above 1 MiB of text, or above 4 MiB of all 
 
 **Model capabilities** come from pi-ai, and the model list does not. `LOFT_MODELS_FILE` says which models the tenant may use and where they are; `catalog.ts` loads pi-ai's data for the providers in that list only and adds what each listed model can do. It is the one file `loftbox-guard/no-provider-literal` lets read `providers/*.models`, and it carries `compat` settings by name because some change who answers: `allowedFallbackModels` asks the provider to use another model. `catalog.test.ts` fails when a pi-ai bump adds a provider the table lacks.
 
+## `loft-claude`
+
+`claude/src`: `main.ts` (serves ACP; `--cli` runs the real `claude` with the terminal attached, for sign-in), `acp.ts` (protocol), `session.ts` (a task: turns, approvals, stop, release), `runner.ts` (one SDK query and its options), `updates.ts` and `tools.ts` (SDK messages to `session/update`), `permissions.ts`, `prompt.ts`, `models.ts`, `config.ts`, `process.ts` (the only place a process starts), `confined/` (the only place a file is read).
+
+`loftd` is Go and the Agent SDK is a Node library, so ACP on stdio stays as the pipe between them. What is gone is the third-party adapter in the middle: which SDK options are used, how a turn ends and what the user sees are decided here. The session model follows `ClaudeAdapterV2` in [T3 Code](https://github.com/pingdotgg/t3code) (MIT): one streaming-input query per task, live model and mode changes, T3's permission decisions, interrupt then close, and release when idle.
+
+- **Sign-in mode is `LOFT_GATEWAY_KEY`.** Present means `gateway`: models from `LOFT_MODELS_FILE`, no hosted web tools, cost reported. Absent means `user`: models from the account, sign-in methods offered.
+- **A turn ends on `session_state_changed: idle` after its `result`**, with a ten-second fallback. `result` alone is not the end, and a `result` whose origin is a background task's follow-up is not this turn's. `CLAUDE_CODE_EMIT_SESSION_STATE_EVENTS=1` turns the signal on.
+- **Streamed text comes from `stream_event`, everything else from whole messages.** A whole message repeats streamed text, so the repeat is dropped by message id. A message carrying `error` is held back and becomes the turn's failure, not a reply.
+- **`result` in a failed turn says why in text.** `[ede_diagnostic]` lines are the CLI's own and are removed; an HTTP status missing from the text is added, because the UI matches `429`.
+- **Updates sent before `loftd` knows the session are dropped** ([acp.md](acp.md)), so connector failures wait for the first prompt, and commands are announced shortly after `session/new` and again with the first prompt.
+- **A resumed conversation that is missing** ends the query with `No conversation found with session ID`; it is opened again under a new id.
+- **A live model change is written to the transcript as `/model`**, and an interrupted turn as `No response requested.` Replay hides both.
+
+`claude/test` drives the real ACP server with a scripted SDK query, so it needs no binary. `loftdev smoke agents` runs the packaged agent with the real binary.
+
 ## Adding an agent
 
 Set `services.loftbox.guest.agents.<name>` with `package`, `command`, `env`, `policy` and `signInHosts`; the operator decides what is installed, the admin decides at runtime which tenants may use it and how it signs in. The portal computes that agent's egress identity token at bind and writes `agents.json` into the config share, and `loft-setup` renders the env file. Profiles for Claude Code and Codex live in `examples/agents/`.

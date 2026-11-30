@@ -7,7 +7,7 @@ import type { GatewayModel } from "../src/models.ts";
 
 const profile = {
   package: "/nix/store/fixture-agent",
-  command: ["claude-agent-acp"],
+  command: ["loft-claude"],
   label: "Claude Code",
   env: {
     ANTHROPIC_API_KEY: "${LOFT_GATEWAY_KEY}",
@@ -39,12 +39,14 @@ test("third-party smoke starts with isolated homes and never inherits account cr
     assert.equal(user["HOME"], path.join(root, "home"));
     assert.equal(user["CODEX_HOME"], path.join(root, "home", "codex"));
     assert.equal(user["DISABLE_AUTOUPDATER"], "1");
-    const gateway = profileEnvironment(profile, root, workspace, model, "fixture-virtual-key");
+    const gateway = profileEnvironment(profile, root, workspace, { model, key: "fixture-virtual-key", modelsFile: "/tmp/loftdev-fixture/models.json" });
     assert.equal(gateway["ANTHROPIC_API_KEY"], "fixture-virtual-key");
     assert.equal(gateway["ANTHROPIC_BASE_URL"], model.baseUrl);
     assert.equal(gateway["ANTHROPIC_MODEL"], model.id);
     assert.equal(gateway["LOFT_GATEWAY_KEY"], "fixture-virtual-key");
-    assert.throws(() => profileEnvironment(profile, root, workspace, { ...model, baseUrl: "https://fixture.invalid" }, "fixture-virtual-key"), /loopback gateway/);
+    assert.equal(gateway["LOFT_MODELS_FILE"], "/tmp/loftdev-fixture/models.json");
+    assert.equal(user["LOFT_MODELS_FILE"], undefined);
+    assert.throws(() => profileEnvironment(profile, root, workspace, { model: { ...model, baseUrl: "https://fixture.invalid" }, key: "fixture-virtual-key", modelsFile: "" }), /loopback gateway/);
   } finally {
     if (old === undefined) delete process.env["ANTHROPIC_API_KEY"];
     else process.env["ANTHROPIC_API_KEY"] = old;
