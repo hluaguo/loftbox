@@ -69,7 +69,7 @@ export function MainTabs(props: {
         }}
         class="flex min-h-0 flex-1 flex-col"
       >
-        <header class="flex h-12 shrink-0 items-center gap-2 px-3">
+        <header class="@container/header flex h-12 shrink-0 items-center gap-2 px-3">
           {props.leading}
           <div class="flex h-full min-w-0 flex-1 items-center overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
             <TabsList aria-label="Open in this task" class="relative isolate flex h-full w-max shrink-0 items-center gap-1">

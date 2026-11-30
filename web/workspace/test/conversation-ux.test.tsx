@@ -172,7 +172,7 @@ test("the scope popover explains where work happens in plain words", async () =>
   fireEvent.click(screen.getByRole("button", { name: "Your workspace only" }))
   expect(await screen.findByText(/Works only inside your workspace files/)).toBeTruthy()
   expect(screen.getByText(/Tasks in this workspace share your files/)).toBeTruthy()
-  expect(screen.getByText(/Reaches tools in this order: the desktop's browser first, the desktop last/)).toBeTruthy()
+  expect(screen.getByText(/Uses connected apps first, then the desktop’s browser, then the desktop itself/)).toBeTruthy()
   fireEvent.click(screen.getByRole("button", { name: "Your workspace only" }))
   await waitFor(() => expect(screen.queryByText(/Works only inside your workspace files/)).toBeNull())
 })
@@ -501,11 +501,11 @@ function toolbarHarness(running: boolean, draft: Draft) {
   )
 }
 
-test("the composer toolbar is one non-wrapping row whose selects truncate", () => {
+test("the composer toolbar wraps before it shrinks controls or long select labels", () => {
   render(toolbarHarness(false, emptyDraft))
   const toolbar = document.querySelector('[data-composer="toolbar"]') as HTMLElement | null
   expect(toolbar).not.toBeNull()
-  expect(toolbar?.className).toContain("flex-nowrap")
+  expect(toolbar?.className).toContain("flex-wrap")
   for (const name of ["mode", "model"]) {
     const control = toolbar?.querySelector(`[data-composer="${name}"]`) as HTMLElement | null
     expect(control).not.toBeNull()

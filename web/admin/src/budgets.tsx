@@ -104,7 +104,7 @@ export function TenantBudgets(props: {
     ) },
   ]
   return (
-    <section aria-label="Tenant budgets" class="mb-6 flex flex-col gap-3">
+    <section id="tenant-budgets" aria-label="Tenant budgets" class="mb-6 flex scroll-mt-16 flex-col gap-3">
       <h2 class="text-base font-semibold text-ink">Tenant budgets</h2>
       <Show when={props.refreshError}><RowError message="The reset period was saved, but tenant spend couldn't be refreshed. Reload the page to see current spend." /></Show>
       <Show when={props.keys.length > 0} fallback={<Empty icon="table" message="No tenant has a gateway key yet." />}>

@@ -281,7 +281,7 @@ export function workSpan(items: readonly WorkItem[], startedAt: number): number 
 function LiveElapsed(props: { startedAt: number; waiting?: boolean }) {
   const now = useNow(1000)
   return (
-    <span class={cls(!props.waiting && "ui-shimmer-text")}>
+    <span>
       {props.waiting ? "Waiting for you…" : "Working…"} {formatDuration(Math.max(0, now() - props.startedAt))}
     </span>
   )
@@ -314,7 +314,7 @@ export function WorkBlock(props: {
   }
   const header = () => (
     <>
-      <Show when={props.live}>
+      <Show when={props.live && !props.waiting}>
         <span aria-hidden="true" class="grid size-4 shrink-0 place-items-center">
           <Spinner class="size-3.5 text-ink-muted" />
         </span>
@@ -327,25 +327,22 @@ export function WorkBlock(props: {
     </>
   )
   return (
-    <div class="flex min-w-0 flex-col" data-work-group="">
-      <Show
-        when={expandable()}
-        fallback={<div class="flex min-h-7 w-fit items-center gap-2 text-[13px] text-ink-muted">{header()}</div>}
-      >
-        <BaseButton
-          aria-expanded={showAll() ? "true" : "false"}
-          onClick={() => setExpanded(!expanded())}
-          class="flex min-h-7 w-fit max-w-full items-center gap-2 rounded-lg text-start text-[13px] text-ink-muted transition-colors hover:text-ink motion-reduce:transition-none"
-        >
+    <Collapsible open={visible()} onOpenChange={(next) => setExpanded(next)} class="flex min-w-0 flex-col" data-work-group="">
+      <Show when={props.live} fallback={
+        <CollapsibleTrigger class="group/work flex min-h-7 w-fit max-w-full items-center gap-2 rounded-lg text-start text-[13px] text-ink-muted transition-colors hover:text-ink motion-reduce:transition-none">
           {header()}
-          <Icon
-            name="chevronRight"
-            class={cls("size-3.5 shrink-0 transition-transform duration-150 motion-reduce:transition-none", showAll() && "rotate-90")}
-          />
-        </BaseButton>
+          <Icon name="chevronRight" class="size-3.5 shrink-0 transition-transform duration-150 group-data-open/work:rotate-90 motion-reduce:transition-none" />
+        </CollapsibleTrigger>
+      }>
+        <Show when={expandable()} fallback={<div class="flex min-h-7 w-fit items-center gap-2 text-[13px] text-ink-muted">{header()}</div>}>
+          <BaseButton aria-expanded={showAll() ? "true" : "false"} onClick={() => setExpanded(!expanded())} class="flex min-h-7 w-fit max-w-full items-center gap-2 rounded-lg text-start text-[13px] text-ink-muted transition-colors hover:text-ink motion-reduce:transition-none">
+            {header()}
+            <Icon name="chevronRight" class={cls("size-3.5 shrink-0 transition-transform duration-150 motion-reduce:transition-none", showAll() && "rotate-90")} />
+          </BaseButton>
+        </Show>
       </Show>
-      <Show when={visible()}>
-        <ul aria-label={props.live ? `What ${props.agent} is doing` : `What ${props.agent} did`} class="-mx-2 mt-1 flex min-w-0 flex-col">
+      <CollapsiblePanel class={props.live ? undefined : "ui-collapsible-panel"}>
+        <ul aria-label={props.live ? `What ${props.agent} is doing` : `What ${props.agent} did`} class="-mx-2 flex min-w-0 flex-col pt-1">
           <Show when={previewing() && earlierSteps() > 0}>
             <li class="px-2 py-0.5 text-xs text-ink-subtle">{earlierSteps()} earlier steps</li>
           </Show>
@@ -360,8 +357,8 @@ export function WorkBlock(props: {
             )}
           </For>
         </ul>
-      </Show>
-    </div>
+      </CollapsiblePanel>
+    </Collapsible>
   )
 }
 

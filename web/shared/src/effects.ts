@@ -112,8 +112,12 @@ export function useStickToBottom(element: () => HTMLElement | undefined, track: 
         setPinned(stuck)
       }
       el.addEventListener("scroll", onScroll, { passive: true })
-      if (stuck) el.scrollTop = el.scrollHeight
-      return () => el.removeEventListener("scroll", onScroll)
+      const keepBottom = () => { if (stuck) el.scrollTop = el.scrollHeight }
+      keepBottom()
+      const observer = new ResizeObserver(keepBottom)
+      observer.observe(el)
+      if (el.firstElementChild) observer.observe(el.firstElementChild)
+      return () => { observer.disconnect(); el.removeEventListener("scroll", onScroll) }
     },
   )
   return {

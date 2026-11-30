@@ -48,6 +48,8 @@ test("question choices are one radio group with a single tab stop", () => {
   const radios = screen.getAllByRole("radio")
   expect(radios).toHaveLength(2)
   expect(group.contains(radios[0] ?? null)).toBe(true)
+  expect(classList(group)).toContain("gap-1")
+  expect(classList(group.parentElement)).toContain("gap-1")
   expect(radios.filter((radio) => radio.getAttribute("tabindex") !== "-1")).toHaveLength(1)
 })
 
@@ -59,7 +61,7 @@ test("arrow keys move the chosen answer", async () => {
   await waitFor(() => expect(radios[1]?.getAttribute("aria-checked")).toBe("true"))
   expect(radios[0]?.getAttribute("aria-checked")).toBe("false")
   expect(radios[1]?.hasAttribute("data-checked")).toBe(true)
-  expect(classList(radios[1])).toContain("data-checked:bg-hover")
+  expect(classList(radios[1])).toContain("data-checked:bg-accent-soft")
 })
 
 test("a file tab's close control joins the tab order and works without a mouse", () => {

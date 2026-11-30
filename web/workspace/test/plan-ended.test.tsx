@@ -91,7 +91,8 @@ test("a running plan reads as a live step and offers its fill", async () => {
   expect(classList(planTrigger())).toContain("hover:bg-hover")
   fireEvent.click(planTrigger())
   expect(await screen.findByText("Read the notes")).toBeTruthy()
-  expect(document.querySelector(".animate-pulse")).toBeTruthy()
+  expect(document.querySelector(".animate-pulse")).toBeNull()
+  expect(document.querySelector(".bg-accent.rounded-full")).toBeTruthy()
 })
 
 test("an ended plan says so, keeps its text readable, and drops the live styling", async () => {

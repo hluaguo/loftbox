@@ -59,7 +59,7 @@ function Inlines(props: { source: string }) {
 
 export function RichText(props: { source: string }) {
   return (
-    <div class="flex flex-col gap-3 text-sm/6 text-ink">
+    <div class="flex flex-col gap-3 text-[15px]/6 text-ink">
       <For each={parseBlocks(props.source)} keyed={false}>
         {(block) => (
           <Switch>

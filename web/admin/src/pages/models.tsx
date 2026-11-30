@@ -1,5 +1,5 @@
 import { InlineAmount, InlineRemove, InlineText } from "../edit.tsx"
-import { BudgetDefaults, BudgetFact, TenantBudgets } from "../budgets.tsx"
+import { BudgetDefaults, TenantBudgets } from "../budgets.tsx"
 import { rate, spend, tenantLabel, tokens } from "../format.ts"
 import { gatewayHostedTools, hostedToolLabel } from "../hosted-tools.ts"
 import type { AdminApi, GatewayDefaults, GatewayKey, GatewayModel, HostedToolPrices, KeyPatch, ModelPrice, PriceRates, PriceTier, TenantRow } from "../http.ts"
@@ -10,7 +10,7 @@ import { DataTable, TableSkeleton, type Column } from "../table.tsx"
 import { Icon } from "@loftbox/shared/ui/icon"
 import { Button } from "@loftbox/shared/ui/button"
 import { Checkbox, CheckboxIndicator } from "@ui-sdk/solid/checkbox"
-import { Drawer, DrawerBackdrop, DrawerClose, DrawerContent, DrawerTitle } from "@ui-sdk/solid/drawer"
+import { Drawer, DrawerBackdrop, DrawerClose, DrawerContent, DrawerTitle } from "../page.tsx"
 import { createSignal, createStore, For, reconcile, Show, untrack } from "solid-js"
 
 function changedList(values: readonly string[], value: string, enabled: boolean): string[] {
@@ -345,15 +345,21 @@ export function ModelsPage(props: { api: AdminApi }) {
       <Show when={!loadError()} fallback={<LoadFailure message="Couldn't load models and budgets." onRetry={() => void load()} />}>
         <Show when={models() && defaults()} fallback={<TableSkeleton label="Loading models…" columns={8} />}>
           <p class="mb-6 text-sm text-ink-muted">These limits and prices apply to gateway traffic, not agents using their own provider accounts. Model access is enforced by the gateway; the workspace's model picker updates on its next start.</p>
-          <section aria-label="Defaults" class="mb-6 flex flex-col gap-3">
+          <nav aria-label="Models and budgets sections" class="sticky top-0 z-10 mb-6 flex flex-wrap gap-2 border-b border-line bg-surface py-2 text-[13px] font-medium text-ink-muted">
+            <a class="rounded-lg px-3 py-2 hover:bg-hover hover:text-ink" href="#models">Models</a>
+            <a class="rounded-lg px-3 py-2 hover:bg-hover hover:text-ink" href="#tenant-budgets">Tenant budgets</a>
+            <a class="rounded-lg px-3 py-2 hover:bg-hover hover:text-ink" href="#defaults">Defaults & hosted tools</a>
+          </nav>
+          <section id="defaults" aria-label="Defaults" class="mb-6 flex scroll-mt-16 flex-col gap-3">
             <h2 class="text-base font-semibold text-ink">Defaults</h2>
             <Show when={defaults()}>{(value) => <BudgetDefaults value={value()} onSave={(patch) => saveDefaults((current) => ({ ...current, ...patch }))} />}</Show>
             <h3 class="text-sm font-medium text-ink">Hosted tools</h3>
             <p class="text-xs text-ink-muted">USD per call. A tool must have a price before it can be allowed.</p>
-            <div class="grid grid-cols-2 gap-px overflow-hidden rounded-xl border border-line bg-line sm:grid-cols-3">
+            <div class="divide-y divide-line rounded-xl border border-line">
             <For each={tools()}>
               {(tool) => (
-                <BudgetFact label={hostedToolLabel(tool)}>
+                <div class="flex flex-wrap items-center justify-between gap-2 px-4 py-2">
+                  <span class="text-[13px] font-medium text-ink">{hostedToolLabel(tool)}</span>
                   <div class="flex flex-wrap items-center gap-2">
                     <InlineAmount
                       label={`Price of ${hostedToolLabel(tool)}`}
@@ -376,13 +382,13 @@ export function ModelsPage(props: { api: AdminApi }) {
                       Permissions
                     </Button>
                   </div>
-                </BudgetFact>
+                </div>
               )}
             </For>
             </div>
           </section>
           <TenantBudgets keys={keys()} tenantName={tenantName} onSave={saveKey} refreshError={keyRefreshError()} />
-          <h2 class="mb-3 text-base font-semibold text-ink">Models</h2>
+          <h2 id="models" class="mb-3 scroll-mt-16 text-base font-semibold text-ink">Models</h2>
           <Show
             when={(models() ?? []).length > 0}
             fallback={<Empty icon="layers" message="No model has a price yet." />}
@@ -401,14 +407,13 @@ export function ModelsPage(props: { api: AdminApi }) {
       </Show>
 
       <Drawer
-        side="end"
         open={selected() !== null || openTool() !== null}
         onOpenChange={(open) => {
           if (!open) close()
         }}
       >
-        <DrawerBackdrop class="bg-scrim" />
-        <DrawerContent class="flex h-full w-[min(92vw,28rem)] flex-col bg-raised shadow-pop">
+        <DrawerBackdrop />
+        <DrawerContent class="w-[min(92vw,28rem)]">
           <Show when={selected()}>
             {(model) => (
               <>

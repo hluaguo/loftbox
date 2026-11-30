@@ -80,7 +80,7 @@ export function SignIn(props: { query: string; api?: PortalApi }) {
                                   <span class="block truncate text-sm font-medium text-ink">{label(provider.name)}</span>
                                   <Show when={presetLine(provider)}>
                                     <span class="block truncate text-xs text-ink-subtle">
-                                      {label(provider.preset)}
+                                      {provider.preset === "generic" ? "Single sign-on" : label(provider.preset)}
                                     </span>
                                   </Show>
                                 </>

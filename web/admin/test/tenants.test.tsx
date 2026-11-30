@@ -220,3 +220,20 @@ test("an incomplete suspension refreshes the facts and can be retried", async ()
   await waitFor(() => expect(within(sheet).queryByRole("button", { name: "Retry suspend" })).toBeNull())
   expect(attempts).toBe(2)
 })
+
+test("record detail uses the shared full-viewport modal motion", async () => {
+  const server = createServer((request) => request.url === "/api/me"
+    ? { body: { email: "admin@corp.test" } }
+    : { body: [tenant()] })
+  render(() => <App api={server.api} />)
+  const opener = await screen.findByRole("button", { name: "Open acme" })
+  opener.focus()
+  fireEvent.click(opener)
+  const dialog = await screen.findByRole("dialog", { name: "acme" })
+  expect(dialog.className).toContain("ui-sheet-end")
+  const backdrop = document.querySelector('[data-slot="dialog-backdrop"]')
+  expect(backdrop?.className).toContain("fixed inset-0")
+  expect(backdrop?.className).toContain("ui-dialog-backdrop")
+  fireEvent.keyDown(document.activeElement ?? document.body, { key: "Escape" })
+  await waitFor(() => expect(screen.queryByRole("dialog", { name: "acme" })).toBeNull())
+})

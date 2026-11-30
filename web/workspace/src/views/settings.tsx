@@ -41,7 +41,7 @@ export function Settings(props: {
   })
   return (
     <div class="flex min-h-0 flex-1 flex-col overflow-y-auto">
-      <div class="mx-auto w-full max-w-2xl px-6 pt-4 pb-12">
+      <div class="mx-auto w-full max-w-3xl px-6 pt-4 pb-12">
         <h1
           ref={(element) => {
             heading = element

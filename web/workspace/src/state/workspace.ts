@@ -11,7 +11,7 @@ import type {
 import type { AcpChannel, AgentInfo, ClientMessage, ConnectionPhase, ElicitationAction, PendingPermission, ServerMessage, SessionSummary, VaultKeys } from "@loftbox/shared/api"
 import { createVaultKeys } from "@loftbox/shared/api"
 import { useSubscription } from "@loftbox/shared/effects"
-import { createStore } from "solid-js"
+import { createStore, reconcile } from "solid-js"
 import { admitUnread, type TaskStatus } from "./attention.ts"
 import { readWorkspaceStorage, writeWorkspaceStorage } from "./storage.ts"
 
@@ -196,13 +196,13 @@ export function titleOf(prompt: Prompt): string {
 function setBusy(sessions: SessionSummary[], id: string, busy: boolean) {
   const index = sessions.findIndex((session) => session.id === id)
   const current = sessions[index]
-  if (index >= 0 && current) sessions[index] = { ...current, busy }
+  if (index >= 0 && current) Object.assign(current, { busy })
 }
 
 function markPending(sessions: SessionSummary[], id: string, pending: PendingPermission): void {
   const index = sessions.findIndex((session) => session.id === id)
   const current = sessions[index]
-  if (index >= 0 && current) sessions[index] = { ...current, pendingPermission: pending }
+  if (index >= 0 && current) Object.assign(current, { pendingPermission: pending })
 }
 
 function clearPending(sessions: SessionSummary[], id: string, requestId?: string): void {
@@ -210,7 +210,7 @@ function clearPending(sessions: SessionSummary[], id: string, requestId?: string
   const current = sessions[index]
   if (!current?.pendingPermission) return
   if (requestId !== undefined && current.pendingPermission.requestId !== requestId) return
-  sessions[index] = { ...current, pendingPermission: undefined }
+  Object.assign(current, { pendingPermission: undefined })
 }
 
 function appendChunk(view: SessionView, kind: "user" | "agent" | "thought", block: ContentBlock, at: number) {
@@ -558,8 +558,9 @@ export function createWorkspace(channel: AcpChannel, keys: VaultKeys = createVau
   }
 
   const upsertSummary = (draft: WorkspaceState, summary: SessionSummary) => {
-    const previous = draft.sessions.find((s) => s.id === summary.id)
-    draft.sessions = [summary, ...draft.sessions.filter((s) => s.id !== summary.id)].toSorted((a, b) => b.updated.localeCompare(a.updated))
+    const wasBusy = draft.sessions.find((s) => s.id === summary.id)?.busy === true
+    const saved = { ...summary, pendingPermission: summary.pendingPermission ? { ...summary.pendingPermission } : undefined }
+    reconcile([saved, ...draft.sessions.filter((s) => s.id !== summary.id)].toSorted((a, b) => b.updated.localeCompare(a.updated)), "id")(draft.sessions)
     const v = draft.views[summary.id]
     if (v) {
       v.running = summary.busy
@@ -571,7 +572,7 @@ export function createWorkspace(channel: AcpChannel, keys: VaultKeys = createVau
       activeId: draft.activeId,
       sessionId: summary.id,
       settled: Boolean(draft.settled[summary.id]),
-      wasBusy: previous?.busy === true,
+      wasBusy,
       nowBusy: summary.busy,
     })
     if (decision.admit) draft.unread[summary.id] = true
@@ -705,7 +706,10 @@ export function createWorkspace(channel: AcpChannel, keys: VaultKeys = createVau
         case "sessions": {
           const ids = new Set(message.sessions.map((s) => s.id))
           for (const summary of message.sessions) upsertSummary(draft, summary)
-          draft.sessions = draft.sessions.filter((s) => ids.has(s.id))
+          for (let index = draft.sessions.length - 1; index >= 0; index -= 1) {
+            const session = draft.sessions[index]
+            if (session && !ids.has(session.id)) draft.sessions.splice(index, 1)
+          }
           draft.sessionsLoaded = true
           if (awaitingSessions) {
             awaitingSessions = false

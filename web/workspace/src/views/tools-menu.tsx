@@ -1,5 +1,6 @@
 import type { AvailableCommand } from "@agentclientprotocol/sdk"
 import { Icon } from "@loftbox/shared/ui/icon"
+import { cls } from "@loftbox/shared/ui/cls"
 import { Button as BaseButton } from "@ui-sdk/solid/button"
 import { Popover, PopoverContent, PopoverTitle, PopoverTrigger } from "@ui-sdk/solid/popover"
 import type { CatalogApp } from "../state/apps.ts"
@@ -38,6 +39,7 @@ export type ToolApps = {
 
 export function ToolsMenu(props: {
   commands: readonly AvailableCommand[]
+  showLabel?: boolean
   apps?: ToolApps
   onSkill: (command: AvailableCommand) => void
   onApp?: (app: CatalogApp) => void
@@ -51,9 +53,11 @@ export function ToolsMenu(props: {
           trigger = element
         }}
         aria-label="Skills and apps"
-        class="ui-button-frame ui-btn-ghost inline-flex size-7 items-center justify-center rounded-lg select-none"
+        title="Skills and apps"
+        class={cls("ui-button-frame ui-btn-ghost inline-flex size-7 shrink-0 items-center justify-center rounded-lg select-none", props.showLabel && "@min-[640px]/composer:w-auto @min-[640px]/composer:gap-2 @min-[640px]/composer:px-2")}
       >
         <Icon name="book" />
+        <Show when={props.showLabel}><span class="hidden text-[13px] @min-[640px]/composer:inline">Skills & apps</span></Show>
       </PopoverTrigger>
       <PopoverContent
         side="top"

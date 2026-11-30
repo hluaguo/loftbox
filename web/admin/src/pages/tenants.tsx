@@ -6,7 +6,7 @@ import { Button } from "@loftbox/shared/ui/button"
 import { ChoiceSelect, type Choice } from "@loftbox/shared/ui/select"
 import { Icon } from "@loftbox/shared/ui/icon"
 import { StatusDot } from "@loftbox/shared/ui/badge"
-import { Drawer, DrawerBackdrop, DrawerClose, DrawerContent, DrawerTitle } from "@ui-sdk/solid/drawer"
+import { Drawer, DrawerBackdrop, DrawerClose, DrawerContent, DrawerTitle } from "../page.tsx"
 import { Input } from "@ui-sdk/solid/input"
 import type { JSX } from "@solidjs/web"
 import { cls } from "@loftbox/shared/ui/cls"
@@ -236,14 +236,13 @@ export function TenantsPage(props: { api: AdminApi }) {
       </Show>
 
       <Drawer
-        side="end"
         open={selected() !== null}
         onOpenChange={(open) => {
           if (!open) close()
         }}
       >
-        <DrawerBackdrop class="bg-scrim" />
-        <DrawerContent class="flex h-full w-[min(92vw,26rem)] flex-col bg-raised shadow-pop">
+        <DrawerBackdrop />
+        <DrawerContent class="w-[min(92vw,26rem)]">
           <Show when={selected()}>
             {(tenant) => (
               <>

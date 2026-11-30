@@ -116,75 +116,68 @@ function FileList(props: FileListProps) {
   const { files } = useLoftd()
   return (
     <ul aria-label={props.label} class={cls("p-2", props.class)}>
-      <For each={props.entries}>
-        {(entry) => (
-          <li
-            class={cls(
-              "group flex items-center gap-3 rounded-lg px-2 py-2 transition-colors hover:bg-hover motion-reduce:transition-none",
-              entry.path === props.highlight && "bg-accent-soft",
-            )}
-          >
-            <span class="grid size-5 shrink-0 place-items-center text-ink-subtle">
-              <Icon name={entry.kind === "dir" ? "folder" : "file"} />
-            </span>
-            <span class="flex min-w-0 flex-1 flex-col">
-              <span class="flex items-center gap-2">
+      <For each={props.entries} keyed={(entry) => entry.path}>
+        {(entry) => {
+          let rowButton: HTMLButtonElement | undefined
+          let deleteButton: HTMLButtonElement | undefined
+          let restoring = false
+          return (
+            <li class={cls("group flex flex-col rounded-lg transition-colors hover:bg-hover focus-within:bg-hover motion-reduce:transition-none", entry().path === props.highlight && "bg-accent-soft")}>
+              <div class="flex min-w-0 items-center">
                 <BaseButton
-                  aria-label={`Open ${entry.path}`}
-                  class="truncate text-start text-[13px] font-medium text-ink"
-                  onClick={() => (entry.kind === "dir" ? props.onNavigate(entry.path) : props.onOpen(entry.path))}
+                  ref={(element) => { rowButton = element }}
+                  aria-label={`Open ${entry().path}`}
+                  class="flex min-w-0 flex-1 cursor-pointer items-center gap-3 rounded-lg px-2 py-2 text-start"
+                  onClick={() => (entry().kind === "dir" ? props.onNavigate(entry().path) : props.onOpen(entry().path))}
                 >
-                  {fileName(entry.path)}
+                  <span class="grid size-5 shrink-0 place-items-center text-ink-subtle">
+                    <Icon name={entry().kind === "dir" ? "folder" : "file"} />
+                  </span>
+                  <span class="flex min-w-0 flex-1 flex-col">
+                    <span class="flex min-w-0 items-center gap-2 text-[13px] font-medium text-ink">
+                      <span class="truncate">{fileName(entry().path)}</span>
+                      <Show when={recent(entry())}><Badge tone="accent">New</Badge></Show>
+                    </span>
+                    <span class="text-xs text-ink-muted">
+                      <Show when={entry().kind === "dir"} fallback={<>{formatBytes(entry().size)} · {relativeTime(entry().modified)}</>}>Folder</Show>
+                    </span>
+                  </span>
+                  <Show when={entry().kind === "dir"}><Icon name="chevronRight" class="size-4 shrink-0 text-ink-subtle" /></Show>
                 </BaseButton>
-                <Show when={recent(entry)}>
-                  <Badge tone="accent">New</Badge>
-                </Show>
-              </span>
-              <span class="text-xs text-ink-muted">
-                <Show when={entry.kind === "dir"} fallback={<>{formatBytes(entry.size)} · {relativeTime(entry.modified)}</>}>
-                  Folder
-                </Show>
-              </span>
-            </span>
-            <Show
-              when={entry.kind === "file"}
-              fallback={<Icon name="chevronRight" class="size-4 shrink-0 text-ink-subtle" />}
-            >
-              <Show
-                when={props.confirmingPath === entry.path}
-                fallback={
-                  <span class="flex shrink-0 items-center gap-1">
+                <Show when={entry().kind === "file" && props.confirmingPath !== entry().path}>
+                  <span class="flex shrink-0 items-center gap-1 pe-2">
                     <a
-                      href={files.downloadUrl(entry.path)}
-                      download={fileName(entry.path)}
-                      aria-label={`Download ${entry.path}`}
-                      class="ui-button-frame ui-btn-ghost grid size-7 place-items-center rounded-lg opacity-0 transition group-hover:opacity-100 focus-visible:opacity-100 [@media(hover:none)]:opacity-100 motion-reduce:transition-none"
+                      href={files.downloadUrl(entry().path)}
+                      download={fileName(entry().path)}
+                      aria-label={`Download ${entry().path}`}
+                      class="ui-button-frame ui-btn-ghost grid size-7 place-items-center rounded-lg opacity-0 transition group-hover:opacity-100 group-focus-within:opacity-100 [@media(hover:none)]:opacity-100 motion-reduce:transition-none"
                     >
                       <Icon name="download" />
                     </a>
                     <IconButton
                       icon="close"
-                      label={`Delete ${entry.path}`}
+                      label={`Delete ${entry().path}`}
                       size="sm"
-                      class="opacity-0 group-hover:opacity-100 focus-visible:opacity-100 [@media(hover:none)]:opacity-100"
-                      onClick={() => props.onAskDelete(entry.path)}
+                      class="opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 [@media(hover:none)]:opacity-100"
+                      ref={(element) => {
+                        deleteButton = element
+                        if (restoring) { restoring = false; queueMicrotask(() => (deleteButton ?? rowButton)?.focus()) }
+                      }}
+                      onClick={() => props.onAskDelete(entry().path)}
                     />
                   </span>
-                }
-              >
-                <span class="flex shrink-0 flex-wrap items-center justify-end gap-1">
-                  <span class="text-xs text-ink-muted">Delete {fileName(entry.path)}?</span>
-                  <Button size="xs" variant="danger" aria-label={`Confirm delete ${entry.path}`} onClick={() => props.onDelete(entry)}>
-                    Delete
-                  </Button>
-                  <Button size="xs" variant="ghost" aria-label={`Keep ${entry.path}`} onClick={() => props.onKeep()}>
-                    Keep
-                  </Button>
-                </span>
+                </Show>
+              </div>
+              <Show when={entry().kind === "file" && props.confirmingPath === entry().path}>
+                <div class="flex flex-wrap items-center justify-end gap-2 px-2 pb-2">
+                  <span class="min-w-0 flex-1 break-words text-xs text-ink-muted">Delete {fileName(entry().path)}?</span>
+                  <Button size="xs" variant="danger" aria-label={`Confirm delete ${entry().path}`} onClick={() => props.onDelete(entry())}>Delete</Button>
+                  <Button size="xs" variant="ghost" aria-label={`Keep ${entry().path}`} ref={(element) => queueMicrotask(() => element.focus())} onClick={() => { restoring = true; props.onKeep() }}>Keep</Button>
+                </div>
               </Show>
-            </Show>
-          </li>
-        )}
+            </li>
+          )
+        }}
       </For>
     </ul>
   )
@@ -241,7 +234,7 @@ function FilesPane(props: { highlight: string | null; highlightAttempt?: number;
   }
   const refresh = () => {
     if (watching === null) return
-    if (entries().length === 0) setLoading(true)
+    if (untrack(() => entries().length) === 0) setLoading(true)
     setListError(null)
     void load(directory, ++request)
   }

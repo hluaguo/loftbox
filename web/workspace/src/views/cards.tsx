@@ -276,24 +276,24 @@ export function QuestionCard(props: {
             {(question) => (
               <>
                 <p class="text-sm font-medium text-ink">{question().prompt}</p>
-                <div class="-mx-2 flex flex-col">
+                <div class="-mx-2 flex flex-col gap-1">
                   <RadioGroup
                     aria-label="Answer choices"
                     value={chosen() ?? null}
                     onValueChange={(next) => {
                       if (typeof next === "string") pick(next)
                     }}
-                    class="flex flex-col"
+                    class="flex flex-col gap-1"
                   >
                     <For each={question().options}>
                       {(option, index) => (
                         <Radio
                           value={option.label}
                           onKeyDown={shortcut}
-                          class="flex w-full items-start gap-2.5 rounded-lg px-2 py-1.5 text-start transition-colors hover:bg-hover data-checked:bg-hover motion-reduce:transition-none"
+                          class="flex w-full items-start gap-2 rounded-lg px-2 py-2 text-start transition-colors hover:bg-hover data-checked:bg-accent-soft motion-reduce:transition-none"
                         >
                           <span class="grid size-5 shrink-0 place-items-center rounded-full bg-chip text-xs font-medium text-ink-muted">
-                            {index() + 1}
+                            <Show when={chosen() === option.label} fallback={index() + 1}><Icon name="check" class="size-4 text-accent-ink" /></Show>
                           </span>
                           <span class="flex min-w-0 flex-col">
                             <span class="flex min-w-0 items-center gap-1.5 text-[13px]/5 text-ink">
@@ -377,10 +377,11 @@ export function ScopePopover() {
     <Popover>
       <PopoverTrigger
         aria-label="Your workspace only"
+        title="Your workspace only"
         class="inline-flex h-7 shrink-0 items-center gap-1.5 rounded-lg px-2 text-[13px] text-ink-muted transition-colors hover:bg-hover hover:text-ink motion-reduce:transition-none"
       >
         <Icon name="folder" class="size-3.5" />
-        Your workspace only
+        <span class="@max-[480px]/composer:hidden">Your workspace only</span>
       </PopoverTrigger>
       <PopoverContent side="top" align="start" sideOffset={6} class="ui-popover-motion w-80 rounded-xl border border-edge bg-raised p-4 text-ink shadow-pop">
         <PopoverTitle class="text-sm font-semibold">Your workspace only</PopoverTitle>
@@ -389,7 +390,7 @@ export function ScopePopover() {
           <li>
             Tasks in this workspace share your files (<span class="text-ink">Your files</span>).
           </li>
-          <li>Reaches tools in this order: the desktop's browser first, the desktop last.</li>
+          <li>Uses connected apps first, then the desktop’s browser, then the desktop itself.</li>
         </ul>
       </PopoverContent>
     </Popover>

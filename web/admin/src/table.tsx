@@ -31,7 +31,7 @@ export function DataTable<T>(props: {
                 <th
                   scope="col"
                   class={cls(
-                    "h-9 px-4 text-xs text-ink-subtle",
+                    "h-9 px-4 text-xs text-ink-subtle first:sticky first:start-0 first:z-1 first:bg-surface",
                     column.align === "end" ? "text-right" : "text-left",
                   )}
                 >
@@ -52,14 +52,15 @@ export function DataTable<T>(props: {
                   if (target instanceof Element && target.closest("button, a, input, textarea, select, [contenteditable]")) return
                   open(row)
                 }}
-                class={cls("border-b border-line last:border-0", props.openOnRowPress && "cursor-pointer transition-colors hover:bg-hover motion-reduce:transition-none")}
+                class={cls("group/row border-b border-line last:border-0", props.openOnRowPress && "cursor-pointer transition-colors hover:bg-hover motion-reduce:transition-none")}
               >
                 <For each={props.columns}>
                   {(column, index) => (
                     <td
                       class={cls(
-                        "px-4 py-3 text-[13px] text-ink",
+                        "px-4 py-3 text-[13px] text-ink first:sticky first:start-0 first:bg-surface",
                         column.align === "end" && "text-right tabular-nums",
+                        props.openOnRowPress && "first:group-hover/row:bg-hover",
                       )}
                     >
                       <Show when={index() === 0 && props.onOpen !== undefined} fallback={column.cell(row)}>

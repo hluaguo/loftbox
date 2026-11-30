@@ -360,12 +360,14 @@
     animation: ui-shimmer 2.2s linear infinite;
   }
 
-  .ui-hairline-beam {
+  .ui-hairline-beam,
+  .ui-drag-beam {
     position: relative;
     overflow: hidden;
   }
 
-  .ui-hairline-beam::before {
+  .ui-hairline-beam::before,
+  .ui-drag-beam::before {
     content: "";
     position: absolute;
     inset: 0 0 auto 0;
@@ -373,6 +375,14 @@
     pointer-events: none;
     background-image: linear-gradient(90deg, transparent 0%, var(--color-accent) 50%, transparent 100%);
     background-size: 200% 100%;
+    animation: ui-hairline-beam 2.4s ease-in-out infinite;
+  }
+
+  .ui-drag-beam::before {
+    animation: none;
+  }
+
+  [data-dragging] .ui-drag-beam::before {
     animation: ui-hairline-beam 2.4s ease-in-out infinite;
   }
 
@@ -434,7 +444,8 @@
       background-clip: border-box;
     }
 
-    .ui-hairline-beam::before {
+    .ui-hairline-beam::before,
+    [data-dragging] .ui-drag-beam::before {
       animation: none;
       background-image: none;
       background-color: var(--color-accent);

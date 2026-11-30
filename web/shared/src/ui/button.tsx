@@ -77,6 +77,7 @@ export function Button(props: ButtonProps) {
 export function IconButton(props: {
   icon: IconName
   label: string
+  visibleLabel?: string
   variant?: ButtonVariant
   size?: ButtonSize
   shape?: ButtonShape
@@ -93,6 +94,8 @@ export function IconButton(props: {
           "font-medium",
           variants[props.variant ?? "ghost"],
           iconSizes[props.size ?? "md"],
+        "shrink-0",
+        props.visibleLabel && "@min-[500px]/header:w-auto @min-[500px]/header:gap-2 @min-[500px]/header:px-2",
           radius(props.shape),
           props.class,
         )}
@@ -104,6 +107,7 @@ export function IconButton(props: {
         }}
       >
         <Icon name={props.icon} />
+        <Show when={props.visibleLabel}>{(label) => <span class="hidden text-[13px] @min-[500px]/header:inline">{label()}</span>}</Show>
       </TooltipTrigger>
       <TooltipContent
         side="bottom"

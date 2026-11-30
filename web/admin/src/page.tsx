@@ -1,3 +1,5 @@
+import { DialogBackdrop, DialogContent } from "@ui-sdk/solid/dialog"
+import { cls } from "@loftbox/shared/ui/cls"
 import { ErrorNotice } from "@loftbox/shared/ui/error-notice"
 import { Icon, type IconName } from "@loftbox/shared/ui/icon"
 import { Button } from "@loftbox/shared/ui/button"
@@ -45,4 +47,15 @@ export function RowError(props: { message: string }) {
       {props.message}
     </p>
   )
+}
+
+
+export { Dialog as Drawer, DialogClose as DrawerClose, DialogTitle as DrawerTitle } from "@ui-sdk/solid/dialog"
+
+export function DrawerBackdrop() {
+  return <DialogBackdrop class="ui-dialog-backdrop fixed inset-0 z-30 bg-scrim" />
+}
+
+export function DrawerContent(props: { class: string; children: JSX.Element }) {
+  return <DialogContent class={cls("ui-sheet-end fixed inset-y-0 end-0 start-auto z-40 m-0 flex h-full flex-col border-s border-line bg-raised shadow-pop", props.class)}>{props.children}</DialogContent>
 }

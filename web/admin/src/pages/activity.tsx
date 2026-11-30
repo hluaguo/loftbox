@@ -6,7 +6,7 @@ import { ChoiceSelect, type Choice } from "@loftbox/shared/ui/select"
 import { Button } from "@loftbox/shared/ui/button"
 import { Segmented, type Segment } from "@loftbox/shared/ui/segmented"
 import { Icon } from "@loftbox/shared/ui/icon"
-import { Drawer, DrawerBackdrop, DrawerClose, DrawerContent, DrawerTitle } from "@ui-sdk/solid/drawer"
+import { Drawer, DrawerBackdrop, DrawerClose, DrawerContent, DrawerTitle } from "../page.tsx"
 import { createSignal, Show, untrack } from "solid-js"
 
 type Kind = "requests" | "egress" | "events"
@@ -311,14 +311,13 @@ export function ActivityPage(props: { api: AdminApi }) {
       </Show>
 
       <Drawer
-        side="end"
         open={selected() !== null}
         onOpenChange={(isOpen) => {
           if (!isOpen) close()
         }}
       >
-        <DrawerBackdrop class="bg-scrim" />
-        <DrawerContent class="flex h-full w-[min(92vw,32rem)] flex-col bg-raised shadow-pop">
+        <DrawerBackdrop />
+        <DrawerContent class="w-[min(92vw,32rem)]">
           <Show when={selected()}>
             {(entry) => (
               <>
