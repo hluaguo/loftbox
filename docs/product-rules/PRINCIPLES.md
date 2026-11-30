@@ -19,7 +19,7 @@ Before proposing or implementing a new capability, answer all seven questions:
 3. **Does it solve a general workspace/connection problem, or a specific individual or organizational workflow?**
 4. **Should it be owned by Core, a Skill, or a Plugin / MCP App? Why?**
 5. **If rich interaction is required, should it be rendered as a sandboxed HTML deliverable or MCP App rather than a Core view?**
-6. **How does it preserve task continuity across browser tabs, desktop/mobile viewports, and idle VM sleeps?**
+6. **How does it preserve task continuity across browser tabs, window sizes, and idle VM sleeps?**
 7. **Can the user clearly inspect status, scope of impact, and results, and stop or redirect the work at any moment?**
 
 If any question cannot be answered clearly, finish the product design before writing code.
@@ -40,13 +40,13 @@ The default experience reflects product judgment; controls expand on demand. Use
 
 ## 3. Multi-Surface Continuity and Upstream Non-Degradation
 
-Task, permission, and deliverable semantics stay identical across browser tabs, narrow/mobile viewports, and VM sleep/wake cycles.
+Task, permission, and deliverable semantics stay identical across browser tabs, window sizes, and VM sleep/wake cycles. The web apps are for a computer ([DESIGN.md §6](../design-rules/DESIGN.md#6-interaction-focus-keyboard--motion)).
 
 - **Single durable timeline:** `loftd` logs prompts and `session/update` events to `/var/lib/loft/sessions/<id>.jsonl`. Reloading or attaching from another tab replays the same history and settles pending approvals deterministically (first answer wins).
 - **Upstream GUI, never a degraded wrapper:** Loftbox contains agents at the infrastructure boundary (per-tenant VM, per-agent UNIX user, gateway budgets, egress proxy, Cua gate). Do not stack extra confirmation prompts on top of deterministic user clicks (such as attaching or dropping a file, clicking a suggestion, or opening a deliverable) or restrict capabilities that agent policy and `PRODUCT.md` already allow.
 - **Explicit capability degradation:** Third-party ACP agents are first-class peers. When an agent lacks an optional ACP capability (such as `loadSession`), degrade explicitly (keep history readable and offer a direct *"Continue in a new task"* action) rather than failing silently or pretending continuity exists.
 - **Capability parity:** Workspace resources the user can inspect or modify (workspace files, desktop browser, terminal) must remain equally discoverable and usable by configured agents within their policy tier.
-- **Background work survives UI folding:** Settling or folding a completed/background task out of the active sidebar view never pauses, cancels, or deletes running agent work or scheduled routines; new approvals, errors, or completions bring the task back into view.
+- **Background work survives UI folding:** Settling or folding a completed/background task out of the active sidebar view never pauses, cancels, or deletes running agent work or a routine's reminders; new approvals, errors, or completions bring the task back into view.
 
 ---
 

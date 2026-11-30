@@ -19,15 +19,16 @@ Where each part of Loftbox lives, how the parts talk to each other, and the trap
 
 | Path | Contents |
 | --- | --- |
-| `cmd/loftbox`, `internal/host` | host binary: portal, egress proxy, slot QEMU args (`slotvm`) |
-| `cmd/loftd`, `internal/guest` | guest binary: loftd (workspace UI, ACP client, files, desktop, terminal, Cua gate and computer MCP), `setup` (tenant binding) |
-| `internal/shared` | addr, httpx, secret, tenant, confined, clock, metrics |
+| `cmd/loftbox`, `internal/host` | host binary: portal, egress proxy, slot QEMU args (`slotvm`), and the operator commands `init`, `deploy`, `rollback`, `secrets` |
+| `cmd/loftd`, `internal/guest` | guest binary: `loftd` (workspace UI, files, desktop, Cua gate, routines), `acp` (the ACP client), `mcpsrv` (computer MCP), `pty`, `setup` (tenant binding), `vault` (encrypted agent homes) |
+| `cmd/loftdev` | local development tooling, the stub provider and the dev host's fixtures (`fixtures.nix`) |
+| `internal/shared` | addr, clock, confined, httpx, metrics, secret, sessionarchive, tenant; browsertest and reporoot for tests and tooling |
 | `gateway/` | headless pass-through proxy, budgets, `prices.json` (generated from pi-ai) |
 | `agent/` | `loft-agent`: the default ACP agent, Node 24 type stripping, no build step, `tsc` for typecheck only |
-| `web/` | pnpm workspace: `shared` (design system, API clients) and `workspace` (prototype UI) |
+| `web/` | pnpm workspace: `shared` (design system, API clients) and the apps `workspace`, `portal`, `admin`, `desktop`; `e2e` is its own workspace for Playwright |
 | `lint/` | own Go module: `loftbox-vet`, `exemptions.json`; `lint/oxlint`: `loft-oxlint` |
 | `nix/modules/{host,guest,targets}`, `nix/packages` | NixOS modules and package derivations |
-| `examples/` | `dev` (Dex + stub provider), `google`, `entra` host configs |
+| `examples/` | `dev`, `google` and `entra` host configs; `agents/` holds the Claude Code and Codex profiles |
 
 ## Properties
 

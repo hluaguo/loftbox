@@ -4,9 +4,9 @@
 
 ## `loftdev check`
 
-In order: lint ([lint.md](lint.md)), the lint rule self-tests (the `lint/` module's Go tests plus the `loft-oxlint` fixtures), `go test -p 1 ./...`, `pnpm test` in `agent/` and the four web apps, headless Playwright (`loftdev e2e`), the pi-ai and `prices.json` pin, the gateway end-to-end test (pi-ai against the gateway on all three served formats, using the stub provider), `loftdev smoke --stub`, then the Nix checks: prove the Git-filtered flake excludes ignored developer secrets and lab files, build every `checks.<system>` and evaluate every host configuration. Each step prints its duration, then the total.
+In order: lint ([lint.md](lint.md)), the lint rule self-tests (the `lint/` module's Go tests plus the `loft-oxlint` fixtures), `go test -p 1 ./...`, `pnpm test` in `agent/` and the four web apps, headless Playwright (`loftdev e2e`), the pi-ai and `prices.json` pin, the gateway end-to-end test (pi-ai against the gateway on all three served formats, using the stub provider), `loftdev smoke --stub`, then the Nix checks: prove the Git-filtered flake excludes ignored developer secrets and lab files, build every `checks.<system>`, evaluate every host configuration, and confirm that every slot shares one runner, that `slots.nix` agrees with `internal/shared/addr`, and that 2048 MiB of guest RAM is refused (P9). Each step prints its duration, then the total.
 
-Run it before finishing any change. It does not touch KVM. Nothing else runs it: there is no CI on this repository, so the gate is local ([devex.md](devex.md)).
+Run it before finishing any change. It does not touch KVM, read `.dev.env` or make paid requests. Nothing else runs it: there is no CI on this repository, so the gate is local ([devex.md](devex.md)).
 
 ## Smoke suites
 
@@ -21,13 +21,13 @@ Run inside the dev shell with the built `loftdev` binary:
 | `loftdev smoke agents` | Packaged Claude Code and Codex with text-only stub |
 | `loftdev smoke deepseek` | Real billed DeepSeek Flash requests |
 
-The model checks host the real gateway and the shared Go stub in-process on ephemeral loopback ports, with fresh private state outside the checkout. Only the standalone dev VM needs a separate `stub-provider` service. Both gateway smoke and the VM read the same synthetic model catalog (`cmd/loftdev/stub-models.json`). Every run closes its listeners and database, and removes its private directories including client homes and credentials. Ordinary `loftdev check` runs the gateway and DeepSeek fixture suites plus the OIDC unit tests; `smoke all` adds the optional packaged-agent check.
+The model checks host the real gateway and the shared Go stub in-process on ephemeral loopback ports, with fresh private state outside the checkout. Only the standalone dev VM needs a separate `stub-provider` service. Both gateway smoke and the VM read the same synthetic model catalog (`cmd/loftdev/stub-models.json`). Clients get a virtual key and an empty home, and inherit no provider credentials or runtime overrides. Every run closes its listeners and database, and removes its private directories including client homes and credentials. Ordinary `loftdev check` runs the gateway and DeepSeek fixture suites plus the OIDC unit tests; `smoke all` adds the optional packaged-agent check.
 
 ## `loftdev smoke deepseek [--stub]`
 
 Run this separately when you want to exercise a real upstream. Put `DEEPSEEK_API_KEY=<your key>` in the ignored `.dev.env` at the checkout root, then run `loftdev smoke deepseek` inside the dev shell. No VM, Nix build or provider setup in the admin UI is needed. Missing or empty credentials fail before any build or request. The legacy commands `loftdev smoke` and `loftdev smoke --stub` still work.
 
-The test starts a fresh local gateway, loads the pinned `deepseek-flash` catalog entry and issues a virtual key for just that model. The pi-ai client uses the generated `models.json` and virtual key. It runs the following chain:
+The test starts a fresh local gateway, loads the pinned `deepseek-flash` catalog entry and issues a virtual key for just that model with a $0.01 budget. The pi-ai client uses the generated `models.json` and virtual key. It runs the following chain:
 
 1. Two streamed requests check a function call, a fixed synthetic tool result and a final answer.
 2. Two more requests through the actual `Agent` and `createAcpApp` (using the ACP SDK client in-process) initialize a session in ask mode, approve exactly one predetermined file write in an empty temporary workspace, verify the file content and ACP delivered-file location, stream the final answer and verify the usage update. All shell commands and unrelated writes are refused; no MCP servers are attached.
@@ -66,7 +66,7 @@ Runs every step of `loftdev check` up to the Nix checks, including headless Play
 
 ## `loftdev check --fast`
 
-Runs `lint --only go`, `lint --only web`, the lint rule self-tests, `go test -p 1 ./...` and the agent and four app test suites, then stops. When Nix is on `PATH` it also runs `nix build .#loftbox-vet --no-link`, which proves the vet `vendorHash` and the lint module's dependency set ([nix.md](nix.md)). Combine `--local --fast` to skip even that build. It prints the steps it skipped and why: headless Playwright, the pi-ai pin, the gateway end-to-end test and fixture smoke, and the rest of the Nix checks. Use it while iterating; the full `loftdev check` is still the one that proves a change is ready.
+Runs `lint --only go`, `lint --only web`, the lint rule self-tests, `go test -p 1 ./...` and the agent and four app test suites, then stops. When Nix is on `PATH` it also runs `nix build .#loftbox-vet --no-link`, which proves the vet `vendorHash` and the lint module's dependency set ([nix.md](nix.md)). Combine `--local --fast` to skip even that build. It does not repeat a web app suite or the `loft-oxlint` self-tests while their inputs match the last pass ([tooling.md](tooling.md)). It prints the steps it skipped and why: headless Playwright, the pi-ai pin, the gateway end-to-end test and fixture smoke, and the rest of the Nix checks. Use it while iterating; the full `loftdev check` is still the one that proves a change is ready.
 
 ## `loftdev e2e`
 
@@ -128,11 +128,10 @@ It lives in `cmd/loftdev/check_host.go` and nothing automates it, so it is the p
 | Portal, gateway, egress, deployment | `loftdev up`, then `loftdev check host` |
 | `web/` | `loftdev lint --only web` for typecheck, `loftdev check` for tests; `pnpm --filter @loftbox/workspace dev` from `web/` to iterate in a browser ([tooling.md](tooling.md)) |
 
-## Probes the audits added
+## Manual probes
 
-`loftdev check host` covers most of what a boot proves. These are the extra observations from the
-November audits that need a live guest or host, each with the expected result. Run them after
-`loftdev up` and `/status`.
+`loftdev check host` covers most of what a boot proves. These are extra observations that need a live
+guest or host, each with the expected result. Run them after `loftdev up` and `/status`.
 
 ```text
 loftdev ssh 'nft list chain inet loft output | sed -n "1,5p"'
@@ -150,8 +149,7 @@ loftdev ssh 'df -h /tmp /run | tail -2; journalctl --disk-usage; ss -xl | grep -
      loft-* socket carries MaxConnections rather than accepting without a bound
 
 nix build .#nixosConfigurations.dev.config.system.build.toplevel && nix path-info -Sh ./result
-     the closure size of the guest's configuration, which no worker could measure without
-     realising it
+     the closure size of the dev host's configuration
 
 loftdev ssh 'mount | grep -c /run/loft/vault; ls -ld /var/lib/loft/vault'
      one mounted vault per signed-in agent, containers 0600 root in a 0711 root directory

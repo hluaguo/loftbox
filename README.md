@@ -6,7 +6,7 @@ Employees sign in through the organization's OIDC provider and get their own per
 
 Workspace execution and persistent state live on the organization's infrastructure. Configured external models and connected websites may receive task data; gateway budgets cover requests routed through the gateway.
 
-Loftbox is under active development. [PRODUCT.md](PRODUCT.md) specifies the running software and opens with its current status. The [product strategy](docs/product-rules/STRATEGY.md) describes the intended customer, commercial open-source model and development priorities. Design rules, architecture and infrastructure notes live in [`docs/`](docs/). Contributor and agent notes are in [AGENTS.md](AGENTS.md).
+Loftbox is under active development. [PRODUCT.md](PRODUCT.md) describes the software at this commit and opens with what is not built. The [product strategy](docs/product-rules/STRATEGY.md) describes the intended customer, commercial open-source model and development priorities. Design rules, architecture and infrastructure notes live in [`docs/`](docs/). Contributor and agent notes are in [AGENTS.md](AGENTS.md).
 
 Planned capabilities and their priorities are tracked in the [roadmap](docs/roadmap/README.md).
 
@@ -37,7 +37,7 @@ Nix builds and the live host checks validate the packaging, networking and tenan
 nix develop
 go build -o .lab/bin/loftdev ./cmd/loftdev
 .lab/bin/loftdev check           # complete local suite plus Nix checks
-.lab/bin/loftdev up              # dev host VM with Dex (admin, alice, bob @loftbox.test) and a stub provider
+.lab/bin/loftdev up              # dev host VM with Dex (admin, alice, bob, carol @loftbox.test) and a stub provider
 .lab/bin/loftdev check host       # live host assertions
 ```
 
@@ -48,7 +48,7 @@ All offline smoke suites run without a VM or provider credentials:
 .lab/bin/loftdev smoke agents --list-models
 ```
 
-Run individual suites with `smoke gateway`, `smoke deepseek --stub`, `smoke oidc` or `smoke agents`. The last builds the actual packaged Claude Code and Codex adapters (GPT-6.2 Sol). The ordinary `loftdev check` includes the gateway and DeepSeek fixture checks and OIDC tests; the optional packaged-agent check is explicit.
+Run individual suites with `smoke gateway`, `smoke deepseek --stub`, `smoke oidc` or `smoke agents`. The last builds the packaged Claude Code and Codex adapters. The ordinary `loftdev check` includes the gateway and DeepSeek fixture checks and OIDC tests; the optional packaged-agent check is explicit.
 
 To test a real model without booting a VM, put your key in the ignored `.dev.env` file at the repository root:
 
@@ -73,7 +73,7 @@ go build -o .lab/bin/loftbox ./cmd/loftbox
 .lab/bin/loftbox deploy
 ```
 
-See [PRODUCT.md §10–11](PRODUCT.md) for host configuration (`services.loftbox`) and deployment targets. Loftbox deploys to one machine you reach over SSH. Ready-made host configs live in [examples/](examples).
+Loftbox deploys to one machine you reach over SSH as root. See [Deploy](docs/infra/deploy.md) for the operator's view, [PRODUCT.md §10–11](PRODUCT.md#10-configuration) for `services.loftbox` and deployment, and [examples/](examples) for ready-made host configurations.
 
 ## License
 

@@ -16,17 +16,20 @@ The environment comes from `/run/loft/agents/<name>.env`, rendered by `loft-setu
 | `internal/guest/acp/manager.go` | agents, sessions, prompts, permissions, config options, authenticate, reconnect |
 | `internal/guest/acp/ws.go` | the browser bridge (`/acp/ws`) |
 | `internal/guest/acp/store.go` | session logs in `/var/lib/loft/sessions/<id>.jsonl` |
+| `internal/guest/acp/signin.go`, `vault.go` | sign-in terminals, URL elicitation, the sign-in probe, and the encrypted home |
+| `internal/guest/acp/catalog.go`, `import.go` | discovering an agent's own saved sessions (`session/list`) and importing one on first open |
+| `internal/guest/acp/archive.go` | session inventory and the backup ZIP for the portal |
 | `internal/guest/acp/protocol.go` | ACP types |
 
-`initialize` declares `protocolVersion: 1` with the `fs` and `terminal` client capabilities off: agents read files and run commands themselves, in their own unit's sandbox. `session/new` sets `cwd` to the workspace and passes the computer MCP server as a stdio MCP server. `session/request_permission` is broadcast to every tab attached to the session and the first answer wins; with no tab attached it waits and the turn stays busy.
+`initialize` declares `protocolVersion: 1` with the `fs` and `terminal` client capabilities off: agents read files and run commands themselves, in their own unit's sandbox. `session/new` sets `cwd` to the workspace and passes the computer MCP server plus every connector in `services.loftbox.guest.connectors`, all as stdio MCP servers. `session/request_permission` is broadcast to every tab attached to the session and the first answer wins; with no tab attached it waits and the turn stays busy.
 
 Each session log is JSONL: a header line carrying `{agent, agentSessionId, title, created}` and the `configOptions`/`modes`/`models` the agent returned, then one line per prompt, `session/update`, title change, config change and turn result. `session/attach` replays it and then streams live, without asking the agent, so reattaching works for any agent. A turn on a reconnected connection is different: `loftd` calls `session/load` first, and an agent that does not advertise `loadSession` cannot continue a session it no longer holds.
 
 ## `loft-agent`
 
-`agent/src`: `main.ts` (the `acp` subcommand), `acp.ts` (protocol), `agent.ts` (the turn loop), `respond.ts` (one model call with its retries), `compaction.ts` (where to cut and what to carry over), `models.ts` (models from `LOFT_MODELS_FILE`), `store.ts` (`node:sqlite`), `tools/` (`shell`, `fs`, MCP), `confined/` (the only allowed path into `node:fs`). Provider wire formats, caching and thinking blocks are pi-ai's job; the loop, the prompt and the tools are first-party.
+`agent/src`: `main.ts` (the `acp` subcommand), `acp.ts` (protocol), `agent.ts` (the turn loop), `respond.ts` (one model call with its retries), `compaction.ts` (where to cut and what to carry over), `config.ts` (environment), `models.ts` (models from `LOFT_MODELS_FILE`), `catalog.ts` (model capabilities from pi-ai), `store.ts` (`node:sqlite`), `tools/` (`shell`, `fs`, MCP), `confined/` (the only allowed path into `node:fs`). Provider wire formats, caching and thinking blocks are pi-ai's job; the loop, the prompt and the tools are first-party.
 
-A result from an MCP tool is refused above 1 MiB of text, or above 4 MiB of all content with image data counted as the base64 it arrives as: no content is truncated, the tool returns an error that states the measured size and tells the model to write the output to a file in the workspace and reference its path, and the turn continues. Without it `computer_screenshot` could put a multi-megabyte PNG in one `session/update`, and `loftd` reads lines with no cap.
+A result from an MCP tool is refused above 1 MiB of text, or above 4 MiB of all content with image data counted as the base64 it arrives as: no content is truncated, the tool returns an error that states the measured size and tells the model to write the output to a file in the workspace and reference its path, and the turn continues. Without it `computer_screenshot` could put a multi-megabyte PNG in one `session/update`, and a line over `loftd`'s 16 MiB limit closes the agent's connection.
 
 **Compaction** cuts at a user message when one is near the recent messages it keeps, and otherwise before an assistant message, so a tool result always follows its call. After a cut inside a prompt the first visible message is the summary followed by that prompt, verbatim. The kept messages are appended again with zero usage, because their old usage described the longer context and their cost is already counted on the hidden copies. Tool results are clipped in the summary request when the older part alone is large, so a result bigger than the window cannot block the session.
 
@@ -42,5 +45,5 @@ Set `services.loftbox.guest.agents.<name>` with `package`, `command`, `env`, `po
 
 - `busy` is an in-flight `session/prompt` call. An agent that never answers keeps `busy` true and the VM alive, because idle stop requires `busy=false`; `session/cancel` ends the turn only when the agent replies.
 - A connection close fails pending calls and clears `busy`, so a crashed agent recovers on the next use. A hung one does not.
-- `conn.go` reads lines with no size cap, and `ws.go` queues updates for a stalled browser tab with no cap.
+- `conn.go` refuses an agent line over 16 MiB (`MaxLineBytes`) by closing that agent's connection, and `ws.go` closes a browser tab that falls 2048 messages or 8 MiB behind ([acp.md](acp.md#traps), [guest.md](guest.md)).
 - Tool output is capped at 64 KiB by the agent's shell tool and at 256 KiB by an `fs` read (an image up to 4 MiB of base64), an MCP result over 1 MiB of text or 4 MiB of content is refused instead of truncated (`loft-agent` above), and the model can set a per-command timeout with no default ceiling.

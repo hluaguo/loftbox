@@ -1,6 +1,6 @@
 # Loftbox Design System Index
 
-Navigation index, surface inventory, shared UI component map, and settled design decisions. Rules and visual values live in [DESIGN.md](DESIGN.md) and [web/shared/src/theme/theme.css](../../web/shared/src/theme/theme.css).
+Navigation index, surface inventory, and shared UI component map. Rules and visual values live in [DESIGN.md](DESIGN.md) and [web/shared/src/theme/theme.css](../../web/shared/src/theme/theme.css).
 
 ---
 
@@ -12,9 +12,8 @@ Navigation index, surface inventory, shared UI component map, and settled design
 | [README.md](README.md)                                           | Entry index: the task-by-task route into these documents                             |
 | [DESIGN.md](DESIGN.md)                                           | The visual, layer, typography, component, microcopy, and interaction rules           |
 | [token-decision-table.md](token-decision-table.md)               | Semantic tokens, Light/Dark OKLCH values, pairings, and contrast/lint rules          |
-| [cindy-study.md](cindy-study.md)                                 | What Loftbox adopts, adapts, and leaves out from Cindy's UX, and why                 |
 | [../product-rules/PRINCIPLES.md](../product-rules/PRINCIPLES.md) | Product & UX principles, 7-question feature gate, Core vs. Skill vs. Plugin division |
-| [../product-rules/userflows.md](../product-rules/userflows.md)   | End-to-end userflows (Flows 1–8)                                                     |
+| [../product-rules/userflows.md](../product-rules/userflows.md)   | End-to-end userflows (Flows 1–9)                                                     |
 
 
 ---
@@ -53,6 +52,9 @@ Navigation index, surface inventory, shared UI component map, and settled design
 | `PaneTabs`, `SlidingTabIndicator` | [tabs.tsx](../../web/shared/src/ui/tabs.tsx) | `Tabs` (`TabsTabIcon`, `TabsIndicator`) | Pill tabs over one shared sliding `.ui-tab-indicator` for `PaneTabs` and `MainTabs`; supports `keepMounted` panels (`hidden ... data-selected:flex`) |
 | `Panel` | [panel.tsx](../../web/shared/src/ui/panel.tsx) | — | The inset `rounded-xl border-line bg-surface` frame of the workspace main area, the right pane and the admin page |
 | `Mark` | [mark.tsx](../../web/shared/src/ui/mark.tsx) | — | The neutral product tile in the rail, admin and sign-in |
+| `useClipboard`, `ClipboardContext` | [clipboard.tsx](../../web/shared/src/ui/clipboard.tsx) | — | Copy that reports success or failure, replaceable in tests |
+| `useWorkspaceLayout`, `deriveWorkspaceLayout` | [layout.tsx](../../web/shared/src/ui/layout.tsx) | — | The `compact`, `medium` and `expanded` layouts by window width |
+| `cls` | [cls.tsx](../../web/shared/src/ui/cls.tsx) | — | Joins class names and drops empty ones |
 
 
 ---
@@ -71,3 +73,10 @@ Navigation index, surface inventory, shared UI component map, and settled design
 | `Composer`                              | conversation.tsx | `FileInput` + `FileInputDropzone`, `Textarea`, `ChoiceSelect` | Drop/paste/pick attachments, explicit approval mode, model, Stop, Send/Queue; `Enter` sends only where the pointer is fine                    |
 | `Welcome`                               | conversation.tsx | `Button`                                                      | Suggestion rows fill the composer; hover preview; shuffle                                                                                      |
 | `Sidebar`, `TaskRow`, `WorkspaceFooter` | sidebar.tsx      | `Button`, `Input`, `Menu`, `Popover`                          | Needs you / Working / Recent; search; silent footer popover; a five-second "Moved to Settled · Undo" in the row after a settle                 |
+| `QuestionCard`, `HandoffCard`, `ScopePopover`, `BlockedNotice`, `LimitNotice` | cards.tsx | see DESIGN.md §4 | Questions, the desktop handoff, the workspace scope, and blocked or limited turns |
+| `SidePane`, `FilePreview` | side-pane.tsx, file-preview.tsx | `SplitView`, `PaneTabs` | Desktop, Files and Terminal; the in-app viewer for a file |
+| `MainTabs` | main-tabs.tsx | `Tabs` | Task, file and view tabs in the header strip |
+| `Marketplace`, `AppMark`, `ToolsMenu` | marketplace.tsx, app-mark.tsx, tools-menu.tsx | see DESIGN.md §4 | Skills, web apps and admin connectors; the composer's Skills and apps menu |
+| `Routines` | routines.tsx | see DESIGN.md §4 | Saved instructions and schedule reminders |
+| `Settings`, `SignInCardBody` | settings.tsx, sign-in.tsx | see DESIGN.md §4 | Account, default agent and agent accounts |
+| `RichText` | rich-text.tsx | — | Markdown in replies and previews |

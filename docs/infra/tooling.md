@@ -6,7 +6,7 @@
 
 | Command | Does |
 |---|---|
-| `lint [--only go\|web]` | `loftbox-vet`, `loft-oxlint`, typecheck of `agent/`, `web/portal`, `web/admin` and `web/workspace`; `--only go` is vet only, `--only web` is oxlint and typechecks ([lint.md](lint.md)) |
+| `lint [--only go\|web]` | `loftbox-vet`, `loft-oxlint`, typecheck of `agent/`, the four web apps and `web/e2e`; `--only go` is vet only, `--only web` is oxlint and typechecks ([lint.md](lint.md)) |
 | `check [--local] [--fast] [host [-real]]` | Everything in [verification.md](verification.md); `--local` runs all native tests and smokes without invoking Nix; `--fast` stops after app tests and builds only `.#loftbox-vet` when Nix is present, unless `--local` is also passed |
 | `smoke all` | all offline smoke suites (gateway, DeepSeek fixture, OIDC, packaged agents), without provider credentials |
 | `smoke gateway` | streamed tool-result conversations and cached follow-ups on all three gateway formats |

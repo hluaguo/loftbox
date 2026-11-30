@@ -10,7 +10,16 @@ This document records the product as it stands at the commit you are reading. It
 
 ## Status
 
-The host, the guest, the gateway, the egress proxy and the ACP layer are built and tested, and the workspace UI reads them. `web/workspace` renders the interaction model in `docs/design-rules/` over the guest that is running: `createLiveLoftd` binds `/acp/ws`, `/status`, `/files/*`, `/preview/*`, `/terminal/ws` and `/desktop/`, so sessions, files, desktop and the terminal come from `loftd` rather than from fixtures, and every Loftd interface is a live client. Marketplace shows admin-provided MCP connectors. The flake builds the app as `web-workspace` and `loftd` embeds it with `go:embed`, so the guest serves the built UI. `web/portal` is built: the sign-in, signed-out, failure and wake pages are its screens, plus the note a non-admin gets at `/admin`, built as `web-portal` and embedded in `loftbox`. `web/admin` serves the six admin pages (Tenants, Agents, Sessions, Models & budgets, Egress, Activity), built as `web-admin` and embedded in `loftbox`. `web/desktop` is built as `web-desktop` and serves `/desktop/` in `loftd`: a noVNC viewer over `/desktop/ws` that takes the desktop control lock when the pane asks for `?control=1`, and the placeholder page in `internal/guest/loftd/viewer/` stays for a plain `go build`. The scripted channel and the other test fixtures live in `web/workspace/test/fixtures/`, and nothing under `src/` imports them. `loftdev lint` and `loftdev check` typecheck `web/portal`, `web/admin`, `web/workspace`, `web/desktop` and `web/e2e`. The full check runs the Vitest suites and Playwright browser tests against local Go fixtures (§13.1, §14). The rest of this document is the whole product: where it names a UI, that is what the app does once it exists.
+Everything this document describes is built, unless it says otherwise in place. The host services, the guest, the gateway, the egress proxy, the ACP layer and the four web apps are in this repository, the flake builds all of them, and the Go binaries embed the built apps (`web-portal` and `web-admin` in `loftbox`, `web-workspace` and `web-desktop` in `loftd`). A plain `go build` embeds placeholder pages instead.
+
+Not built:
+
+- Routines never run by themselves. They are reminders the user acts on (§7.5, [roadmap](docs/roadmap/scheduled-tasks.md)).
+- Off-host backups and an immutable retention policy for session backups (§6).
+- The egress proxy counts its decisions but serves no metrics endpoint (§8).
+- There is no CI. `loftdev check` on the developer's machine is the gate (§14).
+
+What is planned next is in [docs/roadmap](docs/roadmap/README.md). Known defects in the browser UI are listed with their expected-failure tests in [Verification](docs/infra/verification.md#loftdev-e2e).
 
 ## 1. Properties
 
@@ -40,7 +49,7 @@ The host, the guest, the gateway, the egress proxy and the ACP layer are built a
                  ┌──────▼──────┐   internal :3000  ┌────────────────────────┐
                  │ portal      │◄─────────────────►│ gateway (headless)     │──► providers
                  │ :8090       │                   │ control 127.0.0.1:3000 │    (keys on host)
-                 └──────┬──────┘                   │ inference TAP .1:80    │
+                 └──────┬──────┘                   │ inference TAP .1:3001  │
               systemctl │                          └────────▲───────────────┘
           microvm@slot-N│                                   │ /v1        ┌──────────────┐
                         │                                   │            │ egress proxy │──► internet
@@ -59,7 +68,7 @@ The host, the guest, the gateway, the egress proxy and the ACP layer are built a
 |---|---|---|---|
 | Caddy | `caddy` | `:443`, `:80` (ACME + redirect) | TLS, header stripping, `forward_auth`, routing |
 | portal | `loftbox portal` | `127.0.0.1:8090` | OIDC sign-in, sessions, `/admin` UI, tenant registry, slot binding, VM lifecycle, idle stop |
-| gateway | `loftbox gateway` | control `127.0.0.1:3000`; inference on each TAP host IP `:80` | Pass-through `/v1` proxy for each provider's native format, virtual keys, budgets, pricing, request log |
+| gateway | `loftbox gateway` | control `127.0.0.1:3000`; inference on each TAP host IP `:3001`, which nftables redirects guest port `80` to (§5.3) | Pass-through `/v1` proxy for each provider's native format, virtual keys, budgets, pricing, request log |
 | egress proxy | `loftbox egress-proxy` | each TAP host IP `:3128` | HTTP/CONNECT proxy with domain policy and audit |
 | loftd | `loftd` (guest) | `10.0.2.15:3080` | The only inbound listener in the guest |
 | agents | per agent, default `loft-agent` (guest) | none; stdio over `/run/loft/agents/<name>.sock`, reachable by `loftd` only | ACP agents (§7.4) |
@@ -74,19 +83,19 @@ The gateway is headless: its inference listener serves the provider API paths on
 | Guest services | Go, a separate static binary `loftd`, so the guest image carries no host or gateway code |
 | Agents | Any agent speaking [ACP](https://agentclientprotocol.com) v1 over stdio. The default, `loft-agent`, is TypeScript on Node 24, built on [`@earendil-works/pi-ai`](https://www.npmjs.com/package/@earendil-works/pi-ai) for every provider wire format and `@agentclientprotocol/sdk` for ACP. |
 | Gateway | Go, first-party pass-through proxy (`gateway/`) linked into `loftbox` |
-| Web UIs | SolidJS 2, [UI SDK](https://ui-sdk.dev/docs) (`@ui-sdk/solid`) for behaviour and accessibility, Tailwind CSS styled only through the Loftbox design system in `web/shared`, TypeScript. Each app is a Vite single-page app built in its own Nix derivation and embedded with `go:embed` in `loftbox` or `loftd`: `web/workspace` is built as `web-workspace` and embedded in `loftd`, `web/portal`, `web/admin` and `web/desktop` as `web-portal`, `web-admin` and `web-desktop` and embedded in `loftbox` and `loftd` respectively, and `web/shared` plus those four apps are what exist (see Status). |
+| Web UIs | SolidJS 2, [UI SDK](https://ui-sdk.dev/docs) (`@ui-sdk/solid`) for behaviour and accessibility, Tailwind CSS styled only through the Loftbox design system in `web/shared`, TypeScript. Each app is a Vite single-page app built in its own Nix derivation and embedded with `go:embed` in `loftbox` or `loftd`: `web/portal` and `web/admin` in `loftbox`, `web/workspace` and `web/desktop` in `loftd`; Go binaries embed only the apps they serve. |
 | Web tests | Vitest with happy-dom for `web/workspace`, `web/portal`, `web/admin` and `web/desktop`; headless Playwright in `web/e2e` over the production apps and isolated local Go service fixtures. The full `loftdev check` runs both (§13.1, §14). |
 | Build | Nix flake: `buildGoModule`, pnpm 12 with fixed-output deps for `agent/`, `web/` and `lint/oxlint`, NixOS modules for host and guest |
 | Storage | SQLite (`modernc.org/sqlite` in Go, `node:sqlite` in the agent) |
 | Lint | `loftbox-vet` (Go) and `loft-oxlint` (web and agent), run before every test and build (§13) |
 
-| App | Served by | Served at | Status |
+| App | Served by | Served at | Contents |
 |---|---|---|---|
-| `web/workspace` | `loftd` | `/` on the workspace origin (sessions with any configured agent, over `/acp/ws`) | built, wired to `loftd` |
-| `web/shared` | (library) | the Loftbox design system (Tailwind theme tokens and components built on UI SDK), API clients | built |
-| `web/portal` | `loftbox portal` | sign-in, wake and signed-out pages on the portal origin | built: sign-in, signed-out, failure and wake pages |
+| `web/workspace` | `loftd` | `/` on the workspace origin | sessions with any configured agent over `/acp/ws`, files, desktop and terminal panes, Routines, Marketplace, Settings |
+| `web/shared` | (library) | — | the Loftbox design system (Tailwind theme tokens and components built on UI SDK) and the API clients |
+| `web/portal` | `loftbox portal` | `/login`, `/wake` and the other pages on the portal origin | sign-in, signed-out, failure and wake pages, and the note a non-admin gets at `/admin` |
 | `web/admin` | `loftbox portal` | `/admin/*` on the portal origin | Tenants, Agents, Sessions, Models & budgets, Egress, Activity |
-| `web/desktop` | `loftd` | `/desktop/` on the workspace origin (noVNC viewer over `/desktop/ws`) | built: the pane's viewer, with the control lock |
+| `web/desktop` | `loftd` | `/desktop/` on the workspace origin | the desktop pane's noVNC viewer over `/desktop/ws`, with the control lock |
 
 Provider wire formats are pi-ai's job: Loftbox writes no provider adapters, and upgrading provider support means bumping the pinned pi-ai version. The host runs only Go plus third-party processes (Caddy). The guest runs `loftd` (Go), the configured agents (by default `loft-agent`, Node), and third-party `cua-computer-server` (Python, pinned in Nix), Xvnc, openbox and Chromium. The repo has no Python service code and no shell scripts. Developers use `loftdev` for local tooling and fixtures. Operators use `loftbox` for deployment and host services.
 
@@ -113,15 +122,15 @@ Browser → `/login?provider=<name>` → portal sets a state cookie, nonce and P
 | Preset | Issuer | Admission inputs | Admin from |
 |---|---|---|---|
 | `google` | `https://accounts.google.com` | `hd`, `email` with `email_verified` | `admins` (emails) |
-| `microsoft` | `https://login.microsoftonline.com/<tenantId>/v2.0` | `tid` (must equal `tenantId`), `groups` or `roles`. Email is never used for admission. | `adminRole` app role (default `loftbox.admin`) |
+| `microsoft` | `https://login.microsoftonline.com/<tenantId>/v2.0` | `tid` (must equal `tenantId`), and `allowGroups` against `groups` or `roles`. Email is never used for admission, and email rules are refused at evaluation. | `adminRole` app role (default `loftbox.admin`) |
 | `generic` | any discovery URL | `email` with `email_verified`, `groupsClaim` (default `groups`) | `adminGroups` |
-| `dex` | built in, dev only | static users | static admin |
+| `dex` | the Dex issuer, dev only | as `generic` | `admins` (emails) |
 
 ### 3.2 Tenants and admission
 
 - `tenant_id = "t_" + lower(base32(sha256(issuer + "\x00" + sub)))[0:16]`. Email and name are display attributes, refreshed on each sign-in.
 - One person signing in through two providers gets two tenants. Loftbox doesn't link accounts.
-- Admission per provider: `denyEmails`, then any of `allowEmails`, `allowDomains`, `allowGroups`. A provider with no allow rule admits nobody.
+- Admission per provider: `denyEmails` refuses first, then any matching allow rule admits: `allowEmails` and `allowDomains` (Google matches `hd`), and `allowGroups` on the presets that read groups. A provider with no allow rule admits nobody.
 - Roles (`user`, `admin`) are recomputed from claims at every sign-in. Admins can also own a workspace.
 - The first admitted sign-in creates the tenant, its gateway key (with the default budget) and `/var/lib/loftbox/tenants/<T>/`.
 
@@ -160,7 +169,7 @@ microvm.nix declares VMs at build time, and users appear at runtime. Loftbox dec
 4. Write `identity.json`, `gateway.env`, `loftd.key`, `models.json` and `agents.json` into the config share. `agents.json` lists the agents this tenant may use, each with its sign-in mode and egress token (§6.1). The setgid directory gives every file group `loftbox-slot-<n>`, so the slot's own QEMU is the only process outside `loftbox-portal` that can open them: no other slot's QEMU, and not the egress proxy. Write the token-free `policy.json` beside the share for the proxy. The share is readable only by root in the guest.
 5. Record the binding and start the unit.
 
-**Release** happens after the unit stops: the `state.img` symlink and `policy.json` are removed, the share is emptied, the slot is freed, and `gateway.env` and `loftd.key` go with it, so a stopped tenant leaves no credential on the host; the next bind writes a freshly issued key pair. A tenant directory therefore never holds a credential at all, bound or not. When the portal starts, it rebuilds slot state from `policy.json` and the systemd unit states, and it releases any slot whose unit is inactive. The portal manages units through a polkit rule scoped to `microvm@slot-*`.
+**Release** happens after the unit stops: the `state.img` symlink and `policy.json` are removed, the share is emptied (including `gateway.env` and `loftd.key`) and the slot is freed, so a stopped tenant leaves no credential on the host. The next bind issues a new key pair. A tenant directory never holds a credential, bound or not. When the portal starts, it rebuilds slot state from `policy.json` and the systemd unit states, and it releases any slot whose unit is inactive. The portal manages units through a polkit rule scoped to `microvm@slot-*`.
 
 When every slot is busy or available host memory is insufficient, the wake page polls until capacity is available and distinguishes the two reasons for waiting. A failed network request offers a retry; an expired sign-in offers a way back to sign-in. Adding users never needs a rebuild. Changing the guest image or `capacity` does.
 
@@ -174,7 +183,7 @@ When every slot is busy or available host memory is insufficient, the wake page 
 ```
 
 - **Ready:** the portal polls `loftd /status` until `ready=true`. After 120 s the VM is `failed`: the unit is stopped and the slot released.
-- **Idle:** the VM stops after `idleTimeout` (default `30m`) with no user actions (mutating HTTP requests, prompts and permission answers on `/acp/ws`, or input on `/desktop/ws` and `/terminal/ws`; open WebSockets and status polls don't count) **and** `busy=false`, where `busy` means some ACP prompt turn is in flight. An agent mid-task keeps its VM, while an idle browser tab doesn't.
+- **Idle:** the VM stops after `idleTimeout` (default `30m`) with no user actions (mutating HTTP requests, prompts and permission answers on `/acp/ws`, or input on `/desktop/ws` and `/terminal/ws`; open WebSockets and status polls don't count) **and** nobody holds desktop control **and** `busy=false`, where `busy` means some ACP prompt turn is in flight. An agent mid-task keeps its VM, while an idle browser tab doesn't. The portal checks every 15 s, and before an idle stop it attempts a session backup (§6) and checks again.
 - **Updates:** slot units don't restart when the closure changes. A running guest keeps its image and picks up the new one on its next start.
 
 ### 4.3 Resources
@@ -183,8 +192,13 @@ When every slot is busy or available host memory is insufficient, the wake page 
 |---|---|
 | `guest.memMiB` | `6144` (the assertion rejects `2048`) |
 | `guest.vcpu` | `2` |
-| `guest.stateMiB` | `20480` |
-| `capacity` | `floor((hostMemMiB − hostReserveMiB) / guest.memMiB)` |
+| `guest.stateMiB` | `20480` (at least `1024`) |
+| `guest.overheadMiB` | `256`: host RAM one slot needs beside its guest RAM |
+| `hostServicesMiB` | `1024`: what the host's own services need |
+| `hostReserveMiB` | `8192` |
+| `capacity` | `floor((hostMemMiB − hostReserveMiB) / guest.memMiB)`, at most 254 |
+
+Two assertions keep these together: `capacity × guest.overheadMiB + hostServicesMiB ≤ hostReserveMiB`, and `capacity × guest.memMiB + hostReserveMiB ≤ hostMemMiB`. At runtime the portal also leaves a wake queued while the host has too little memory available for another slot.
 
 QEMU `microvm` machine type, with a read-only erofs store disk as root.
 
@@ -205,33 +219,35 @@ The guest has no nameserver. `loft-setup` writes `gateway.internal → 10.77.<n+
 input:   policy drop
          ct state established,related accept
          iif lo accept
-         iifname <slirp> ip saddr 10.0.2.2 tcp dport 3080 accept
+         ip saddr 10.0.2.2 ip daddr 10.0.2.15 tcp dport 3080 accept
 output:  policy drop
+         oif lo tcp dport 8000 meta skuid != 901 (loftd) drop
          ct state established,related accept
-         oif lo tcp dport 8000 meta skuid != loftd drop
          oif lo accept
-         ip daddr 10.77.<n+1>.1 tcp dport { 80, 3128 } accept
+         ip daddr 10.77.x.1 tcp dport { 80, 3128 } accept
 ```
 
-Only `loftd` can reach the Cua server: the guest's output chain drops every connection to `127.0.0.1:8000` that does not come from its uid, before the conntrack shortcut, and a Nix assertion keeps that rule and the server's listen address together. Only `loftd` can reach the agent sockets (`/run/loft/agents/*.sock`, owner `loftd`, mode `0600`). Agents reach Cua only through `loftd`'s gated port `8001`. Xvnc runs with `-nolisten tcp` and an Xauthority file owned by `computer`, so the agent can't open the display. The guest firewall is defense in depth. The host firewall is authoritative.
+Only `loftd` can reach the Cua server: the guest's output chain drops every connection to `127.0.0.1:8000` that does not come from its uid, before the conntrack shortcut, and a Nix assertion keeps that rule and the server's listen address together. Only `loftd` can reach the agent sockets (`/run/loft/agents/*.sock`, owner `loftd`, mode `0600`). Agents reach Cua only through `loftd`'s gated port `8001`. Xvnc runs with `-nolisten tcp` and an Xauthority file owned by `computer`, so the agent can't open the display. The guest firewall is defense in depth: it allows any slot's host address, because one image serves every slot. The host firewall is authoritative and limits a TAP to its own.
 
 ### 5.3 Host firewall
 
 ```
-input   iifname "loft-s*":  tcp { 80, 3128 } to that TAP's own host IP accept; drop the rest
+prerouting iifname "loft-s*": tcp dport 80 redirect to :3001
+input   iifname "loft-s*":  tcp { 3001, 3128 } to that TAP's own host IP accept; drop the rest
 forward iifname "loft-s*" drop;  oifname "loft-s*" drop
 input   uplink:             tcp { 80, 443 } (+ 22 from deploy.sshAllowFrom)
 ```
 
-The internal ports (`8090`, `3000`, `13080+n`, metrics) bind `127.0.0.1`. The egress proxy resolves each hostname itself and refuses upstream addresses in RFC 1918, `100.64.0.0/10`, `169.254.0.0/16`, loopback and the host's own addresses.
+Guests use port `80`; the gateway's inference listener is on `3001`. The internal ports (`8090`, `3000`, `13080+n`) bind `127.0.0.1`, and the metrics endpoints are on the first two. The egress proxy resolves each hostname itself and refuses upstream addresses in RFC 1918, `100.64.0.0/10`, `169.254.0.0/16`, loopback and the host's own addresses.
 
 ### 5.4 Caddy
 
 | Site | Match | Handling |
 |---|---|---|
 | both | all | strip `X-Loftbox-*` from the client request |
-| `publicUrl` | all (`/login*`, `/callback`, `/logout`, `/wake`, `/healthz`, `/admin*`, `/api/*`, `/`) | → portal (`127.0.0.1:8090`; `/` redirects to the workspace origin) |
-| `workspaceUrl` | `/_loftbox/*` | → portal |
+| `publicUrl` | `/metrics` | `404` |
+| `publicUrl` | everything else (`/login*`, `/callback`, `/logout`, `/wake`, `/healthz`, `/admin*`, `/api/*`, `/assets/*`, `/`) | → portal (`127.0.0.1:8090`; `/` redirects to the workspace origin) |
+| `workspaceUrl` | `/_loftbox/*` (enter, logout, session-backup download) | → portal |
 | `workspaceUrl` | everything else | `forward_auth portal /auth` (copies `X-Loftbox-Backend`, `X-Loftbox-Tenant`, `X-Loftbox-Key`) → backend |
 
 `X-Loftbox-Key` is the tenant's `loftd.key`. `loftd` compares it in constant time and checks `X-Loftbox-Tenant` against `identity.json`, so another host process that reaches a hostfwd port without the key gets nothing.
@@ -252,13 +268,16 @@ The internal ports (`8090`, `3000`, `13080+n`, metrics) bind `127.0.0.1`. The eg
 - **Request checks**, before forwarding:
   - the virtual key is valid and its budget and rate limits aren't exhausted, and `model` is in `allowed_models`;
   - provider-hosted tools (P10): refused unless the key allows that type. The types are `web_search`, `web_fetch`, `code_execution`, `file_search` and `remote_mcp` (Anthropic `mcp_servers`, OpenAI `mcp` tools); all are off by default. A type can be allowed only once it has a price, and the gateway meters its calls from the provider's usage report (Anthropic `server_tool_use`, OpenAI tool-call output items) into `cost_usd`;
-  - on `/v1/responses`, `store` is forced to `false` and `previous_response_id` is refused, so nothing is stored at the provider or shared across tenants;
+  - other fields that switch a hosted tool on count as that tool: `web_search_options` (`web_search`), `mcp_servers` (`remote_mcp`), `container` (`code_execution`);
+  - on `/v1/responses`, `store` is forced to `false` and `previous_response_id`, `conversation`, `prompt` and `background` are refused; on `/v1/chat/completions`, `store` is removed. Nothing is stored at the provider or shared across tenants;
+  - a remote URL in an image or file part, and any `file_id`, is refused (`provider_fetch_refused`), because the provider would fetch or look it up for the guest;
+  - a request is at most 32 MiB and a response at most 64 MiB;
   - `service_tier` is removed;
   - the client's `Authorization` and `x-api-key` are replaced with the provider key, and only `content-type`, `accept`, `anthropic-version` and `anthropic-beta` are forwarded.
 - **Usage metering** is done by the gateway, never trusted from the client: the final usage chunk on `/v1/chat/completions` (the gateway adds `stream_options.include_usage` when it's absent and drops the extra chunk from the client stream), `response.completed` on `/v1/responses`, and `message_start` + `message_delta` on `/v1/messages`, including cache read and write tokens.
 - **Pricing:** `gateway/prices.json` is generated at build time from the model catalog in the same pinned pi-ai version the agent uses, with `input`, `output`, `cache_read` and `cache_write` rates and any catalog pricing tiers. Admins can override or add prices in `gateway.db`, including precise cache rates and tier thresholds. A model without a price can't be entitled. Removing a model override preserves entitlements when a priced catalog fallback remains; otherwise removing a model or hosted-tool price also retires its default and existing-key entitlements atomically.
 - **Names:** a model's price override also carries an optional display name and one-line description, trimmed and bounded to 60 and 200 characters, with a newline refused. A model without a name is shown and offered as its id, so every existing entry keeps working. These are the names users choose between; an agent that advertises its own models keeps its own names, because those config options are the agent's.
-- **Virtual keys:** one per tenant (`loft-<T>`), with `allowed_models`, a USD budget with a reset period, a requests-per-minute limit, and an optional USD-per-hour spend limit, off by default, for admins who want runaway sessions stopped before the budget. Budgets are checked before each request, so overshoot is limited to requests already in flight. A refused request gets `429` in the provider's own error format with the code `loftbox_budget`, and `Retry-After` when the limit has a known end (the hourly window or the next budget reset), so agents and SDKs can tell it from a provider outage.
+- **Virtual keys:** one per tenant (`loft-<T>`), with `allowed_models`, a USD budget with a reset period, a requests-per-minute limit, and an optional USD-per-hour spend limit, off by default, for admins who want runaway sessions stopped before the budget. Budgets are checked before each request, so overshoot is limited to requests already in flight. A request refused for its budget, hourly limit or rate limit gets `429` in the provider's own error format with the code `loftbox_budget`, and `Retry-After` when the limit has a known end (the hourly window or the next budget reset), so agents and SDKs can tell it from a provider outage.
 - **Request log:** `{id, ts, tenant, model, provider, tokens_in, tokens_out, tokens_cache_read, tokens_cache_write, cost_usd, latency_ms, status}` in `gateway.db`. Request and response bodies are never stored.
 - **Key delivery:** at bind, the portal writes `LOFT_GATEWAY_KEY` to `gateway.env`, and writes `models.json` from the control API: each entitled model with its pi-ai `api`, its gateway `baseUrl`, its `name` (the admin's display name, or the id when none is set), its optional one-line `description`, context window, max output tokens and any `capabilities` (`reasoning`, `input`, `thinkingLevelMap`, `compat`) the operator set on the model, for models pi-ai does not know. A price override for the same provider and format that sets none keeps the configured ones. Model changes apply on the next bind.
 - **Auth:** `Authorization: Bearer` or `x-api-key` on the TAP inference listener. On the loopback control listener (`127.0.0.1:3000`), `gateway-admin.token` grants full control and `egress-policy.token` only reads egress policy.
@@ -301,13 +320,18 @@ One NixOS closure is shared by every slot. The root is read-only erofs, `/var/li
 
 | Unit | User | Role |
 |---|---|---|
-| `loft-setup` | root | reads `/etc/loft`; writes each `/run/loft/agents/<name>.env` (0600, owner `agent-<name>`) and `/run/loft/terminal.env` (0600, owner `loft`), `/run/loft/models.json` (readable by `loftws`) and `/etc/hosts`; creates workspace dirs |
+| `loft-setup` | root | reads `/etc/loft`; writes each `/run/loft/agents/<name>.env` (0600, owner `agent-<name>`) and `/run/loft/terminal.env` (0600, owner `loft`), `/run/loft/agents.json`, `/run/loft/models.json` (readable by `loftws`) and `/etc/hosts`; creates workspace dirs |
 | `loftd` | `loftd` | inbound listener, workspace UI, ACP client, desktop and terminal WebSockets, computer-use gate, files, status |
-| `loft-desktop` | `computer` | `Xvnc :1 -nolisten tcp -rfbunixpath /run/loft/vnc.sock` + openbox + Chromium |
+| `loft-computer.path` → `loft-computer.target` | root | starts the desktop when `loftd` writes `/run/loft/computer-wake/request` |
+| `loft-desktop` | `computer` (group `loftvnc`) | `Xvnc :1 -nolisten tcp -nolisten local -rfbunixpath /run/loft/desktop/vnc.sock` |
+| `loft-desktop-wm`, `loft-desktop-browser` | `computer` | openbox; Chromium with its profile in `/var/lib/loft/browser` |
 | `loft-computer-cua` | `computer` | `cua-computer-server` on `127.0.0.1:8000` |
 | `loft-agent-<name>.socket` → `loft-agent-<name>@.service` | `agent-<name>` | one agent process per `loftd` connection (§7.4) |
 | `loft-auth-<name>.socket` → `loft-auth-<name>@.service` | `agent-<name>` | `loftd pty -exec`: the agent's own command with a terminal sign-in method's arguments, in a PTY, for `/auth/<name>/terminal` (§7.4) |
 | `loft-terminal.socket` → `loft-terminal@.service` | `loft` | `loftd pty`: a login shell in a PTY for `/terminal/ws` |
+| `loft-vault.socket` → `loft-vault@.service` | root | `loftd vault`: creates, opens and resets an agent's encrypted home (§7.4) |
+
+Every socket is owned by `loftd`, mode `0600`, and accepts at most 4 connections.
 
 Workspace wake leaves Xvnc, Openbox, Chromium and the Cua server stopped. The first permitted agent computer command starts the desktop and waits for Cua readiness before forwarding the command; an explicit human **Take control** requests activation too. Status checks, tool discovery and opening the desktop viewer leave it asleep. Once started, the desktop stays up for the rest of that guest boot.
 
@@ -322,11 +346,12 @@ Each agent runs as its own user, `agent-<name>`, so no agent can read another's 
 | `/_loftbox/control/sessions` and its backup and cancel actions | direct host-only session inventory, ZIP capture and cancellation, authenticated with the slot key and derived control header (§6); unavailable through the workspace proxy |
 | `/auth/<agent>/terminal?method=<id>` | a sign-in terminal for an agent on `user` sign-in: `loftd` looks up the method in the agent's own `authMethods`, refuses anything that isn't `type: "terminal"`, and sends its `args` and `env` to `loft-auth-<agent>.socket` (`Accept=yes`) in the first frame. When the process exits, `loftd` reconnects to the agent and tells every tab whether sign-in succeeded. |
 | `/terminal/ws` | a shell as `loft` in the workspace, through `loft-terminal.socket` (`Accept=yes`); `loftd pty` frames data and resize messages over the socket. Its environment (`/run/loft/terminal.env`) has the gateway variables and proxy credentials for identity `terminal`, so CLI agents without ACP also work there. |
-| `/desktop/` | noVNC viewer; `/desktop/ws` ↔ `/run/loft/vnc.sock`. `?control=1` takes control of the desktop. Watching alone does not start a dormant desktop. |
+| `/desktop/` | noVNC viewer; `/desktop/ws` ↔ `/run/loft/desktop/vnc.sock`. `?control=1` takes control of the desktop. Watching alone does not start a dormant desktop. |
 | `/desktop/wake` | `POST` requests desktop activation for an explicit human takeover; agent computer tools can activate it independently. |
 | `/files/*` | directory listing, file `GET` (always `Content-Disposition: attachment`), `PUT`, `DELETE`, confined to the workspace with `openat2` + `RESOLVE_BENEATH`. A `PUT` writes a temporary file and renames it into place, creating any missing parent directories inside the workspace first. `If-None-Match: *` atomically creates a new file or returns `412` when its name is already taken. |
 | `/preview/*` | `GET` and `HEAD` for supported HTML, image and PDF previews, confined to the workspace. Responses have an explicit type, inline disposition and a restricted content security policy; HTML and SVG are sandboxed. HTML and SVG are limited to 4 MiB, other supported media to 32 MiB. Downloads still use `/files/*`. |
-| `/status` | `{"ready","account","busy","agents","desktop","cua","disk"}`; `account` is the guest's `identity.json` (`tenant`, `email`, `name`, `role`, `portal`, `slot`) so the UI can show who is signed in without reaching the portal origin. `desktop.running` is whether the desktop's socket is there, and `/status` never opens a session on it: Xvnc blacklists a peer after five connections that never authenticate, and over a unix socket that peer is the socket itself (§7.5) |
+| `/routines`, `/routines/{id}` | the tenant's routines (§7.5) |
+| `/status` | `{"ready","account","busy","lastInput","agents","connectors","desktop","cua","disk"}`; `ready` means every agent's socket exists; `account` is the guest's `identity.json` (`tenant`, `email`, `name`, `role`, `portal`, `slot`) so the UI can show who is signed in without reaching the portal origin. `desktop.running` is whether the desktop's socket is there, and `/status` never opens a session on it: Xvnc blacklists a peer after five connections that never authenticate, and over a unix socket that peer is the socket itself (§7.5) |
 
 ### 7.3 Computer use
 
@@ -444,7 +469,9 @@ Admins configure stdio MCP servers with `services.loftbox.guest.connectors.<name
 
 ## 8. Monitoring
 
-Each host service exposes Prometheus `/metrics` on loopback: gateway requests, tokens, cost and latency per model; budget used per tenant; egress decisions; slot and VM states; wake time; VM failures. Logs and audit files are kept for `retentionDays` (default 30). The admin Activity page works without any monitoring stack.
+Two services expose Prometheus `/metrics`, on loopback only: the gateway on its control listener (requests, tokens, cost and latency per model, refusals by reason, budget and spend per tenant) and the portal on `127.0.0.1:8090` (slots by state, total wake time, VM failures, wakes held back for memory). The egress proxy writes every decision to its audit log and has no metrics endpoint.
+
+`retentionDays` (default 30) covers the egress audit log and the gateway request log. The portal's event history in `portal.db` is not pruned; expired sessions, entry codes and session links are. The admin Activity page works without any monitoring stack.
 
 ## 9. State and secrets
 
@@ -467,7 +494,7 @@ Each host service exposes Prometheus `/metrics` on loopback: gateway requests, t
   slots/<n>/state.img          symlink to the tenant's volume
 ```
 
-Operators supply secrets with `loftbox secrets set`. Generated secrets are created by `loftbox-secrets.service` only when they're missing, so deleting one rotates it. Every secret option also accepts a `*File` path for sops-nix or agenix.
+Operators supply secrets with `loftbox secrets set`. Generated secrets are created by `loftbox-secrets.service` only when they're missing, so deleting one rotates it. An OIDC client secret can instead come from any file, through `clientSecretFile` (a sops-nix or agenix path), and the TLS certificate from `tls.certFile` and `tls.keyFile`. A client secret path in the Nix store is an evaluation error. Provider keys are always `provider-<name>` in the secrets directory, handed to the gateway through `LoadCredential`.
 
 ## 10. Configuration
 
@@ -489,31 +516,40 @@ services.loftbox = {
 
   hostMemMiB = 65536;
   hostReserveMiB = 8192;
+  hostServicesMiB = 1024;
+  # capacity defaults to (hostMemMiB - hostReserveMiB) / guest.memMiB
   idleTimeout = "30m";
+  retentionDays = 30;
 
   guest = {
-    memMiB = 6144; vcpu = 2; stateMiB = 20480;
+    memMiB = 6144; vcpu = 2; stateMiB = 20480; overheadMiB = 256;
     packages = with pkgs; [ git curl python3 ripgrep jq ];
     computer.allow = [ "observe" "input" ];
     agents.loft = { label = "Loft"; package = loftbox.packages.x86_64-linux.loft-agent; command = [ "loft-agent" "acp" ]; policy.signIn = "gateway"; };
     defaultAgent = "loft";
+    connectors.example = {              # stdio MCP server (§7.5)
+      command = "/run/current-system/sw/bin/example-mcp";
+      args = [ ];
+      loginUrl = null;
+    };
   };
 
   gateway = {
     providers = [ "openai" "anthropic" ];
     defaultModels = [ "gpt-6.2-sol" "claude-sonnet-5-5" ];
     defaultBudgetUsd = 10;
-    budgetReset = "monthly";
+    budgetReset = "monthly";            # daily, weekly, monthly or never
+    rpm = 60;
   };
 
-  egress.mode = "denylist";
-
-  dev = {
-    dex.enable = false;                 # built-in IdP with demo users
-    stubProvider.enable = false;        # stub upstream on 127.0.0.1:3010 for all three served formats
+  egress = {
+    mode = "denylist";                  # or allowlist
+    rules = [ { host = "*.example.net"; action = "deny"; } ];
   };
 };
 ```
+
+The SSH target profile adds `deploy.disk`, `deploy.sshKeys` and `deploy.sshAllowFrom` (§11). The dev host's Dex and stub provider are not options: `cmd/loftdev/fixtures.nix` injects them into the dev configuration through the host module's `fixtures` argument.
 
 ## 11. Deployment
 
@@ -546,18 +582,20 @@ TLS uses ACME HTTP-01 by default, or `tls.certFile`/`tls.keyFile`. `rollback` sw
 flake.nix
 nix/modules/host/       services.loftbox options and host wiring
 nix/modules/guest/      guest image
-nix/modules/targets/    ssh and dev-vm profiles, disko layout
+nix/modules/targets/    common, ssh and dev-vm profiles, disko layout
+nix/modules/*.nix       agent, connector and slot definitions shared by host and guest
+nix/packages/           packages the flake builds and the pinned Codex CLI
 cmd/loftbox/            host services and operator deployment commands
 cmd/loftd/              guest binary
-cmd/loftdev/            local development tooling
-internal/host/          portal (embeds the portal and admin apps), egressproxy
-internal/guest/         loftd (embeds the workspace app and the desktop viewer), ACP client, computer MCP server, pty, setup, cua gate
-internal/shared/        addr, httpx, secret, tenant, confined, clock
+cmd/loftdev/            local development tooling and the dev host's fixtures
+internal/host/          portal (embeds the portal and admin apps), egressproxy, slotvm (QEMU arguments)
+internal/guest/         loftd (embeds the workspace app and the desktop viewer; holds the Cua gate), acp, mcpsrv, pty, setup, vault
+internal/shared/        addr, browsertest, clock, confined, httpx, metrics, reporoot, secret, sessionarchive, tenant
 gateway/                headless pass-through proxy, governance, prices.json (generated from pi-ai)
 agent/                  loft-agent (TypeScript on pi-ai; ACP over stdio)
-web/                    shared (design system, API clients) and the workspace, portal, admin and desktop apps
+web/                    shared (design system, API clients), the workspace, portal, admin and desktop apps, and e2e (Playwright)
 lint/                   loftbox-vet, loft-oxlint, exemptions.json
-examples/               dev (Dex + stub), google, entra; agents/ (Claude Code and Codex profiles)
+examples/               dev, google and entra hosts; agents/ (Claude Code and Codex profiles)
 ```
 
 ## 13. Lint
@@ -566,7 +604,7 @@ Lint is the first gate. A fix that recurs becomes a rule. Both linters fail clos
 
 ### 13.1 Order
 
-`loftdev lint` runs `loftbox-vet ./...` (which includes the exemption check) → `loft-oxlint web/ agent/` → typecheck of `agent/`, `web/portal`, `web/admin`, `web/workspace`, `web/desktop` and `web/e2e`. `loftdev check` runs lint → rule self-tests → `go test` → agent tests → web app tests → headless Playwright → the pi-ai and prices pin → the gateway end-to-end test → `loftdev smoke --stub` → Nix checks. `jsPackages` in `cmd/loftdev/lint.go` is the list both commands walk. Local lint, check and e2e commands queue across worktrees sharing a user cache directory. Package tests and live host checks run independently. Local Go vet reuses analysis in `.lab/vet-cache`, keyed by the analyzer executable and checkout path; local typechecks are incremental, with their state in `.lab/tsc`. `check --fast` skips a web app suite or the oxlint self-tests while their inputs match the last pass; `check` without `--fast` always runs them. Each invocation runs a frozen pnpm install once per workspace it uses. Guest-only Go edits are outside the host and developer binary source sets. In Nix, every Go derivation runs `loftbox-vet` at the start of `checkPhase`, and `web-workspace`, `web-portal`, `web-admin` and `web-desktop` typecheck and test their app before it is embedded. `lint/` is its own module and source filter, so editing a rule doesn't rebuild the guest.
+`loftdev lint` runs `loftbox-vet ./...` (which includes the exemption check) → `loft-oxlint web/ agent/` → typecheck of `agent/`, `web/portal`, `web/admin`, `web/workspace`, `web/desktop` and `web/e2e`. `loftdev check` runs lint → rule self-tests → `go test` → agent tests → web app tests → headless Playwright → the pi-ai and prices pin → the gateway end-to-end test → `loftdev smoke deepseek --stub` → Nix checks. `jsPackages` in `cmd/loftdev/lint.go` is the list both commands walk. Local lint, check and e2e commands queue across worktrees sharing a user cache directory. Package tests and live host checks run independently. Local Go vet reuses analysis in `.lab/vet-cache`, keyed by the analyzer executable and checkout path; local typechecks are incremental, with their state in `.lab/tsc`. `check --fast` skips a web app suite or the oxlint self-tests while their inputs match the last pass; `check` without `--fast` always runs them. Each invocation runs a frozen pnpm install once per workspace it uses. Guest-only Go edits are outside the host and developer binary source sets. In Nix, every Go derivation runs `loftbox-vet` at the start of `checkPhase`, and `web-workspace`, `web-portal`, `web-admin` and `web-desktop` typecheck and test their app before it is embedded. `lint/` is its own module and source filter, so editing a rule doesn't rebuild the guest.
 
 ### 13.2 `loftbox-vet`
 
@@ -582,6 +620,7 @@ A `multichecker` with the stock `go vet` passes, staticcheck (with ST1000 and ST
 | `confinedfs` | `os` file calls on request input in `loftd` |
 | `tenantid` | `string` tenant or user identifiers in host packages |
 | `ctxflow` | `context.Background()` outside `main` and tests |
+| `gofmt` | files `gofmt` would change |
 | `nosleep`, `nofatal`, `errwrap`, `testskip` | `time.Sleep`, `panic`/`os.Exit` outside `main`, non-`%w` wrapping, `t.Skip` |
 | `noshell` | `.sh` files, shebang lines, `writeShellScript*` |
 
@@ -592,9 +631,9 @@ Oxlint with the `correctness` and `suspicious` categories as errors, run on `web
 | Scope | Rules |
 |---|---|
 | everywhere | `no-comments`, `no-cross-boundary-import`, and the test-hygiene rules (no fixed sleeps, silent catches, conditional expects or test doubles) |
-| `web/` | Solid reactivity rules, `no-raw-effect`, `no-direct-fetch-in-ui`, `no-unsafe-dom-html`, `no-raw-colors` (raw colours, Tailwind palette classes and arbitrary values outside the `web/shared` design system), `no-static-file-input-value` (an interactive UI SDK file picker must not have a permanently empty controlled selection) |
+| `web/` | Solid reactivity rules, `no-raw-effect`, `no-direct-fetch-in-ui`, `no-unsafe-dom-html`, `no-raw-colors` (raw hex and CSS colour functions in TypeScript and JSX outside `web/shared/src/theme`; Tailwind's default palette is removed by the theme itself), `no-static-file-input-value` (an interactive UI SDK file picker must not have a permanently empty controlled selection) |
 | `web/workspace/src/` | `no-raw-workspace-storage` (browser storage only through the tenant-scoped `state/storage.ts` module) |
-| `agent/` | `no-unconfined-fs` (`node:fs` only through `agent/confined`), `no-child-process` (outside `agent/tools/shell`), `no-provider-literal` (pi-ai models built only from `LOFT_MODELS_FILE`, pi-ai's model data read only by `catalog.ts`, with no hardcoded base URLs, keys or model ids), `no-unbounded-fetch` (network calls carry an `AbortSignal` timeout) |
+| `agent/` | `no-unconfined-fs` (`node:fs` only through `agent/src/confined`), `no-child-process` (outside `agent/src/tools/shell`), `no-provider-literal` (pi-ai models built only from `LOFT_MODELS_FILE`, pi-ai's model data read only by `catalog.ts`, with no hardcoded base URLs, keys or model ids), `no-unbounded-fetch` (network calls carry an `AbortSignal` timeout) |
 
 ### 13.4 Exemptions
 
@@ -606,15 +645,18 @@ Oxlint with the `correctness` and `suspicious` categories as errors, run on `web
 
 `loftdev e2e` builds the production web apps and two Go test fixtures (the `browser` build tag) and runs `web/e2e` in headless Chromium. Each test gets a new browser context and fresh fixture process, with ephemeral loopback listeners and private temporary data. Portal and admin tests exercise the real portal, gateway and signed local OIDC flow, with simulated slot lifecycle and workspace landing. Workspace and desktop tests exercise the real `loftd` HTTP and WebSocket handlers, ACP session and replay store, files, routines, PTY and noVNC bridge, with a scripted ACP agent and RFB peer in place of inference and Xvnc. The independent test workspace pins Playwright outside deployed web packages. Use `--project` and `--grep` to select paths; screenshots, traces and an HTML report are written to the ignored `.lab/e2e/` directory. `check --fast` skips the browser run; the full check includes it. The browser suite does not replace the live-host and model smoke checks. Its coverage and explicitly expected failures for known UI defects are recorded in [Verification](docs/infra/verification.md#loftdev-e2e).
 
-`loftdev smoke gateway` runs the three-format gateway end-to-end check independently. The real gateway and the local upstream fixtures run in-process in `loftdev`, on listeners bound to ephemeral loopback ports. They share the same Go stub encoders as the standalone dev VM provider; the VM and gateway smoke use one priced synthetic model manifest. Each model smoke gets a fresh private temporary directory outside the repository, new gateway credentials and a SQLite database, plus a clean client home and empty workspace. Only the client gets a virtual key; it does not inherit provider credentials or ambient runtime overrides. Listeners, database and temporary state are closed and removed on success or failure. No VM or separate provider/gateway process is needed. `loftdev smoke all` runs the gateway, DeepSeek fixture, OIDC and packaged-agent checks without reading `.dev.env` or making paid model requests; its packaged-agent step builds the optional unfree Claude profile.
+The smoke suites exercise the gateway and the agents without a VM. Each run starts the real gateway in-process on ephemeral loopback ports with fresh credentials, a fresh database and private temporary state outside the repository, gives the client only a virtual key and no inherited provider credentials, and removes everything on success or failure.
 
-`loftdev smoke` is a separate, opt-in live check. Set `DEEPSEEK_API_KEY` in the ignored repository-root `.dev.env`. It uses the pinned catalog's `deepseek-flash` model, a temporary loopback-only gateway with a fresh virtual tenant key and a $0.01 test budget, and pi-ai configured from the gateway's entitled-model manifest. Five streamed requests verify a synthetic tool-call conversation, then the actual agent and ACP app in-process: initialize an ask-mode session, approve one predetermined file write in an empty temporary workspace, verify the saved content, delivered-file location and streamed answer, reopen the SQLite session, replay it without inference, and prompt a follow-up. ACP usage must match the session store; the combined pi-ai and agent token counts and cost must match the gateway's five priced request-log rows. The smoke-specific model configuration disables thinking, caps output at 128 tokens per request, bounds deadlines and disables retries. It refuses every shell command and unrelated write, runs no MCP servers and sends no developer workspace data. The provider credential is read only for a live smoke, passed to the gateway in a private temporary host secret file, never stored in Nix configuration or passed to the agent client, and removed with the temporary gateway state. Local Nix checks use Git-filtered checkout references and assert that ignored developer credentials and lab files are outside the flake source. The live check needs internet access and incurs real provider usage, but needs no VM and does not modify the dev host.
+| Suite | Proves | Upstream |
+|---|---|---|
+| `smoke gateway` | pi-ai against all three served formats | shared Go stub |
+| `smoke deepseek --stub` | tool calls, an approved file write, session replay, and token and cost reconciliation between pi-ai, the agent and the request log | scripted DeepSeek fixture |
+| `smoke deepseek` | the same chain on a real model, under a $0.01 test budget; opt-in | real, billed, `DEEPSEEK_API_KEY` from the ignored `.dev.env` |
+| `smoke oidc` | sign-in, admission, roles and provisioning on all four presets | signed local identity fixtures |
+| `smoke agents` | the packaged Claude Code and Codex adapters: sign-in methods, and one metered text prompt each | text-only stub |
+| `smoke all` | every offline suite above | none |
 
-`loftdev smoke deepseek --stub` runs the identical chain through the shared Go stub's scripted DeepSeek fixture with a fresh synthetic upstream key to prove credential replacement, replay and metering without real credentials or charges. The full `loftdev check` includes this mode automatically. `loftdev smoke` and `loftdev smoke --stub` remain aliases for the live and fixture DeepSeek commands respectively.
-
-`loftdev smoke oidc` runs the portal's discovery, authorization-code/PKCE, signed ID token verification, admission, role, tenant and gateway-key provisioning checks with local identity fixtures for the Google, Microsoft Entra, generic and Dex presets. These tests are also in the ordinary Go suite. They do not contact the external identity providers or log into a real organization.
-
-`loftdev smoke agents` is an opt-in check of the pinned Claude Code and Codex packages from the example profiles. It runs Loftbox's ACP sign-in and vault fixture tests, builds the actual adapters and their profile dependencies, then starts each adapter over stdio with fresh isolated homes and workspaces outside the checkout and no inherited account credentials. It verifies the terminal sign-in method for Claude and the ChatGPT device-code method for Codex without authenticating, and runs a text-only ACP prompt for each through a local gateway and priced fixture model. It defaults to `claude-sonnet-4-5` (Anthropic Messages) and `gpt-6.2-sol` (OpenAI Responses, also the example host's default GPT). Select other ids with `--claude-model` and `--codex-model`; `--list-models` prints the format-matching priced ids from the pinned pi-ai catalog without starting agents or contacting providers. Codex CLI 0.172.0 passes with GPT-6.2 Sol, GPT-6.2 Astra and the previously refused GPT-5.2 without changing the gateway's existing tool policy. The selected ids are routed only to the fixture, which never requests tools; every permission request is refused and the gateway must record a successful metered request for both models. The fixture does not establish a real account's available models or perform OAuth/subscription login. Actual sign-in and guest vault mounts require a live deployment. The ordinary check does not build the opt-in unfree Claude package.
+`loftdev check` runs the gateway and DeepSeek fixture suites, and the OIDC tests as part of `go test`. `smoke agents` builds the optional unfree Claude package, so it is never part of `check`. None of them performs a real subscription sign-in or boots a guest. `loftdev smoke` and `loftdev smoke --stub` are aliases for the two DeepSeek commands. Details, model ids and limits are in [Verification](docs/infra/verification.md).
 
 `loftdev check host` runs against a live host:
 

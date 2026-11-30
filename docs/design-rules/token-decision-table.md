@@ -6,7 +6,7 @@ Canonical numeric values live in [web/shared/src/theme/theme.css](../../web/shar
 
 ## Color Tokens
 
-| Token (`--color-*`) | Light (`@theme`) | Dark (`prefers-color-scheme: dark)`) | Role & Approved Uses | Forbidden Uses |
+| Token (`--color-*`) | Light (`@theme`) | Dark (`prefers-color-scheme: dark`) | Role & Approved Uses | Forbidden Uses |
 | --- | --- | --- | --- | --- |
 | `canvas` | `oklch(0.968 0.002 262)` | `oklch(0.158 0.002 262)` | Window frame, the rail, and inverse text on `bg-ink` tooltips | Elevated cards or interactive hover fills |
 | `surface` | `oklch(1 0 0)` | `oklch(0.192 0.003 262)` | Primary reading column and side-pane reading surface | Structural dividers or disabled text |
@@ -84,6 +84,6 @@ Every class below lives in [theme.css](../../web/shared/src/theme/theme.css) `@l
 
 1. **Initial palette reset:** `--color-*: initial;` in [theme.css](../../web/shared/src/theme/theme.css) removes Tailwind's default palette so only tokens above generate utility classes.
 2. **Paired contrast rule:** Always pair `accent` + `on-accent`, `danger` + `on-accent`, `accent-soft` + `accent-ink`, `warning-soft` + `warning`, `danger-soft` + `danger`, `success-soft` + `success`, `chip` + `ink`/`ink-muted`, and `ink` + `canvas`/`surface`/`sunken`/`raised`.
-3. **Static lint (`loftbox-guard/no-raw-colors`):** Bans raw `#hex`, `rgb()`, `hsl()`, and `oklch()` strings outside `web/shared/src/theme/`. Per `PRODUCT.md` §13.3, this rule will also cover CSS files, Tailwind default palette classes, and arbitrary values.
+3. **Static lint (`loftbox-guard/no-raw-colors`):** Bans raw `#hex` and CSS colour functions (`rgb()`, `hsl()`, `oklch()` and the rest) in TypeScript and JSX outside `web/shared/src/theme/`. It does not read CSS files. Tailwind's palette classes need no lint rule because rule 1 leaves them undefined.
 4. **Control-edge contrast:** `line-strong` and `line-focus` MUST reach 3:1 against every layer background defined above (`canvas`, `surface`, `sunken`, `raised`, `chip`, `hover`, `pressed`) in both modes, and `line-focus` MUST stay at least one visible step stronger than `line-strong` on `raised`. `line` stays a structural hairline and is exempt. [web/workspace/test/theme.test.ts](../../web/workspace/test/theme.test.ts) reads the values out of `theme.css`, converts them, and pins all three claims.
 5. **Motion stays in the theme:** every governed class above takes its duration and curve from a `--motion-*` token, uses `var(--color-*)` tokens only, and keeps its reduced-motion fallback in the same file. [web/workspace/test/primitives.test.tsx](../../web/workspace/test/primitives.test.tsx) reads `theme.css`, asserts each class and keyframe, asserts each one stops under `prefers-reduced-motion: reduce`, and asserts the governed block carries no raw colour value.
