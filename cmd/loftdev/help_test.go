@@ -25,7 +25,7 @@ func TestHelpForCommand(t *testing.T) {
 	}
 }
 
-func TestCheckAndLintShareLock(t *testing.T) {
+func TestCheckLintAndBrowserShareLock(t *testing.T) {
 	t.Setenv("XDG_CACHE_HOME", t.TempDir())
 	e := &env{stderr: io.Discard}
 	wait, cancel := context.WithCancel(t.Context())
@@ -36,6 +36,9 @@ func TestCheckAndLintShareLock(t *testing.T) {
 		if err := runCommand(wait, e, child, []string{"lint"}); !errors.Is(err, context.Canceled) {
 			t.Fatalf("waiting lint: %v", err)
 		}
+		if err := runCommand(wait, e, child, []string{"e2e"}); !errors.Is(err, context.Canceled) {
+			t.Fatalf("waiting browser tests: %v", err)
+		}
 		return runCommand(ctx, e, child, []string{"test", "gateway"})
 	}}
 	if err := runCommand(t.Context(), e, parent, []string{"check", "--fast"}); err != nil {
@@ -44,7 +47,10 @@ func TestCheckAndLintShareLock(t *testing.T) {
 	if err := runCommand(t.Context(), e, child, []string{"lint"}); err != nil {
 		t.Fatal(err)
 	}
-	if calls != 2 {
+	if err := runCommand(t.Context(), e, child, []string{"e2e"}); err != nil {
+		t.Fatal(err)
+	}
+	if calls != 3 {
 		t.Fatalf("ran %d child commands", calls)
 	}
 }

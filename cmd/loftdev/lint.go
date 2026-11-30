@@ -43,6 +43,13 @@ func runLint(ctx context.Context, e *env, args []string) error {
 				return err
 			}
 		}
+		if _, err := os.Stat(filepath.Join(e.root, browserDir, "package.json")); err == nil {
+			if err := e.timed("typecheck "+browserDir, func() error {
+				return pnpm(ctx, e, browserDir, "typecheck")
+			}); err != nil {
+				return err
+			}
+		}
 	}
 	return nil
 }
@@ -95,7 +102,7 @@ func pnpmInstalled(ctx context.Context, e *env, pkg string) error {
 
 func (e *env) ensureInstall(pkg string, install func(string) error) error {
 	dir := pkg
-	if strings.HasPrefix(pkg, "web/") {
+	if strings.HasPrefix(pkg, "web/") && pkg != browserDir {
 		dir = "web"
 	}
 	if e.installed[dir] {

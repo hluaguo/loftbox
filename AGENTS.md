@@ -39,9 +39,12 @@ This file is the entry point: the project in one screen, the rules that bite, an
 
 ```bash
 go build -o .lab/bin/loftdev ./cmd/loftdev
-.lab/bin/loftdev lint                 # loftbox-vet, loft-oxlint, typecheck agent/, web/portal, web/admin, web/workspace; --only go|web for one half
-.lab/bin/loftdev check                # lint, rule self-tests, go test -p 1, agent and web tests, pi-ai pin, gateway e2e, fixture smoke, nix checks
-.lab/bin/loftdev check --fast         # same through the app tests, plus .#loftbox-vet when nix is on PATH; skips pi-ai pin, gateway e2e, fixture smoke and full nix checks
+.lab/bin/loftdev lint                 # loftbox-vet, loft-oxlint, agent, all web app and Playwright typechecks; --only go|web for one half
+.lab/bin/loftdev check                # lint, rule self-tests, go test -p 1, agent and web tests, headless Playwright, pi-ai pin, gateway e2e, fixture smoke, nix checks
+.lab/bin/loftdev check --local        # all native checks, including Playwright and gateway fixtures, without invoking Nix
+.lab/bin/loftdev check --local --fast # lint, rule self-tests, Go and app tests only; no Nix or VM
+.lab/bin/loftdev check --fast         # same through the app tests, plus .#loftbox-vet when nix is on PATH; skips Playwright, pi-ai pin, gateway e2e, fixture smoke and full nix checks
+.lab/bin/loftdev e2e [--project=workspace] [--grep pattern] # headless Playwright on the built apps and isolated local Go fixtures
 .lab/bin/loftdev smoke all            # all offline suites, including the optional packaged agents
 .lab/bin/loftdev smoke gateway        # all three native gateway formats
 .lab/bin/loftdev smoke deepseek [--stub] # ACP, file approval, replay and metering; live key in .dev.env or local fixture
@@ -56,7 +59,7 @@ nix build .#loftbox .#loftd .#loft-agent .#loft-oxlint .#loftbox-vet
 ```
 
 - `LOFTDEV_NIX` wraps every `nix` call, e.g. `LOFTDEV_NIX="podman exec -w /src <container> nix"` when Nix runs in a container.
-- `devShells.default` has Go, Node 24 and pnpm 12; `loftdev lint` and `check` run `pnpm install --frozen-lockfile` once per workspace used by the invocation.
+- `devShells.default` has Go, Node 24, pnpm 12 and Chromium; developers with these tools already installed can run `check --local` and `e2e` directly on Linux without Nix or a VM. `loftdev lint`, `check` and `e2e` run `pnpm install --frozen-lockfile` once per workspace used by the invocation.
 - **Before finishing:** `loftdev check`. Guest-visible changes also need the guest booted (`loftdev up`, or a TCG boot of the runner) and `/status` checked.
 
 ## Where to read

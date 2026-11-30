@@ -24,7 +24,7 @@ type command struct {
 var commands = map[string]command{
 	"stub-provider": {"stub-provider [-listen address] [-text-only]", "Serve the local development model provider.", runStub},
 	"lint":          {"lint [--only go|web]", "Run loftbox-vet, loft-oxlint and the web typechecks.", runLint},
-	"check":         {"check [--fast] [host [-real]]", "Run every check that needs no host, or the live host assertions.", runCheck},
+	"check":         {checkUsage, "Run native tests and Nix checks; --local skips Nix, host checks a live VM.", runCheck},
 	"smoke":         {smokeUsage, "Run local smoke checks: DeepSeek (live or fixture), gateway formats, OIDC, packaged agents, or all offline fixtures.", runSmoke},
 	"gen":           {"gen prices -from <pi-ai package dir> [-check]", "Regenerate gateway/prices.json from the pinned pi-ai package, or check it.", runGen},
 	"slots":         {"slots [-n 254]", "Print the slot table: TAP name, host and guest IP, MAC and hostfwd.", runSlots},
@@ -33,6 +33,7 @@ var commands = map[string]command{
 	"status":        {"status", "Show the dev VM, its host units and portal health.", runStatus},
 	"ssh":           {"ssh [command...]", "Run a command in the dev host VM.", runSSH},
 	"test":          {"test <go package|app>...", "Run Go package tests or an app test suite with per-step timing.", runTest},
+	"e2e":           {"e2e [Playwright options]", "Run headless browser tests against isolated local portal and guest services.", runBrowser},
 	"web":           {"web <workspace|portal|admin|desktop>", "Run one web app's Vite dev server against the dev host VM.", runWeb},
 }
 
@@ -55,7 +56,7 @@ func helpFor(c command) string {
 }
 
 func runCommand(ctx context.Context, e *env, cmd command, args []string) error {
-	if args[0] != "lint" && (args[0] != "check" || len(args) > 1 && args[1] == "host") {
+	if args[0] != "lint" && args[0] != "e2e" && (args[0] != "check" || len(args) > 1 && args[1] == "host") {
 		return cmd.run(ctx, e, args[1:])
 	}
 	dir, err := os.UserCacheDir()
@@ -80,7 +81,7 @@ func runCommand(ctx context.Context, e *env, cmd command, args []string) error {
 			return fmt.Errorf("lock checks: %w", err)
 		}
 		if !waiting {
-			fmt.Fprintln(e.stderr, "waiting for another loftdev lint or check to finish")
+			fmt.Fprintln(e.stderr, "waiting for another loftdev lint, check or e2e to finish")
 		}
 		if err := clock.Wait(ctx, clock.Real{}, time.Second); err != nil {
 			return err

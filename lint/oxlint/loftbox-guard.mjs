@@ -140,12 +140,13 @@ export default {
       const where = area(context.filename)
       if (where.kind === 'other') return {}
       const dir = posix.dirname(normalize(context.filename))
+      const nodeBrowserRunner = where.kind === 'web' && where.app === 'e2e' && where.part === 'test'
       return moduleSources((node, specifier) => {
         if (specifier === null) {
           context.report({ node, message: 'import() needs a string literal so boundaries can be checked.' })
           return
         }
-        if (where.kind === 'web' && (specifier.startsWith('node:') || NODE_BUILTINS.has(specifier.split('/')[0]))) {
+        if (where.kind === 'web' && !nodeBrowserRunner && (specifier.startsWith('node:') || NODE_BUILTINS.has(specifier.split('/')[0]))) {
           context.report({ node, message: `Browser code cannot import the Node module ${specifier}.` })
           return
         }

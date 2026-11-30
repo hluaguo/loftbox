@@ -1,10 +1,10 @@
 # Verification
 
-Two commands: `loftdev check` runs everything that needs no host, and `loftdev check host` runs the end-to-end assertions against a live one; `loftdev check --fast` is the short form of the first. `PRODUCT.md` §14 lists what the host run asserts.
+`loftdev check --local` runs the native test suite without Nix or a VM. `loftdev check` adds the Nix build and evaluation checks, `loftdev check host` runs end-to-end assertions against a live host, and `loftdev e2e` runs the browser suite independently. `--fast` stops after the unit and component tests. `PRODUCT.md` §14 lists what the host run asserts.
 
 ## `loftdev check`
 
-In order: lint ([lint.md](lint.md)), the lint rule self-tests (the `lint/` module's Go tests plus the `loft-oxlint` fixtures), `go test -p 1 ./...`, `pnpm test` in `agent/`, `web/portal`, `web/admin` and `web/workspace`, the pi-ai and `prices.json` pin, the gateway end-to-end test (pi-ai against the gateway on all three served formats, using the stub provider), `loftdev smoke --stub`, then the Nix checks: prove the Git-filtered flake excludes ignored developer secrets and lab files, build every `checks.<system>` and evaluate every host configuration. Each step prints its duration, then the total.
+In order: lint ([lint.md](lint.md)), the lint rule self-tests (the `lint/` module's Go tests plus the `loft-oxlint` fixtures), `go test -p 1 ./...`, `pnpm test` in `agent/` and the four web apps, headless Playwright (`loftdev e2e`), the pi-ai and `prices.json` pin, the gateway end-to-end test (pi-ai against the gateway on all three served formats, using the stub provider), `loftdev smoke --stub`, then the Nix checks: prove the Git-filtered flake excludes ignored developer secrets and lab files, build every `checks.<system>` and evaluate every host configuration. Each step prints its duration, then the total.
 
 Run it before finishing any change. It does not touch KVM. Nothing else runs it: there is no CI on this repository, so the gate is local ([devex.md](devex.md)).
 
@@ -60,13 +60,51 @@ loftdev smoke agents --codex-model gpt-6.2-astra
 
 `--list-models` reads the same embedded priced catalog used for entitlement and metering; it does not build the agents, make a request to the provider's authenticated model-list endpoint or guarantee that any given account has access to every id. These checks are not real Claude or ChatGPT subscription logins, nor a full guest boot. Run the prompt checks explicitly, because Claude Code is an optional unfree package.
 
+## `loftdev check --local`
+
+Runs every step of `loftdev check` up to the Nix checks, including headless Playwright, the pi-ai pin, gateway end-to-end and DeepSeek fixture smoke. With Go, Node, pnpm and Chromium installed on Linux, this runs directly from the checkout without any Nix invocation, VM, KVM device or external credentials. The full `loftdev check` is still the pre-finish gate; the local mode is for development and environments without Nix access.
+
 ## `loftdev check --fast`
 
-Runs `lint --only go`, `lint --only web`, the lint rule self-tests, `go test -p 1 ./...` and the four app test suites, then stops. When Nix is on `PATH` it also runs `nix build .#loftbox-vet --no-link`, which proves the vet `vendorHash` and the lint module's dependency set ([nix.md](nix.md)). It prints the steps it skipped and why: the pi-ai pin, the gateway end-to-end test and fixture smoke, and the rest of the Nix checks. Use it while iterating; the full `loftdev check` is still the one that proves a change is ready.
+Runs `lint --only go`, `lint --only web`, the lint rule self-tests, `go test -p 1 ./...` and the agent and four app test suites, then stops. When Nix is on `PATH` it also runs `nix build .#loftbox-vet --no-link`, which proves the vet `vendorHash` and the lint module's dependency set ([nix.md](nix.md)). Combine `--local --fast` to skip even that build. It prints the steps it skipped and why: headless Playwright, the pi-ai pin, the gateway end-to-end test and fixture smoke, and the rest of the Nix checks. Use it while iterating; the full `loftdev check` is still the one that proves a change is ready.
 
-## Browser layout regression
+## `loftdev e2e`
 
-For workspace UI changes, also run `LOFTBOX_CHROMIUM=google-chrome pnpm --dir web/workspace test:browser` (or set the executable to your installed Chromium). The test uses the actual app and repository fixtures in headless Chromium, verifies 1440/1280/1100/1024 px control geometry (including concurrent Stop and Queue), resizer minima, idle motion, file refresh focus, and keyboard navigation. It needs no guest, extra browser library, or provider credentials.
+Run directly on Linux after building `loftdev` (the dev shell is optional):
+
+```bash
+loftdev e2e
+loftdev e2e --project=portal
+loftdev e2e --project=admin
+loftdev e2e --project=workspace --grep "approval|queued"
+loftdev e2e --project=desktop
+loftdev e2e --list
+```
+
+The suite uses the pinned Playwright runner in the independent `web/e2e/` pnpm workspace. `loftdev` builds the four production Vite bundles and compiles the two Go fixture test binaries in `.lab/e2e/fixtures/` with the `browser` build tag. Each case starts its own fixture process on ephemeral loopback ports and gets a new Chromium context, fresh databases, session logs, workspace files and synthetic identity data. The fixture exits on stdin closure and its temporary directory is removed when the case ends. No development VM or real service is touched.
+
+The portal fixture uses real portal and gateway handlers, a local signed OIDC provider, a synthetic VM lifecycle and a workspace landing page behind the real forward-auth and entry flow. The guest fixture uses the real `loftd` handler, ACP socket manager, persisted session store, file and routine APIs, PTY and desktop WebSocket bridge. A scripted local ACP agent, Cua health response and RFB peer replace external agent inference and Xvnc. The fixture's routing stands in for Caddy and adds the fresh test workspace credentials. Tests drive the compiled apps through real HTTP and WebSockets, not injected app components or replacement API clients. Selected error and disconnect paths explicitly interrupt individual requests. External HTTP requests and uncaught page errors fail the tests.
+
+| Project | Covered paths |
+|---|---|
+| `portal` | Sign-in, real callback and origin-scoped cookies, sign-out, ordinary versus admin access, rejected identities, wake and queue recovery |
+| `admin` | Six destinations and browser history, tenant filters, suspension/resumption/deletion, failure recovery, agent sign-in and overrides, model prices/names, defaults and per-tenant budgets, entitlements, egress rule changes, session cancellation and backup download, activity filters |
+| `workspace` | Prompt streaming/replay, drafts and task search/settling, multi-tab approvals, deny and guidance, model/mode changes, plan and queue handling, stop/retry/reconnect, clarifications, Markdown and find, uploads and collision/error/race cases, file browsers and previews/downloads, marketplace and agent selection, routines and PTY, focus, geometry and desktop/compact layout |
+| `desktop` | Real noVNC/RFB handshake, exclusive control across tabs, iframe rendering under the production CSP, takeover and hand-back, failed wake recovery |
+
+The suite also replaces the old manual Chromium layout runner: it checks composer geometry at 1498/1440/1280/1100/1024 and 390 px, reachable Stop and Queue controls, resizer minima, idle motion and file-refresh focus. The existing `pnpm --dir web/workspace test:browser` command runs the workspace and desktop Playwright projects.
+
+The following pre-existing browser defects have individual **expected-failure** cases (with the reason in the test). Their intended assertions remain in the suite; an unexpected pass fails the gate so the annotation can be removed once the defect is fixed.
+
+- Admin inline price editing does not focus the input when opened with the keyboard.
+- Pointer activation of a rotated starter suggestion can lose the click when the hover preview changes the layout.
+- The conversation intercepts pointer clicks on the task-rail action menu; the keyboard path works.
+- Escape in a full-screen file preview leaves the file tab instead of retaining its selection.
+- Ask to revise attaches the file but fails to transfer keyboard focus to the composer.
+
+Chromium comes from the dev shell. Outside it, set `LOFTBOX_CHROMIUM` to an installed browser (for example `google-chrome`), or install Playwright's Chromium once with `pnpm --dir web/e2e install --frozen-lockfile` and `pnpm --dir web/e2e exec playwright install chromium`. Headless is the default, with one worker and no retries.
+
+The HTML report is `.lab/e2e/report/index.html`; screenshots, per-case error context and retained traces for unexpected failures live under `.lab/e2e/results/`. Open a trace with `pnpm --dir web/e2e exec playwright show-trace <trace.zip>`. The browser checks do not prove live KVM isolation, Caddy/TLS routing, a real IdP or provider, or the real desktop image. They complement the unit, model smoke and live host checks below.
 
 ## `loftdev check host`
 
@@ -79,7 +117,8 @@ It lives in `cmd/loftdev/check_host.go` and nothing automates it, so it is the p
 | Change | Run |
 |---|---|
 | Anything | `loftdev check` |
-| Iterating, or no Nix access | `loftdev check --fast` |
+| Everyday development, or no Nix access | `loftdev check --local` |
+| Quick native iteration | `loftdev check --local --fast` |
 | Real model integration | `loftdev smoke` with a local DeepSeek key |
 | Gateway and ACP smoke without a provider key | `loftdev smoke --stub` |
 | OIDC preset integration | `loftdev smoke oidc` |

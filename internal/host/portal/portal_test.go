@@ -39,14 +39,16 @@ import (
 )
 
 type idp struct {
-	t      *testing.T
-	srv    *httptest.Server
-	issuer string
-	key    *rsa.PrivateKey
-	mu     sync.Mutex
-	codes  map[string]grant
-	claims map[string]map[string]any
-	nonce  string
+	t        *testing.T
+	srv      *httptest.Server
+	mux      *http.ServeMux
+	issuer   string
+	key      *rsa.PrivateKey
+	mu       sync.Mutex
+	codes    map[string]grant
+	claims   map[string]map[string]any
+	nonce    string
+	nextCode uint64
 }
 
 type grant struct {
@@ -64,6 +66,7 @@ func newIDP(t *testing.T) *idp {
 	}
 	p := &idp{t: t, key: key, codes: map[string]grant{}, claims: map[string]map[string]any{}}
 	mux := http.NewServeMux()
+	p.mux = mux
 	mux.HandleFunc("GET /.well-known/openid-configuration", func(w http.ResponseWriter, r *http.Request) {
 		httpx.WriteJSON(w, 200, map[string]any{
 			"issuer": p.issuer, "authorization_endpoint": p.srv.URL + "/authorize", "token_endpoint": p.srv.URL + "/token",
@@ -82,23 +85,32 @@ func newIDP(t *testing.T) *idp {
 
 func (p *idp) authorize(authURL, account string) string {
 	p.t.Helper()
-	u, err := url.Parse(authURL)
+	callback, err := p.grantFor(authURL, account)
 	if err != nil {
 		p.t.Fatal(err)
 	}
+	return callback
+}
+
+func (p *idp) grantFor(authURL, account string) (string, error) {
+	u, err := url.Parse(authURL)
+	if err != nil {
+		return "", err
+	}
 	q := u.Query()
 	if q.Get("code_challenge_method") != "S256" || q.Get("code_challenge") == "" || q.Get("nonce") == "" || q.Get("client_id") != "portal-client" {
-		p.t.Fatalf("authorize request missing PKCE/nonce: %s", authURL)
+		return "", fmt.Errorf("authorize request missing PKCE/nonce: %s", authURL)
 	}
-	code := fmt.Sprintf("code-%d", len(p.codes))
 	p.mu.Lock()
+	p.nextCode++
+	code := fmt.Sprintf("code-%d", p.nextCode)
 	nonce := q.Get("nonce")
 	if p.nonce != "" {
 		nonce = p.nonce
 	}
 	p.codes[code] = grant{claims: p.claims[account], nonce: nonce, challenge: q.Get("code_challenge"), redirect: q.Get("redirect_uri")}
 	p.mu.Unlock()
-	return q.Get("redirect_uri") + "?state=" + url.QueryEscape(q.Get("state")) + "&code=" + code
+	return q.Get("redirect_uri") + "?state=" + url.QueryEscape(q.Get("state")) + "&code=" + code, nil
 }
 
 func (p *idp) token(w http.ResponseWriter, r *http.Request) {
@@ -265,6 +277,13 @@ type env struct {
 
 func newEnv(t *testing.T, capacity int, mutate ...func(*portal.ProviderConfig)) *env {
 	t.Helper()
+	e := prepareEnv(t, capacity, mutate...)
+	e.start()
+	return e
+}
+
+func prepareEnv(t *testing.T, capacity int, mutate ...func(*portal.ProviderConfig)) *env {
+	t.Helper()
 	dir := t.TempDir()
 	write := func(name, v string) string {
 		p := filepath.Join(dir, name)
@@ -333,7 +352,6 @@ func newEnv(t *testing.T, capacity int, mutate ...func(*portal.ProviderConfig)) 
 			t.Fatal(err)
 		}
 	}
-	e.start()
 	return e
 }
 

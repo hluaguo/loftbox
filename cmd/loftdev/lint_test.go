@@ -67,12 +67,12 @@ func TestPnpmVerifiesEachWorkspaceOnce(t *testing.T) {
 	if err := e.ensureInstall("web/portal", install); !errors.Is(err, fail) {
 		t.Fatalf("install error = %v", err)
 	}
-	for _, pkg := range []string{"web/portal", "web/admin", "web/workspace", "agent", oxlintDir} {
+	for _, pkg := range []string{"web/portal", "web/admin", "web/workspace", "agent", oxlintDir, browserDir, browserDir} {
 		if err := e.ensureInstall(pkg, install); err != nil {
 			t.Fatal(err)
 		}
 	}
-	if got := strings.Join(calls, ","); got != "web,web,agent,lint/oxlint" {
+	if got := strings.Join(calls, ","); got != "web,web,agent,lint/oxlint,web/e2e" {
 		t.Fatalf("install roots: %s", got)
 	}
 }
