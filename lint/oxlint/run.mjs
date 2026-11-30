@@ -38,7 +38,14 @@ function runOxlint(root, dirs) {
   }
 }
 
+let rules
+
 function knownRules() {
+  rules ??= loadRules()
+  return rules
+}
+
+function loadRules() {
   const known = new Set()
   const listing = JSON.parse(execFileSync(process.execPath, [oxlint, '--rules', '-f', 'json'], { encoding: 'utf8', maxBuffer: 64 << 20 }))
   for (const r of listing) known.add(`${prefix}${r.scope}/${r.value}`)

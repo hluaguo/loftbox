@@ -76,7 +76,7 @@ func run(args []string, stdout, stderr io.Writer) int {
 	return 0
 }
 
-const defaultBatchSize = 4
+const defaultBatchSize = 64
 const browserBuildFlag = "-tags=browser"
 
 type unusedObject struct {

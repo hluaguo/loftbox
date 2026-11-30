@@ -83,6 +83,6 @@ These documents are the current agreement, not a constitution. The product will 
 - **`PrivateTmp=` hides `/tmp/.X11-unix`:** desktop X clients must not set it, because Xvnc runs `-nolisten local`.
 - **pnpm 12.9.0 is pinned in every `packageManager`**; a newer global pnpm switches to it automatically.
 - **oxlint's JS plugins panic on little RAM with heuristic overcommit**; give it memory or set `vm.overcommit_memory=1`.
-- **`loftbox-vet` holds one package's syntax at a time, not the whole tree:** 217 MB for one package and 938 MB for the whole repo at `-batch 4`, against 4 GB before batching. It runs staticcheck's cached runner per package and prints each batch boundary. `loftdev lint` also sets `GOMEMLIMIT=2GiB` (`LOFTDEV_VET_MEMLIMIT` overrides it, `LOFTDEV_VET_BATCH` sets the batch size), but the limit is soft: one full lint per host ([devex.md](docs/infra/devex.md)).
+- **`loftbox-vet` holds one package's syntax at a time, not the whole tree:** 217 MB for one package and about 1 GB for the whole repo at any `-batch`, against 4 GB before batching. It runs staticcheck's cached runner per package and prints each batch boundary. `loftdev lint` also sets `GOMEMLIMIT=2GiB` (`LOFTDEV_VET_MEMLIMIT` overrides it, `LOFTDEV_VET_BATCH` sets the batch size), but the limit is soft: one full lint per host ([devex.md](docs/infra/devex.md)).
 
 More, with the reasoning, in [`docs/architecture/`](docs/architecture/README.md) and [`docs/infra/`](docs/infra/README.md).
