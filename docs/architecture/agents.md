@@ -24,9 +24,15 @@ Each session log is JSONL: a header line carrying `{agent, agentSessionId, title
 
 ## `loft-agent`
 
-`agent/src`: `main.ts` (the `acp` subcommand), `acp.ts` (protocol), `agent.ts` (the turn loop), `models.ts` (models from `LOFT_MODELS_FILE`), `store.ts` (`node:sqlite`), `tools/` (`shell`, `fs`, MCP), `confined/` (the only allowed path into `node:fs`). Provider wire formats, caching and thinking blocks are pi-ai's job; the loop, the prompt and the tools are first-party.
+`agent/src`: `main.ts` (the `acp` subcommand), `acp.ts` (protocol), `agent.ts` (the turn loop), `respond.ts` (one model call with its retries), `compaction.ts` (where to cut and what to carry over), `models.ts` (models from `LOFT_MODELS_FILE`), `store.ts` (`node:sqlite`), `tools/` (`shell`, `fs`, MCP), `confined/` (the only allowed path into `node:fs`). Provider wire formats, caching and thinking blocks are pi-ai's job; the loop, the prompt and the tools are first-party.
 
 A result from an MCP tool is refused above 1 MiB of text, or above 4 MiB of all content with image data counted as the base64 it arrives as: no content is truncated, the tool returns an error that states the measured size and tells the model to write the output to a file in the workspace and reference its path, and the turn continues. Without it `computer_screenshot` could put a multi-megabyte PNG in one `session/update`, and `loftd` reads lines with no cap.
+
+**Compaction** cuts at a user message when one is near the recent messages it keeps, and otherwise before an assistant message, so a tool result always follows its call. After a cut inside a prompt the first visible message is the summary followed by that prompt, verbatim. The kept messages are appended again with zero usage, because their old usage described the longer context and their cost is already counted on the hidden copies. Tool results are clipped in the summary request when the older part alone is large, so a result bigger than the window cannot block the session.
+
+**Retries** are the agent's, not pi-ai's (`maxRetries` stays at its default of 0): pi-ai would retry the gateway's own `429` budget refusals, which carry `X-Loftbox-Gateway-Error`.
+
+**Model capabilities** come from pi-ai, and the model list does not. `LOFT_MODELS_FILE` says which models the tenant may use and where they are; `catalog.ts` loads pi-ai's data for the providers in that list only and adds what each listed model can do. It is the one file `loftbox-guard/no-provider-literal` lets read `providers/*.models`, and it carries `compat` settings by name because some change who answers: `allowedFallbackModels` asks the provider to use another model. `catalog.test.ts` fails when a pi-ai bump adds a provider the table lacks.
 
 ## Adding an agent
 
@@ -37,4 +43,4 @@ Set `services.loftbox.guest.agents.<name>` with `package`, `command`, `env`, `po
 - `busy` is an in-flight `session/prompt` call. An agent that never answers keeps `busy` true and the VM alive, because idle stop requires `busy=false`; `session/cancel` ends the turn only when the agent replies.
 - A connection close fails pending calls and clears `busy`, so a crashed agent recovers on the next use. A hung one does not.
 - `conn.go` reads lines with no size cap, and `ws.go` queues updates for a stalled browser tab with no cap.
-- Tool output is capped at 64 KiB by the agent's shell tool and at 256 KiB by an `fs` read, an MCP result over 1 MiB of text or 4 MiB of content is refused instead of truncated (`loft-agent` above), and the model can set a per-command timeout with no default ceiling.
+- Tool output is capped at 64 KiB by the agent's shell tool and at 256 KiB by an `fs` read (an image up to 4 MiB of base64), an MCP result over 1 MiB of text or 4 MiB of content is refused instead of truncated (`loft-agent` above), and the model can set a per-command timeout with no default ceiling.

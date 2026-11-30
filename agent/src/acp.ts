@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import { Writable, Readable } from "node:stream";
 import path from "node:path";
 import {
@@ -7,6 +8,7 @@ import {
   RequestError,
   type AgentApp,
   type ContentBlock,
+  type McpServer,
   type RequestPermissionRequest,
   type SessionConfigOption,
   type SessionUpdate,
@@ -16,6 +18,7 @@ import type { ImageContent, TextContent, ToolCall } from "@earendil-works/pi-ai"
 import type { Agent, AgentEvent } from "./agent.ts";
 import type { GatewayModel } from "./models.ts";
 import type { Mode, Session, Store } from "./store.ts";
+import { approvalScope } from "./tools/index.ts";
 import { McpRegistry } from "./tools/mcp.ts";
 
 export type AcpServerOptions = {
@@ -53,6 +56,12 @@ export function createAcpApp(opts: AcpServerOptions): { app: AgentApp; mcp: McpR
     },
   ];
 
+  const attach = async (sessionId: string, servers: readonly McpServer[], cwd: string) => {
+    for (const { server, reason } of await mcp.attach(sessionId, servers, cwd || opts.workspaceDir)) {
+      process.stderr.write(`connector ${server} is not available in session ${sessionId}: ${reason}\n`);
+    }
+  };
+
   const app = createSdkAgent({ name: "loft-agent" })
     .onRequest("initialize", async () => ({
       protocolVersion: PROTOCOL_VERSION,
@@ -76,12 +85,7 @@ export function createAcpApp(opts: AcpServerOptions): { app: AgentApp; mcp: McpR
     }))
     .onRequest("session/new", async ({ params }) => {
       const session = await opts.agent.createSession({});
-      try {
-        await mcp.attach(session.id, params.mcpServers ?? [], params.cwd || opts.workspaceDir);
-      } catch (err) {
-        opts.store.deleteSession(session.id);
-        throw err;
-      }
+      await attach(session.id, params.mcpServers ?? [], params.cwd);
       return {
         sessionId: session.id,
         configOptions: configOptionsFor(session),
@@ -92,7 +96,7 @@ export function createAcpApp(opts: AcpServerOptions): { app: AgentApp; mcp: McpR
       if (session === undefined) {
         throw RequestError.resourceNotFound(`session ${params.sessionId} not found`);
       }
-      await mcp.attach(session.id, params.mcpServers ?? [], params.cwd || opts.workspaceDir);
+      await attach(session.id, params.mcpServers ?? [], params.cwd);
       const history = opts.store.messages(session.id);
       const recordedCalls = new Map(opts.store.toolCalls(session.id).map((c) => [c.callId, c.status]));
       for (const item of history) {
@@ -230,6 +234,17 @@ export function createAcpApp(opts: AcpServerOptions): { app: AgentApp; mcp: McpR
         );
       };
 
+      for (const { server } of mcp.takeFailures(session.id)) {
+        pushUpdate({
+          sessionUpdate: "tool_call",
+          toolCallId: `connector-${randomUUID()}`,
+          title: `Connect to ${server}`,
+          kind: "other",
+          status: "failed",
+          content: [{ type: "content", content: { type: "text", text: `${server} could not be started, so it can't be used in this task. Everything else still works.` } }],
+        });
+      }
+
       const off = opts.agent.subscribe(session.id, (ev: AgentEvent) => {
         if (ev.type === "text") {
           pushUpdate({ sessionUpdate: "agent_message_chunk", content: { type: "text", text: ev.delta } });
@@ -267,8 +282,9 @@ export function createAcpApp(opts: AcpServerOptions): { app: AgentApp; mcp: McpR
                 return;
               }
               const opt = res.outcome.optionId;
-              if (opt === "allow_always") alwaysAllowed.add(ev.name);
-              if (opt === "reject_always") alwaysDenied.add(ev.name);
+              const scope = approvalScope(ev.name, ev.args);
+              if (opt === "allow_always") alwaysAllowed.add(scope.allow);
+              if (opt === "reject_always") alwaysDenied.add(scope.deny);
               opts.agent.approve(session.id, ev.callId, opt === "allow_once" || opt === "allow_always");
             } catch {
               opts.agent.approve(session.id, ev.callId, false);
@@ -322,7 +338,7 @@ export function createAcpApp(opts: AcpServerOptions): { app: AgentApp; mcp: McpR
         } else if (ev.type === "usage") {
           pushUpdate({
             sessionUpdate: "usage_update",
-            used: ev.usage.input + ev.usage.cacheRead + ev.usage.cacheWrite + ev.usage.output,
+            used: ev.contextTokens,
             size: ev.contextWindow,
             cost: { amount: ev.usage.costUsd, currency: "USD" },
           });

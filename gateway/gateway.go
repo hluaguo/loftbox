@@ -268,7 +268,7 @@ func (g *Gateway) Catalog(ctx context.Context) (map[string]Model, error) {
 			g.log.Warn("ignoring invalid price override", "model", m.ID, "reason", "no cost")
 			continue
 		}
-		catalog[m.ID] = m
+		catalog[m.ID] = m.inherit(catalog[m.ID])
 	}
 	g.catalog = catalog
 	return catalog, nil
@@ -289,7 +289,7 @@ func (g *Gateway) baseCatalog() (map[string]Model, error) {
 			if err := m.validate(); err != nil {
 				return nil, fmt.Errorf("provider %s: %w", p.Name, err)
 			}
-			catalog[m.ID] = m
+			catalog[m.ID] = m.inherit(catalog[m.ID])
 		}
 	}
 	return catalog, nil

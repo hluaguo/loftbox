@@ -163,13 +163,14 @@ test("a failed compaction summary never enters the history", async () => {
   await agent.send(s.id, "second question");
   let sent: readonly Message[] = [];
   faux.setResponses([
-    fauxAssistantMessage([], { stopReason: "error", errorMessage: "429: rate limited" }),
+    fauxAssistantMessage([], { stopReason: "error", errorMessage: "400: bad request" }),
     (context: { messages: readonly Message[] }) => {
       sent = context.messages;
       return fauxAssistantMessage("third answer");
     },
   ]);
   await agent.send(s.id, "third question");
+  assert.ok(sent.some((m) => m.role === "user" && m.content === "third question"), "the turn went on without the summary");
   const stored = store.messages(s.id, true).map((m) => m.message);
   assert.deepEqual(
     stored.filter((m) => m.role === "assistant" && m.stopReason === "error").map((m) => (m.role === "assistant" ? m.content : [])),
@@ -205,4 +206,57 @@ test("a tool that throws before returning a promise becomes a tool error", async
   assert.equal(result?.role === "toolResult" ? result.isError : false, true);
   assert.match(result?.role === "toolResult" && result.content[0]?.type === "text" ? result.content[0].text : "", /thrown before a promise/);
   assert.equal(faux.state.callCount, 2, "the model must get the tool error and answer");
+});
+
+test("a stream that fails after text was shown is not restarted", async () => {
+  const { agent, faux } = await harness();
+  const s = await agent.createSession({});
+  faux.setResponses([fauxAssistantMessage("half an answer", { stopReason: "error", errorMessage: "503: overloaded" }), fauxAssistantMessage("unreachable")]);
+  const events = collect(agent, s.id);
+  await agent.send(s.id, "hi");
+  assert.equal(events.filter((e) => e.type === "error").length, 1);
+  assert.equal(faux.state.callCount, 1);
+});
+
+test("cancelling while waiting to retry ends the turn as cancelled", async () => {
+  const { agent, faux } = await harness({ retryBaseMs: 30_000 });
+  const s = await agent.createSession({});
+  const asked = Promise.withResolvers<void>();
+  faux.setResponses([
+    () => {
+      asked.resolve();
+      return fauxAssistantMessage([], { stopReason: "error", errorMessage: "503: overloaded" });
+    },
+  ]);
+  const events = collect(agent, s.id);
+  const done = agent.send(s.id, "hi");
+  await asked.promise;
+  setImmediate(() => agent.cancel(s.id));
+  await done;
+  assert.ok(events.some((e) => e.type === "cancelled"));
+  assert.deepEqual(events.filter((e) => e.type === "error"), []);
+});
+
+test("an image the model refuses is dropped so the session goes on", async () => {
+  const { agent, faux } = await harness();
+  const s = await agent.createSession({ mode: "auto" });
+  const snapshot: ToolSpec = {
+    tool: { name: "snapshot", description: "an image", parameters: { type: "object", properties: {} } },
+    needsApproval: () => false,
+    run: async () => ({ content: [{ type: "image", data: "AAAA", mimeType: "image/png" }], isError: false }),
+  };
+  let sent = "";
+  faux.setResponses([
+    fauxAssistantMessage([fauxToolCall("snapshot", {})], { stopReason: "toolUse" }),
+    fauxAssistantMessage([], { stopReason: "error", errorMessage: "400: Could not process image" }),
+    (context: { messages: readonly Message[] }) => {
+      sent = JSON.stringify(context.messages);
+      return fauxAssistantMessage("moving on");
+    },
+  ]);
+  const events = collect(agent, s.id);
+  await agent.send(s.id, "look", { extraTools: [snapshot] });
+  assert.deepEqual(events.filter((e) => e.type === "error"), []);
+  assert.match(sent, /could not read this image/);
+  assert.doesNotMatch(sent, /AAAA/);
 });

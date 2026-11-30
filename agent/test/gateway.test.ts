@@ -15,13 +15,17 @@ import { collect, tempDir } from "./helpers.ts";
 
 const cost = { input: 1, output: 2, cacheRead: 0.1, cacheWrite: 1 };
 
-async function gateway(status: number, body: unknown) {
+type Reply = { status: number; body: unknown; headers?: Record<string, string> };
+
+async function gateway(...replies: [Reply, ...Reply[]]) {
   const seen: { path: string | undefined; authorization: string | undefined }[] = [];
   const server = createServer((req, res) => {
     seen.push({ path: req.url, authorization: req.headers.authorization });
     req.resume();
-    res.writeHead(status, { "content-type": "application/json" });
-    res.end(JSON.stringify(body));
+    const reply = replies[Math.min(seen.length, replies.length) - 1] ?? replies[0];
+    const streamed = typeof reply.body === "string";
+    res.writeHead(reply.status, { "content-type": streamed ? "text/event-stream" : "application/json", ...reply.headers });
+    res.end(streamed ? reply.body : JSON.stringify(reply.body));
   });
   await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
   const { port } = server.address() as AddressInfo;
@@ -35,17 +39,22 @@ async function gateway(status: number, body: unknown) {
 async function gatewayAgent(baseUrl: string) {
   const modelList: GatewayModel[] = [{ id: "m1", name: "Loft M1", api: "openai-completions", baseUrl, contextWindow: 1000, maxTokens: 100, cost }];
   const store = new Store(path.join(await tempDir("loft-gateway-"), "agent.db"));
-  const agent = new Agent({ store, models: gatewayModels(modelList, "loft-key"), modelList, workspace: new Workspace(await tempDir("loft-gateway-ws-")) });
+  const agent = new Agent({ store, models: gatewayModels(modelList, "loft-key"), modelList, workspace: new Workspace(await tempDir("loft-gateway-ws-")), retryBaseMs: 1 });
   return { agent, store };
 }
 
-for (const refusal of [
-  { status: 429, body: { error: { message: "Rate limit reached for m1. Please try again in 20s.", type: "rate_limit_error" } }, expected: [/429/, /try again in 20s/i] },
-  { status: 402, body: { error: { code: "loftbox_budget", message: "tenant budget exhausted" } }, expected: [/402/, /loftbox_budget/] },
-  { status: 401, body: { error: { message: "invalid api key", type: "authentication_error" } }, expected: [/401/, /invalid api key/] },
-]) {
-  test(`a gateway ${refusal.status} reaches the client with its status and text`, async () => {
-    const server = await gateway(refusal.status, refusal.body);
+const refusals: (Reply & { what: string; expected: RegExp[] })[] = [
+  { what: "budget", status: 429, body: { error: { message: "Rate limit reached for m1. Please try again in 20s.", type: "rate_limit_error" } }, headers: { "x-loftbox-gateway-error": "loftbox_budget", "retry-after": "1" }, expected: [/429/, /try again in 20s/i] },
+  { what: "long wait", status: 429, body: { error: { message: "Daily limit reached.", type: "rate_limit_error" } }, headers: { "retry-after": "7200" }, expected: [/429/, /Daily limit/] },
+  { what: "account quota", status: 429, body: { error: { message: "You exceeded your quota", code: "insufficient_quota" } }, expected: [/429/] },
+  { what: "bad request", status: 400, body: { error: { message: "max_tokens 500 is not allowed", type: "invalid_request_error" } }, expected: [/400/] },
+  { what: "spent budget", status: 402, body: { error: { code: "loftbox_budget", message: "tenant budget exhausted" } }, expected: [/402/, /loftbox_budget/] },
+  { what: "bad key", status: 401, body: { error: { message: "invalid api key", type: "authentication_error" } }, expected: [/401/, /invalid api key/] },
+];
+
+for (const refusal of refusals) {
+  test(`a gateway ${refusal.status} (${refusal.what}) reaches the client unretried with its status and text`, async () => {
+    const server = await gateway(refusal);
     const { agent, store } = await gatewayAgent(server.baseUrl);
     try {
       const session = await agent.createSession({});
@@ -69,8 +78,56 @@ for (const refusal of [
   });
 }
 
+const answer = `data: ${JSON.stringify({ id: "1", object: "chat.completion.chunk", choices: [{ index: 0, delta: { role: "assistant", content: "recovered" }, finish_reason: null }] })}
+
+data: ${JSON.stringify({ id: "1", object: "chat.completion.chunk", choices: [{ index: 0, delta: {}, finish_reason: "stop" }], usage: { prompt_tokens: 5, completion_tokens: 1, total_tokens: 6 } })}
+
+data: [DONE]
+
+`;
+
+const failures: Reply[] = [
+  { status: 503, body: { error: { message: "overloaded", type: "server_error" } } },
+  { status: 502, body: { error: { message: "provider unreachable", type: "upstream_error" } }, headers: { "x-loftbox-gateway-error": "upstream_error" } },
+  { status: 408, body: { error: { message: "try later", type: "server_error" } } },
+  { status: 429, body: { error: { message: "Too many requests", type: "rate_limit_error" } }, headers: { "retry-after": "0" } },
+];
+
+for (const failure of failures) {
+  test(`a temporary ${failure.status} is retried and the turn finishes`, async () => {
+    const server = await gateway(failure, failure, { status: 200, body: answer });
+    const { agent, store } = await gatewayAgent(server.baseUrl);
+    try {
+      const session = await agent.createSession({});
+      const events = collect(agent, session.id);
+      await agent.send(session.id, "hello");
+      assert.deepEqual(events.filter((e) => e.type === "error"), []);
+      assert.equal(events.flatMap((e) => (e.type === "text" ? [e.delta] : [])).join(""), "recovered");
+      assert.equal(server.seen.length, 3);
+    } finally {
+      store.close();
+      await server.close();
+    }
+  });
+}
+
+test("a provider that stays down ends the turn after three retries", async () => {
+  const server = await gateway({ status: 503, body: { error: { message: "overloaded", type: "server_error" } } });
+  const { agent, store } = await gatewayAgent(server.baseUrl);
+  try {
+    const session = await agent.createSession({});
+    const events = collect(agent, session.id);
+    await agent.send(session.id, "hello");
+    assert.equal(events.filter((e) => e.type === "error").length, 1);
+    assert.equal(server.seen.length, 4);
+  } finally {
+    store.close();
+    await server.close();
+  }
+});
+
 test("an unknown model id is refused before any request", async () => {
-  const server = await gateway(200, {});
+  const server = await gateway({ status: 200, body: {} });
   const { agent, store } = await gatewayAgent(server.baseUrl);
   try {
     const session = await agent.createSession({});
@@ -83,11 +140,11 @@ test("an unknown model id is refused before any request", async () => {
 });
 
 test("a gateway 429 keeps its status and text in the turn error the client sees", async () => {
-  const server = await gateway(429, { error: { message: "Rate limit reached for m1. Please try again in 20s.", type: "rate_limit_error" } });
+  const server = await gateway({ status: 429, body: { error: { message: "Rate limit reached for m1. Please try again in 20s.", type: "rate_limit_error" } } });
   const modelList: GatewayModel[] = [{ id: "m1", name: "Loft M1", api: "openai-completions", baseUrl: server.baseUrl, contextWindow: 1000, maxTokens: 100, cost }];
   const workspaceDir = await tempDir("loft-gateway-ws-");
   const store = new Store(path.join(await tempDir("loft-gateway-"), "agent.db"));
-  const agent = new Agent({ store, models: gatewayModels(modelList, "loft-key"), modelList, workspace: new Workspace(workspaceDir) });
+  const agent = new Agent({ store, models: gatewayModels(modelList, "loft-key"), modelList, workspace: new Workspace(workspaceDir), retryBaseMs: 1 });
   const { app, mcp } = createAcpApp({ agent, store, modelList, workspaceDir });
   try {
     const cli = client({ name: "gateway-429" });

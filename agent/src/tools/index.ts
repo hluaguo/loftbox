@@ -1,7 +1,10 @@
+import path from "node:path";
+
 import type { ToolKind } from "@agentclientprotocol/sdk";
 import type { ImageContent, TextContent, Tool } from "@earendil-works/pi-ai";
 
 import type { Workspace } from "../confined/index.ts";
+import { readFileContent } from "./content.ts";
 import { runShell } from "./shell/index.ts";
 
 export type ToolContext = {
@@ -59,7 +62,8 @@ const fsWrites = new Set(["write", "edit", "delete"]);
 const fsTool: ToolSpec = {
   tool: {
     name: "fs",
-    description: "Read, list, search, write, edit or delete files inside the workspace. Paths are relative to the workspace root.",
+    description:
+      "Read, list, search, write, edit or delete files inside the workspace. Paths are relative to the workspace root. Reading a PNG, JPEG, GIF or WebP file shows the image, and reading a PDF returns its text.",
     parameters: {
       type: "object",
       properties: {
@@ -79,11 +83,8 @@ const fsTool: ToolSpec = {
     const target = str(args, "path");
     const ws = ctx.workspace;
     switch (action) {
-      case "read": {
-        const data = await ws.read(target);
-        const body = data.subarray(0, maxRead).toString("utf8");
-        return text(data.length > maxRead ? `${body}\n[truncated at ${maxRead} bytes of ${data.length}]` : body);
-      }
+      case "read":
+        return readFileContent(target, await ws.read(target), maxRead, ctx.signal);
       case "list":
         return text(
           (await ws.list(target))
@@ -120,6 +121,19 @@ const fsTool: ToolSpec = {
     return text(`unknown fs action ${action}`, true);
   },
 };
+
+export type ApprovalScope = { allow: string; deny: string };
+
+export function approvalScope(name: string, args: unknown): ApprovalScope {
+  const given = (typeof args === "object" && args !== null ? args : {}) as Args;
+  if (name === "shell") return { allow: `shell:${String(given["command"])}`, deny: "shell" };
+  if (name === "fs") {
+    const action = String(given["action"]);
+    if (action === "delete") return { allow: `fs:delete:${path.normalize(String(given["path"]))}`, deny: "fs:delete" };
+    return { allow: "fs:edit", deny: "fs:edit" };
+  }
+  return { allow: `tool:${name}`, deny: `tool:${name}` };
+}
 
 export const baseTools: ToolSpec[] = [shell, fsTool];
 export const tools: ToolSpec[] = baseTools;

@@ -211,25 +211,33 @@ export class McpClient {
   }
 }
 
-export class McpRegistry {
-  private readonly bySession = new Map<string, { clients: McpClient[]; tools: ToolSpec[] }>();
+export type McpFailure = { server: string; reason: string };
 
-  async attach(sessionId: string, servers: readonly McpServer[], cwd: string): Promise<ToolSpec[]> {
+export class McpRegistry {
+  private readonly bySession = new Map<string, { clients: McpClient[]; tools: ToolSpec[]; failed: McpFailure[] }>();
+
+  async attach(sessionId: string, servers: readonly McpServer[], cwd: string): Promise<McpFailure[]> {
     this.detach(sessionId);
     const clients: McpClient[] = [];
     const tools: ToolSpec[] = [];
-    try {
-      for (const s of servers) {
-        const connected = await McpClient.connect(s, cwd);
-        clients.push(connected.client);
-        tools.push(...connected.tools);
+    const failed: McpFailure[] = [];
+    const settled = await Promise.allSettled(servers.map((s) => McpClient.connect(s, cwd)));
+    for (const [i, result] of settled.entries()) {
+      if (result.status === "fulfilled") {
+        clients.push(result.value.client);
+        tools.push(...result.value.tools);
+      } else {
+        const reason: unknown = result.reason;
+        failed.push({ server: servers[i]?.name ?? "", reason: reason instanceof Error ? reason.message : String(reason) });
       }
-    } catch (err) {
-      for (const c of clients) c.close();
-      throw err;
     }
-    this.bySession.set(sessionId, { clients, tools });
-    return tools;
+    this.detach(sessionId);
+    this.bySession.set(sessionId, { clients, tools, failed });
+    return failed;
+  }
+
+  takeFailures(sessionId: string): McpFailure[] {
+    return this.bySession.get(sessionId)?.failed.splice(0) ?? [];
   }
 
   tools(sessionId: string): ToolSpec[] {

@@ -110,6 +110,10 @@ export class Store {
     return rows.map((r) => ({ seq: r.seq, message: JSON.parse(r.message) as Message, hidden: r.hidden === 1 }));
   }
 
+  replace(id: string, seq: number, message: Message): void {
+    this.db.prepare("update messages set message = ? where session_id = ? and seq = ?").run(JSON.stringify(message), id, seq);
+  }
+
   hideThrough(id: string, seq: number): void {
     this.db.prepare("update messages set hidden = 1 where session_id = ? and seq <= ?").run(id, seq);
   }

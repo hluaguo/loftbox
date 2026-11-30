@@ -21,6 +21,7 @@ export function spawnStdio(
     stdio: ["pipe", "pipe", "pipe"],
   });
   child.stderr.resume();
+  child.stdin.on("error", () => undefined);
   const exited = new Promise<number | null>((resolve, reject) => {
     child.once("error", reject);
     child.once("close", (code) => resolve(code));
@@ -35,6 +36,23 @@ export function spawnStdio(
       }
     },
   };
+}
+
+export function runFilter(command: string, args: string[], input: Buffer, opts: { maxBytes: number; signal: AbortSignal }): Promise<{ exitCode: number | null; output: Buffer; truncated: boolean }> {
+  return new Promise((resolve, reject) => {
+    const child = spawn(command, args, { stdio: ["pipe", "pipe", "ignore"], signal: opts.signal });
+    const chunks: Buffer[] = [];
+    let size = 0;
+    child.stdout.on("data", (chunk: Buffer) => {
+      chunks.push(chunk.subarray(0, Math.max(0, opts.maxBytes - size)));
+      size += chunk.length;
+      if (size > opts.maxBytes) child.kill("SIGKILL");
+    });
+    child.stdin.on("error", () => undefined);
+    child.once("error", reject);
+    child.once("close", (code) => resolve({ exitCode: code, output: Buffer.concat(chunks), truncated: size > opts.maxBytes }));
+    child.stdin.end(input);
+  });
 }
 
 export const outputCap = 64 * 1024;

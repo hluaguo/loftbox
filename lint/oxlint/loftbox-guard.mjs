@@ -16,6 +16,8 @@ const RAW_COLOR_RE = /#[0-9a-fA-F]{3,8}\b|\b(?:rgba?|hsla?|oklch|oklab|lab|lch|h
 const PROVIDER_URL_RE = /\b(?:api\.openai\.com|api\.anthropic\.com|generativelanguage\.googleapis\.com|openrouter\.ai|api\.mistral\.ai|api\.groq\.com|api\.x\.ai|bedrock-runtime)\b/
 const MODEL_ID_RE = /^(?:gpt-\d|o\d(?:-|$)|chatgpt-|claude-|gemini-|deepseek-|grok-|mistral-|codestral-|llama-?\d|qwen\d?-)/i
 const PROVIDER_KEY_RE = /\b(?:sk-[A-Za-z0-9_-]{8,}|sk-ant-[A-Za-z0-9_-]+|AIza[0-9A-Za-z_-]{20,})/
+const PIAI_CATALOG_RE = /^@earendil-works\/pi-ai\/(?:providers\/|compat$)/
+const PIAI_MODEL_DATA_RE = /^@earendil-works\/pi-ai\/providers\/[a-z0-9-]+\.models$/
 const TS_EXPRESSION_WRAPPERS = new Set(['TSAsExpression', 'TSSatisfiesExpression', 'TSNonNullExpression', 'TSTypeAssertion', 'TSInstantiationExpression'])
 
 function normalize(filePath) {
@@ -267,7 +269,14 @@ export default {
     'no-provider-literal': rule('Models come only from LOFT_MODELS_FILE', (context) => {
       const where = area(context.filename)
       if (where.kind !== 'agent' || where.part !== 'src') return {}
+      const namesModelData = (node) => {
+        const property = node.parent
+        if (where.rel !== 'catalog.ts' || property?.type !== 'Property' || property.key !== node || property.computed) return false
+        const body = property.value?.body
+        return body?.type === 'ImportExpression' && body.source?.value === `@earendil-works/pi-ai/providers/${node.value}.models`
+      }
       const check = (node) => {
+        if (namesModelData(node)) return
         for (const value of stringValues(node)) {
           if (PROVIDER_URL_RE.test(value) || PROVIDER_KEY_RE.test(value) || MODEL_ID_RE.test(value.trim())) {
             context.report({ node, message: 'Provider URLs, keys and model ids never appear in the agent; models come from LOFT_MODELS_FILE through the gateway.' })
@@ -276,9 +285,9 @@ export default {
         }
       }
       const sources = moduleSources((node, specifier) => {
-        if (specifier !== null && /^@earendil-works\/pi-ai\/providers\//.test(specifier)) {
-          context.report({ node, message: 'Built-in pi-ai provider catalogs bypass the gateway; build models from LOFT_MODELS_FILE.' })
-        }
+        if (specifier === null || !PIAI_CATALOG_RE.test(specifier)) return
+        if (where.rel === 'catalog.ts' && PIAI_MODEL_DATA_RE.test(specifier)) return
+        context.report({ node, message: 'Built-in pi-ai provider catalogs bypass the gateway; build models from LOFT_MODELS_FILE. Only agent/src/catalog.ts reads providers/*.models, for what a listed model can do.' })
       })
       return {
         ...sources,

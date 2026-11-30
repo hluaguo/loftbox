@@ -58,6 +58,22 @@ type Model struct {
 	Cost          *Cost  `json:"cost,omitempty"`
 	ContextWindow int64  `json:"contextWindow"`
 	MaxTokens     int64  `json:"maxTokens"`
+
+	Capabilities *Capabilities `json:"capabilities,omitempty"`
+}
+
+type Capabilities struct {
+	Reasoning        *bool                      `json:"reasoning,omitempty"`
+	Input            []string                   `json:"input,omitempty"`
+	ThinkingLevelMap map[string]*string         `json:"thinkingLevelMap,omitempty"`
+	Compat           map[string]json.RawMessage `json:"compat,omitempty"`
+}
+
+func (m Model) inherit(base Model) Model {
+	if m.Capabilities == nil && m.Provider == base.Provider && m.API == base.API {
+		m.Capabilities = base.Capabilities
+	}
+	return m
 }
 
 func (m Model) labeled() Model {
@@ -87,6 +103,13 @@ func (m Model) validate() error {
 		return fmt.Errorf("model %s: name must be one line of at most %d characters", m.ID, MaxModelNameRunes)
 	case utf8.RuneCountInString(m.Description) > MaxModelDescriptionRunes || strings.ContainsAny(m.Description, "\r\n"):
 		return fmt.Errorf("model %s: description must be one line of at most %d characters", m.ID, MaxModelDescriptionRunes)
+	}
+	if m.Capabilities != nil {
+		for _, kind := range m.Capabilities.Input {
+			if kind != "text" && kind != "image" {
+				return fmt.Errorf("model %s: input %q is not text or image", m.ID, kind)
+			}
+		}
 	}
 	if m.Cost == nil {
 		return nil
