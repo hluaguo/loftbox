@@ -13,7 +13,7 @@ const budgetFormat = new Intl.NumberFormat("en-US", {
   style: "currency",
   currency: "USD",
   minimumFractionDigits: 0,
-  maximumFractionDigits: 2,
+  maximumFractionDigits: 20,
 })
 
 const rateFormat = new Intl.NumberFormat("en-US", {

@@ -29,4 +29,5 @@ The specification for the Loftbox web apps, as it currently stands: visual langu
 | [DESIGN.md](DESIGN.md)                                               | The specification: theme, colour roles, typography, component standards, layout, interaction, voice, and the delivery gate |
 | [token-decision-table.md](token-decision-table.md)                   | Semantic tokens, Light and Dark OKLCH values, pairings, enforcement                                                        |
 | [loftbox-design-system.md](loftbox-design-system.md)                 | Surface inventory, shared primitive map, decision log, per-surface build state                                             |
+| [admin-and-signin.md](admin-and-signin.md)                           | Portal sign-in and the five admin governance pages                                                                        |
 | [workspace-pane-and-extensions.md](workspace-pane-and-extensions.md) | Second round: right pane, computer, files, artifacts, connectors, skills, admin permission                                 |

@@ -55,6 +55,7 @@ CREATE TABLE IF NOT EXISTS events (
 	detail TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS events_ts ON events (ts);
+CREATE INDEX IF NOT EXISTS events_tenant_ts ON events (tenant, ts);
 CREATE TABLE IF NOT EXISTS agent_policies (
 	agent TEXT PRIMARY KEY,
 	tenants TEXT NOT NULL,
@@ -338,10 +339,17 @@ func (s *store) event(ctx context.Context, e Event) error {
 	return nil
 }
 
-func (s *store) events(ctx context.Context, since time.Time, limit int) ([]Event, error) {
+func (s *store) events(ctx context.Context, id tenant.ID, since time.Time, limit int) ([]Event, error) {
 	query := `SELECT ts, tenant, kind, detail FROM events`
 	args := []any{}
-	if !since.IsZero() {
+	switch {
+	case id != "" && !since.IsZero():
+		query += ` WHERE tenant = ? AND ts >= ?`
+		args = append(args, id, since.UnixMilli())
+	case id != "":
+		query += ` WHERE tenant = ?`
+		args = append(args, id)
+	case !since.IsZero():
 		query += ` WHERE ts >= ?`
 		args = append(args, since.UnixMilli())
 	}

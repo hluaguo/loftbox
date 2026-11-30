@@ -541,6 +541,12 @@ func (g *Gateway) getDefaults(w http.ResponseWriter, r *http.Request) {
 		httpx.Error(w, http.StatusInternalServerError, "hosted tool prices unavailable")
 		return
 	}
+	catalog, err := g.Catalog(r.Context())
+	if err != nil {
+		httpx.Error(w, http.StatusInternalServerError, "catalog unavailable")
+		return
+	}
+	d.Models = entitled(d.Models, catalog)
 	d.AllowedHostedTools = entitledTools(d.AllowedHostedTools, prices)
 	httpx.WriteJSON(w, http.StatusOK, d)
 }
@@ -565,6 +571,21 @@ func (g *Gateway) putDefaults(w http.ResponseWriter, r *http.Request) {
 		httpx.Error(w, http.StatusInternalServerError, "settings unavailable")
 		return
 	}
+	catalog, err := g.Catalog(r.Context())
+	if err != nil {
+		httpx.Error(w, http.StatusInternalServerError, "catalog unavailable")
+		return
+	}
+	for _, id := range d.Models {
+		if model, ok := catalog[id]; !ok || model.Cost == nil {
+			if slices.Contains(previous.Models, id) {
+				continue
+			}
+			httpx.Error(w, http.StatusBadRequest, "model "+id+" is not served with a price")
+			return
+		}
+	}
+	d.Models = entitled(d.Models, catalog)
 	for _, tool := range d.AllowedHostedTools {
 		if _, ok := prices[tool]; !ok {
 			if slices.Contains(previous.AllowedHostedTools, tool) {
@@ -575,9 +596,6 @@ func (g *Gateway) putDefaults(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	d.AllowedHostedTools = entitledTools(d.AllowedHostedTools, prices)
-	if d.Models == nil {
-		d.Models = []string{}
-	}
 	if err := g.store.PutSetting(r.Context(), settingDefaults, d, false); err != nil {
 		httpx.Error(w, http.StatusInternalServerError, "save failed")
 		return

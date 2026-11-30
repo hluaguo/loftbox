@@ -1,11 +1,41 @@
 package main
 
 import (
+	"errors"
+	"net/url"
 	"strings"
 	"testing"
 
 	"loftbox/internal/shared/addr"
 )
+
+func TestPortalSignInFailure(t *testing.T) {
+	for _, tc := range []struct {
+		url    string
+		reason string
+	}{
+		{devPortalURL + "/?error=refused", "refused"},
+		{devPortalURL + "/?error=suspended", "suspended"},
+		{devPortalURL + "/?error=setup", "setup"},
+		{devPortalURL + "/", ""},
+		{devPortalURL + "/dex/auth?error=refused", ""},
+		{devWSURL + "/?error=refused", ""},
+	} {
+		u, err := url.Parse(tc.url)
+		if err != nil {
+			t.Fatal(err)
+		}
+		err = portalSignInFailure(u)
+		var failure *devSignInError
+		if tc.reason == "" {
+			if err != nil {
+				t.Fatalf("%s: unexpected failure %v", tc.url, err)
+			}
+		} else if !errors.As(err, &failure) || failure.reason != tc.reason {
+			t.Fatalf("%s: failure %v, want %q", tc.url, err, tc.reason)
+		}
+	}
+}
 
 func TestSlotIdentityNames(t *testing.T) {
 	for _, tc := range []struct {

@@ -76,7 +76,8 @@ test("a tenant override is listed, added and removed from the agent sheet", asyn
     () => current,
     (request) => {
       if (request.url === "/api/admin/agents/loft/tenants/globex" && request.method === "PUT") {
-        current = { ...current, overrides: [...current.overrides, { tenant: "globex", signIn: "gateway" }] }
+        const body = JSON.parse(request.body ?? "null") as OverrideBody
+        current = { ...current, overrides: [...current.overrides, { tenant: "globex", ...body }] }
         return { body: current }
       }
       if (request.url === "/api/admin/agents/loft/tenants/acme" && request.method === "DELETE") {
@@ -93,13 +94,19 @@ test("a tenant override is listed, added and removed from the agent sheet", asyn
   expect(within(sheet).getByRole("button", { name: "Remove override for acme" })).toBeTruthy()
   expect(within(sheet).getByText("acme")).toBeTruthy()
   expect(within(sheet).getByText("user")).toBeTruthy()
-  within(sheet).getByRole("button", { name: "Add override" }).click()
+  const addButton = within(sheet).getByRole("button", { name: "Add override" }) as HTMLButtonElement
+  expect(addButton.disabled).toBe(true)
+  within(sheet).getByRole("combobox", { name: "Sign-in for new override" }).click()
+  const signIn = await screen.findByRole("option", { name: "gateway" })
+  signIn.click()
+  await waitFor(() => expect(addButton.disabled).toBe(false))
+  addButton.click()
   await waitFor(() => {
     expect(server.calls.some((call) => call.method === "PUT" && call.url === "/api/admin/agents/loft/tenants/globex")).toBe(true)
   })
   const add = server.calls.find((call) => call.method === "PUT" && call.url === "/api/admin/agents/loft/tenants/globex")
   if (!add) throw new Error("no override request")
-  expect(JSON.parse(add.body ?? "null")).toEqual({ enabled: true, signIn: "gateway" })
+  expect(JSON.parse(add.body ?? "null")).toEqual({ signIn: "gateway" })
   expect(await within(sheet).findByRole("button", { name: "Remove override for globex" })).toBeTruthy()
   const remove = within(sheet).getByRole("button", { name: "Remove override for acme" }) as HTMLButtonElement
   await waitFor(() => expect(remove.disabled).toBe(false))

@@ -219,18 +219,19 @@ func (p *fakeProber) setLastInput(id tenant.ID, ts int64) {
 }
 
 type env struct {
-	t        *testing.T
-	idp      *idp
-	gw       *gateway.Gateway
-	gwInfer  *httptest.Server
-	cfg      portal.Config
-	srv      *portal.Server
-	portal   *httptest.Server
-	units    *fakeUnits
-	prober   *fakeProber
-	memory   slotvm.Memory
-	clock    *clock.Fake
-	stateDir string
+	t         *testing.T
+	idp       *idp
+	gw        *gateway.Gateway
+	gwControl *httptest.Server
+	gwInfer   *httptest.Server
+	cfg       portal.Config
+	srv       *portal.Server
+	portal    *httptest.Server
+	units     *fakeUnits
+	prober    *fakeProber
+	memory    slotvm.Memory
+	clock     *clock.Fake
+	stateDir  string
 }
 
 func newEnv(t *testing.T, capacity int, mutate ...func(*portal.ProviderConfig)) *env {
@@ -272,7 +273,7 @@ func newEnv(t *testing.T, capacity int, mutate ...func(*portal.ProviderConfig)) 
 	p.claims["alice"] = map[string]any{"sub": "alice-sub", "email": "alice@corp.test", "email_verified": true, "name": "Alice", "groups": []string{"admins"}}
 	p.claims["bob"] = map[string]any{"sub": "bob-sub", "email": "bob@corp.test", "email_verified": true, "name": "Bob"}
 	p.claims["mallory"] = map[string]any{"sub": "m-sub", "email": "mallory@evil.test", "email_verified": true}
-	e := &env{t: t, idp: p, gw: gw, gwInfer: gwInfer, clock: fake, stateDir: filepath.Join(dir, "state"),
+	e := &env{t: t, idp: p, gw: gw, gwControl: gwControl, gwInfer: gwInfer, clock: fake, stateDir: filepath.Join(dir, "state"),
 		memory: fakeMemory{available: 65536},
 		units:  &fakeUnits{active: map[string]bool{}},
 		prober: &fakeProber{ready: map[tenant.ID]bool{}, busy: map[tenant.ID]bool{}, lastInput: map[tenant.ID]int64{}, keys: map[tenant.ID]string{}},

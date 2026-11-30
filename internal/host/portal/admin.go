@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"net/http"
 	"net/url"
 	"os"
@@ -21,10 +22,11 @@ import (
 
 type adminTenant struct {
 	Tenant
-	VM        VMView  `json:"vm"`
-	SpentUSD  float64 `json:"spentUsd"`
-	BudgetUSD float64 `json:"budgetUsd"`
-	KeyActive bool    `json:"keyActive"`
+	VM        VMView   `json:"vm"`
+	SpentUSD  *float64 `json:"spentUsd"`
+	BudgetUSD *float64 `json:"budgetUsd"`
+	KeyActive bool     `json:"keyActive"`
+	KeyStatus string   `json:"keyStatus"`
 }
 
 func (s *Server) adminTenants(w http.ResponseWriter, r *http.Request, _ Session) {
@@ -39,8 +41,18 @@ func (s *Server) adminTenants(w http.ResponseWriter, r *http.Request, _ Session)
 	}
 	out := make([]adminTenant, 0, len(tenants))
 	for _, t := range tenants {
-		k, ok := keys[t.ID]
-		out = append(out, adminTenant{Tenant: t, VM: s.mgr.view(t.ID), SpentUSD: k.SpentUSD, BudgetUSD: k.BudgetUSD, KeyActive: ok && !k.Disabled})
+		row := adminTenant{Tenant: t, VM: s.mgr.view(t.ID), KeyStatus: "missing"}
+		if err != nil {
+			row.KeyStatus = "unavailable"
+		} else if k, ok := keys[t.ID]; ok {
+			row.SpentUSD, row.BudgetUSD = &k.SpentUSD, &k.BudgetUSD
+			row.KeyActive = !k.Disabled
+			row.KeyStatus = "active"
+			if k.Disabled {
+				row.KeyStatus = "disabled"
+			}
+		}
+		out = append(out, row)
 	}
 	httpx.WriteJSON(w, http.StatusOK, out)
 }
@@ -61,6 +73,9 @@ func (s *Server) adminTenantAction(w http.ResponseWriter, r *http.Request, sess 
 	}
 	if _, err := s.store.tenant(r.Context(), id); errors.Is(err, errNotFound) {
 		httpx.Error(w, http.StatusNotFound, "no such tenant")
+		return
+	} else if err != nil {
+		httpx.Error(w, http.StatusInternalServerError, "lookup failed")
 		return
 	}
 	var err error
@@ -85,20 +100,30 @@ func (s *Server) adminTenantAction(w http.ResponseWriter, r *http.Request, sess 
 
 func (s *Server) suspend(r *http.Request, id tenant.ID, suspended bool) error {
 	ctx := r.Context()
-	if err := s.store.setSuspended(ctx, id, suspended); err != nil {
-		return err
-	}
-	if err := s.gateway.setDisabled(ctx, id, suspended); err != nil {
-		return fmt.Errorf("gateway key of %s: %w", id, err)
-	}
-	if suspended {
-		if err := s.mgr.stop(ctx, id, "suspended"); err != nil {
-			return fmt.Errorf("stop %s: %w", id, err)
-		}
-	}
 	kind := "resumed"
 	if suspended {
 		kind = "suspended"
+		if err := s.store.setSuspended(ctx, id, true); err != nil {
+			return err
+		}
+		var incomplete []error
+		if err := s.gateway.setDisabled(ctx, id, true); err != nil {
+			incomplete = append(incomplete, fmt.Errorf("disable gateway key of %s: %w", id, err))
+		}
+		if err := s.mgr.stop(ctx, id, "suspended"); err != nil {
+			incomplete = append(incomplete, fmt.Errorf("stop %s: %w", id, err))
+		}
+		if err := errors.Join(incomplete...); err != nil {
+			s.mgr.record(ctx, id, "suspend_incomplete", err.Error())
+			return err
+		}
+	} else {
+		if err := s.gateway.setDisabled(ctx, id, false); err != nil {
+			return fmt.Errorf("enable gateway key of %s: %w", id, err)
+		}
+		if err := s.store.setSuspended(ctx, id, false); err != nil {
+			return err
+		}
 	}
 	s.mgr.record(ctx, id, kind, "")
 	return nil
@@ -112,6 +137,10 @@ func (s *Server) adminDeleteTenant(w http.ResponseWriter, r *http.Request, _ Ses
 	ctx := r.Context()
 	if err := s.store.setSuspended(ctx, id, true); errors.Is(err, errNotFound) {
 		httpx.Error(w, http.StatusNotFound, "no such tenant")
+		return
+	} else if err != nil {
+		s.log.Error("suspend before delete", "tenant", id, "err", err)
+		httpx.Error(w, http.StatusInternalServerError, "could not suspend tenant before deleting")
 		return
 	}
 	steps := []func() error{
@@ -299,7 +328,12 @@ func (s *Server) adminEvents(w http.ResponseWriter, r *http.Request, _ Session) 
 		httpx.Error(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	events, err := s.store.events(r.Context(), since, limit)
+	id, err := queryTenant(r)
+	if err != nil {
+		httpx.Error(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	events, err := s.store.events(r.Context(), id, since, limit)
 	if err != nil {
 		httpx.Error(w, http.StatusInternalServerError, "list failed")
 		return
@@ -322,19 +356,20 @@ func (s *Server) adminEgressAudit(w http.ResponseWriter, r *http.Request, _ Sess
 		httpx.Error(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	lines, err := tail(s.cfg.EgressAudit, limit)
+	id, err := queryTenant(r)
+	if err != nil {
+		httpx.Error(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	lines, err := tail(s.cfg.EgressAudit, limit, func(line []byte) bool {
+		return egressMatches(line, id, since, hasSince)
+	})
 	if err != nil && !errors.Is(err, os.ErrNotExist) {
 		httpx.Error(w, http.StatusInternalServerError, "audit unavailable")
 		return
 	}
 	out := make([]json.RawMessage, 0, len(lines))
 	for i := len(lines) - 1; i >= 0; i-- {
-		if !json.Valid(lines[i]) {
-			continue
-		}
-		if hasSince && !egressAtOrAfter(lines[i], since) {
-			continue
-		}
 		out = append(out, lines[i])
 	}
 	httpx.WriteJSON(w, http.StatusOK, out)
@@ -346,23 +381,41 @@ func querySince(r *http.Request) (time.Time, bool, error) {
 		return time.Time{}, false, nil
 	}
 	seconds, err := strconv.ParseInt(raw, 10, 64)
-	if err != nil || seconds < 0 {
+	if err != nil || seconds < 0 || seconds > math.MaxInt64/1000 {
 		return time.Time{}, false, fmt.Errorf("since must be unix seconds")
 	}
 	return time.Unix(seconds, 0).UTC(), true, nil
 }
 
-func egressAtOrAfter(line []byte, since time.Time) bool {
-	var stamp struct {
-		TS time.Time `json:"ts"`
+func queryTenant(r *http.Request) (tenant.ID, error) {
+	if raw := r.URL.Query().Get("tenant"); raw != "" {
+		return tenant.Parse(raw)
 	}
-	if err := json.Unmarshal(line, &stamp); err != nil || stamp.TS.IsZero() {
-		return false
-	}
-	return !stamp.TS.Before(since)
+	return "", nil
 }
 
-func tail(path string, n int) ([][]byte, error) {
+func egressMatches(line []byte, id tenant.ID, since time.Time, hasSince bool) bool {
+	if id == "" && !hasSince {
+		return json.Valid(line)
+	}
+	var entry struct {
+		TS     time.Time       `json:"ts"`
+		Tenant json.RawMessage `json:"tenant"`
+	}
+	if err := json.Unmarshal(line, &entry); err != nil {
+		return false
+	}
+	if hasSince && (entry.TS.IsZero() || entry.TS.Before(since)) {
+		return false
+	}
+	if id == "" {
+		return true
+	}
+	var actual tenant.ID
+	return json.Unmarshal(entry.Tenant, &actual) == nil && actual == id
+}
+
+func tail(path string, n int, matches func([]byte) bool) ([][]byte, error) {
 	f, err := os.Open(path)
 	if err != nil {
 		return nil, err
@@ -377,13 +430,16 @@ func tail(path string, n int) ([][]byte, error) {
 	if _, err := f.Seek(start, io.SeekStart); err != nil {
 		return nil, err
 	}
-	sc := bufio.NewScanner(f)
+	sc := bufio.NewScanner(io.LimitReader(f, info.Size()-start))
 	sc.Buffer(make([]byte, 64<<10), 1<<20)
 	var lines [][]byte
 	first := start > 0
 	for sc.Scan() {
 		if first {
 			first = false
+			continue
+		}
+		if !matches(sc.Bytes()) {
 			continue
 		}
 		lines = append(lines, bytes.Clone(sc.Bytes()))

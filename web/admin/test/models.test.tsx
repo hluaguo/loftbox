@@ -1,5 +1,6 @@
 import { fireEvent, render, screen, waitFor, within } from "@solidjs/testing-library"
 import { beforeEach, expect, test } from "vitest"
+import { createAgent } from "@ui-sdk/solid/agent"
 import { App } from "../src/app.tsx"
 import {
   createServer,
@@ -68,6 +69,128 @@ function freshState(): State {
     keys: [gatewayKey()],
   }
 }
+
+const bridge = createAgent()
+
+async function choose(label: string, option: string) {
+  screen.getByRole("combobox", { name: label }).click()
+  const target = await screen.findByRole("option", { name: option })
+  target.click()
+  await waitFor(() => expect(screen.queryByRole("option", { name: option })).toBeNull())
+}
+
+async function enterAmount(scope: HTMLElement, label: string, value: string) {
+  const input = await within(scope).findByRole("textbox", { name: label })
+  fireEvent.input(input, { target: { value } })
+  await waitFor(() => expect((input as HTMLInputElement).value).toBe(value))
+  fireEvent.keyDown(input, { key: "Enter" })
+}
+
+test("new-tenant limits and global period can be edited without any catalog models", async () => {
+  const state = freshState()
+  state.models = []
+  state.defaults.models = []
+  const server = modelsServer(state)
+  render(() => <App api={server.api} />)
+  const defaults = await screen.findByRole("region", { name: "Defaults" })
+  expect(bridge.snapshot().filter((entry) => !entry.offPage).map((entry) => entry.label)).toContain("Default hourly limit, Off")
+  within(defaults).getByRole("button", { name: "Default hourly limit, Off" }).click()
+  await within(defaults).findByRole("textbox", { name: "Default hourly limit" })
+  const result = await bridge.act({ steps: [{ ref: "Default hourly limit", action: "setValue", args: ["2.5"] }, { ref: "Save Default hourly limit", action: "press" }] })
+  expect(result.ok, result.error?.message).toBe(true)
+  await waitFor(() => expect(state.defaults.hourlyLimitUsd).toBe(2.5))
+
+  within(defaults).getByRole("button", { name: "Default requests per minute, 60" }).click()
+  await enterAmount(defaults, "Default requests per minute", "1.5")
+  expect(await within(defaults).findByText("Enter a whole number of at least 1.")).toBeTruthy()
+  expect(state.defaults.rpm).toBe(60)
+  await enterAmount(defaults, "Default requests per minute", "120")
+  await waitFor(() => expect(state.defaults.rpm).toBe(120))
+
+  await choose("Budget reset period", "Weekly")
+  expect(state.defaults.budgetReset).toBe("monthly")
+  within(defaults).getByRole("button", { name: "Save reset period" }).click()
+  await waitFor(() => expect(state.defaults.budgetReset).toBe("weekly"))
+  expect(state.defaults).toMatchObject({ budgetUsd: 10, hourlyLimitUsd: 2.5, rpm: 120, models: [] })
+  expect(state.keys[0]).toMatchObject({ budgetUsd: 10, hourlyLimitUsd: 0, rpm: 60 })
+
+  const table = await screen.findByRole("table", { name: "Tenant budgets" })
+  within(table).getByRole("button", { name: "Budget for acme, $10" }).click()
+  await enterAmount(table, "Budget for acme", "40")
+  await waitFor(() => expect(state.keys[0]?.budgetUsd).toBe(40))
+  expect(state.defaults.budgetUsd).toBe(10)
+  within(table).getByRole("button", { name: "Hourly limit for acme, Off" }).click()
+  await enterAmount(table, "Hourly limit for acme", "1.25")
+  await waitFor(() => expect(state.keys[0]?.hourlyLimitUsd).toBe(1.25))
+  within(table).getByRole("button", { name: "Requests per minute for acme, 60" }).click()
+  await enterAmount(table, "Requests per minute for acme", "30")
+  await waitFor(() => expect(state.keys[0]?.rpm).toBe(30))
+  expect(state.keys[0]?.spentUsd).toBe(3.1)
+})
+
+test("tier thresholds can be edited, added and removed without changing other rates", async () => {
+  const state = freshState()
+  const base = { input: 3, output: 15, cacheRead: 0.3, cacheWrite: 3.75 }
+  const first = { inputTokensAbove: 100_000, input: 4, output: 20, cacheRead: 0.4, cacheWrite: 5 }
+  const second = { inputTokensAbove: 200_000, input: 5, output: 25, cacheRead: 0.5, cacheWrite: 6 }
+  state.models = [gatewayModel({ cost: { ...base, tiers: [first, second] } })]
+  const server = modelsServer(state)
+  render(() => <App api={server.api} />)
+  await screen.findByRole("table", { name: "Models" })
+  screen.getByRole("button", { name: "Open claude-sonnet-4" }).click()
+  const sheet = await screen.findByRole("dialog", { name: "claude-sonnet-4" })
+  const threshold = "Prompt token threshold above 100,000"
+  within(sheet).getByRole("button", { name: `${threshold}, 100,000` }).click()
+  await enterAmount(sheet, threshold, "200000")
+  expect(await within(sheet).findByText("Couldn't save the threshold. Use a distinct token count.")).toBeTruthy()
+  expect(state.models[0]?.cost?.tiers).toEqual([first, second])
+  within(sheet).getByRole("button", { name: `${threshold}, 100,000` }).click()
+  await enterAmount(sheet, threshold, "250000")
+  await waitFor(() => expect(state.models[0]?.cost).toEqual({ ...base, tiers: [second, { ...first, inputTokensAbove: 250_000 }] }))
+
+  within(sheet).getByRole("button", { name: "Add tier" }).click()
+  const save = await within(sheet).findByRole("button", { name: "Save tier" }) as HTMLButtonElement
+  for (const [label, value] of [["Tier threshold", "50000"], ["Tier input rate", "3.5"], ["Tier output rate", "17"], ["Tier cache read rate", "0.35"]]) {
+    fireEvent.input(within(sheet).getByRole("textbox", { name: label }), { target: { value } })
+  }
+  expect(save.disabled).toBe(true)
+  fireEvent.input(within(sheet).getByRole("textbox", { name: "Tier cache write rate" }), { target: { value: "4.2" } })
+  await waitFor(() => expect(save.disabled).toBe(false))
+  save.click()
+  await waitFor(() => expect(state.models[0]?.cost?.tiers?.map((tier) => tier.inputTokensAbove)).toEqual([50_000, 200_000, 250_000]))
+  expect(state.models[0]?.cost?.tiers?.[0]).toEqual({ inputTokensAbove: 50_000, input: 3.5, output: 17, cacheRead: 0.35, cacheWrite: 4.2 })
+  const removeTier = await within(sheet).findByRole("button", { name: "Remove tier above 50,000 prompt tokens" })
+  removeTier.click()
+  expect(await within(sheet).findByText("Remove the tier above 50,000 prompt tokens?")).toBeTruthy()
+  within(sheet).getByRole("button", { name: "Remove" }).click()
+  await waitFor(() => expect(state.models[0]?.cost).toEqual({ ...base, tiers: [second, { ...first, inputTokensAbove: 250_000 }] }))
+})
+
+test("a tier rate draft stays with its threshold when another tier is reordered", async () => {
+  const state = freshState()
+  const base = { input: 3, output: 15, cacheRead: 0.3, cacheWrite: 3.75 }
+  const first = { inputTokensAbove: 100_000, input: 4, output: 20, cacheRead: 0.4, cacheWrite: 5 }
+  const second = { inputTokensAbove: 200_000, input: 5, output: 25, cacheRead: 0.5, cacheWrite: 6 }
+  state.models = [gatewayModel({ cost: { ...base, tiers: [first, second] } })]
+  const server = modelsServer(state)
+  render(() => <App api={server.api} />)
+  await screen.findByRole("table", { name: "Models" })
+  screen.getByRole("button", { name: "Open claude-sonnet-4" }).click()
+  const sheet = await screen.findByRole("dialog", { name: "claude-sonnet-4" })
+  const label = "Above 200,000 prompt tokens output rate"
+  within(sheet).getByRole("button", { name: `${label}, $25` }).click()
+  const draft = await within(sheet).findByRole("textbox", { name: label })
+  fireEvent.input(draft, { target: { value: "30" } })
+  await waitFor(() => expect((draft as HTMLInputElement).value).toBe("30"))
+  const threshold = "Prompt token threshold above 100,000"
+  within(sheet).getByRole("button", { name: `${threshold}, 100,000` }).click()
+  await enterAmount(sheet, threshold, "250000")
+  await within(sheet).findByRole("button", { name: "Remove tier above 250,000 prompt tokens" })
+  const moved = await within(sheet).findByRole("textbox", { name: label }) as HTMLInputElement
+  expect(moved.value).toBe("30")
+  fireEvent.keyDown(moved, { key: "Enter" })
+  await waitFor(() => expect(state.models[0]?.cost?.tiers).toEqual([{ ...second, output: 30 }, { ...first, inputTokensAbove: 250_000 }]))
+})
 
 test("models render with prices and an inline edit saves", async () => {
   const state = freshState()

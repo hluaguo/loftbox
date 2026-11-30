@@ -8,6 +8,7 @@ export function InlineAmount(props: {
   value: number | null
   unset?: string
   min?: number
+  integer?: boolean
   format: (value: number) => string
   onSave: (value: number) => Promise<void>
   errorLabel: string
@@ -18,23 +19,31 @@ export function InlineAmount(props: {
   const [text, setText] = createSignal("")
   const [pending, setPending] = createSignal(false)
   const [failed, setFailed] = createSignal(false)
+  const [validation, setValidation] = createSignal<string | null>(null)
+  let returnFocus = false
 
   const shown = () => (props.value === null ? (props.unset ?? "Not set") : props.format(props.value))
 
   const begin = () => {
     setText(props.value === null ? "" : String(props.value))
     setFailed(false)
+    setValidation(null)
     setEditing(true)
   }
 
-  const stop = () => setEditing(false)
+  const stop = () => {
+    returnFocus = true
+    setValidation(null)
+    setEditing(false)
+  }
 
   const commit = async () => {
     if (pending()) return
     const raw = text().trim()
     const parsed = Number(raw)
-    if (raw === "" || !Number.isFinite(parsed) || parsed < (props.min ?? 0)) {
-      stop()
+    const minimum = props.min ?? 0
+    if (raw === "" || !Number.isFinite(parsed) || parsed < minimum || (props.integer && !Number.isSafeInteger(parsed))) {
+      setValidation(`Enter ${props.integer ? "a whole number" : "a number"} of at least ${minimum}.`)
       return
     }
     if (parsed === props.value) {
@@ -66,6 +75,12 @@ export function InlineAmount(props: {
             disabled={pending()}
             class={cls("-mx-1.5 px-1.5 tabular-nums", props.align === "end" && "justify-end")}
             onClick={begin}
+            ref={(element) => {
+              if (returnFocus) {
+                returnFocus = false
+                element.focus()
+              }
+            }}
           >
             <Show when={props.value !== null} fallback={<span class="text-ink-subtle">{shown()}</span>}>
               <span class="text-ink">{shown()}</span>
@@ -76,16 +91,18 @@ export function InlineAmount(props: {
         <Input
           aria-label={props.label}
           disabled={pending()}
-          inputmode="decimal"
+          inputmode={props.integer ? "numeric" : "decimal"}
+          aria-invalid={validation() !== null ? "true" : undefined}
           value={text()}
-          onValueChange={(value) => setText(value)}
+          onValueChange={(value) => { setText(value); setValidation(null) }}
           onKeyDown={(event) => {
-            if (event.key === "Enter") {
+            if (event.key === "Enter" && !event.isComposing) {
               event.preventDefault()
               void commit()
             }
-            if (event.key === "Escape") {
+            if (event.key === "Escape" && !pending()) {
               event.preventDefault()
+              event.stopPropagation()
               stop()
             }
           }}
@@ -98,6 +115,11 @@ export function InlineAmount(props: {
             props.align === "end" && "text-end",
           )}
         />
+        <span class="flex items-center gap-1">
+          <Button size="xs" variant="secondary" aria-label={`Save ${props.label}`} disabled={pending()} onClick={() => void commit()}>Save</Button>
+          <Button size="xs" variant="ghost" aria-label={`Cancel ${props.label}`} disabled={pending()} onClick={stop}>Cancel</Button>
+        </span>
+        <Show when={validation()}>{(message) => <span role="alert" class="text-xs text-danger">{message()}</span>}</Show>
       </Show>
       <Show when={failed()}>
         <span role="alert" class="text-xs text-danger">
@@ -120,6 +142,7 @@ export function InlineText(props: {
   const [text, setText] = createSignal("")
   const [pending, setPending] = createSignal(false)
   const [failed, setFailed] = createSignal(false)
+  let returnFocus = false
 
   const begin = () => {
     setText(props.value)
@@ -127,7 +150,10 @@ export function InlineText(props: {
     setEditing(true)
   }
 
-  const stop = () => setEditing(false)
+  const stop = () => {
+    returnFocus = true
+    setEditing(false)
+  }
 
   const commit = async () => {
     if (pending()) return
@@ -161,6 +187,12 @@ export function InlineText(props: {
             disabled={pending()}
             class="-mx-1.5 justify-start px-1.5"
             onClick={begin}
+            ref={(element) => {
+              if (returnFocus) {
+                returnFocus = false
+                element.focus()
+              }
+            }}
           >
             <Show when={props.value !== ""} fallback={<span class="text-ink-subtle">{props.placeholder}</span>}>
               <span class="truncate text-ink">{props.value}</span>
@@ -175,12 +207,13 @@ export function InlineText(props: {
           maxlength={props.maxLength}
           onValueChange={(value) => setText(value)}
           onKeyDown={(event) => {
-            if (event.key === "Enter") {
+            if (event.key === "Enter" && !event.isComposing) {
               event.preventDefault()
               void commit()
             }
-            if (event.key === "Escape") {
+            if (event.key === "Escape" && !pending()) {
               event.preventDefault()
+              event.stopPropagation()
               stop()
             }
           }}
@@ -190,6 +223,10 @@ export function InlineText(props: {
           }}
           class="h-6 w-40 rounded-lg border border-line-strong bg-surface px-1.5 text-[13px] text-ink"
         />
+        <span class="flex items-center gap-1">
+          <Button size="xs" variant="secondary" aria-label={`Save ${props.label}`} disabled={pending()} onClick={() => void commit()}>Save</Button>
+          <Button size="xs" variant="ghost" aria-label={`Cancel ${props.label}`} disabled={pending()} onClick={stop}>Cancel</Button>
+        </span>
       </Show>
       <Show when={failed()}>
         <span role="alert" class="text-xs text-danger">

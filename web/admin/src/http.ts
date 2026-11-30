@@ -21,9 +21,10 @@ export type TenantRow = {
   created: string
   lastSeen: string
   vm: VmView
-  spentUsd: number
-  budgetUsd: number
+  spentUsd: number | null
+  budgetUsd: number | null
   keyActive: boolean
+  keyStatus: "active" | "disabled" | "missing" | "unavailable"
 }
 
 export type SignInMode = "gateway" | "user"
@@ -176,10 +177,11 @@ function encoded(value: string): string {
   return encodeURIComponent(value)
 }
 
-function activityQuery(since?: number, limit?: number): string {
+function activityQuery(since?: number, limit?: number, tenant?: string): string {
   const query = new URLSearchParams()
   if (since !== undefined) query.set("since", String(since))
   if (limit !== undefined) query.set("limit", String(limit))
+  if (tenant) query.set("tenant", tenant)
   return query.size === 0 ? "" : `?${query}`
 }
 
@@ -243,11 +245,11 @@ export function createAdminApi(options?: ApiOptions) {
         { method: "PUT", body: JSON.stringify(policy) },
         options,
       ),
-    requests: (since?: number, limit?: number) =>
-      requestJson<GatewayRequest[]>(`/api/admin/gateway/requests${activityQuery(since, limit)}`, {}, options),
-    egressAudit: (since?: number, limit?: number) =>
-      requestJson<EgressAuditLine[]>(`/api/admin/egress-audit${activityQuery(since, limit)}`, {}, options),
-    events: (since?: number, limit?: number) => requestJson<VmEvent[]>(`/api/admin/events${activityQuery(since, limit)}`, {}, options),
+    requests: (since?: number, limit?: number, tenant?: string) =>
+      requestJson<GatewayRequest[]>(`/api/admin/gateway/requests${activityQuery(since, limit, tenant)}`, {}, options),
+    egressAudit: (since?: number, limit?: number, tenant?: string) =>
+      requestJson<EgressAuditLine[]>(`/api/admin/egress-audit${activityQuery(since, limit, tenant)}`, {}, options),
+    events: (since?: number, limit?: number, tenant?: string) => requestJson<VmEvent[]>(`/api/admin/events${activityQuery(since, limit, tenant)}`, {}, options),
     deletePrice: async (model: string) => {
       await request(`/api/admin/gateway/prices/${encoded(model)}`, { method: "DELETE" }, options)
     },
