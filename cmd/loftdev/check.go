@@ -64,7 +64,7 @@ func runCheck(ctx context.Context, e *env, args []string) error {
 		if err := e.run(ctx, filepath.Join(e.root, "lint"), "go", "test", "-p", "1", "./..."); err != nil {
 			return err
 		}
-		return pnpm(ctx, e, oxlintDir, "test")
+		return mode.suite(e, oxlintDir, oxlintTestInputs, func() error { return pnpm(ctx, e, oxlintDir, "test") })
 	}); err != nil {
 		return err
 	}
@@ -75,7 +75,10 @@ func runCheck(ctx context.Context, e *env, args []string) error {
 	}
 	for _, pkg := range jsPackages(e) {
 		if err := e.timed("test "+pkg, func() error {
-			return pnpm(ctx, e, pkg, "test")
+			if !strings.HasPrefix(pkg, "web/") {
+				return appTest(ctx, e, pkg)
+			}
+			return mode.suite(e, pkg, webTestInputs, func() error { return appTest(ctx, e, pkg) })
 		}); err != nil {
 			return err
 		}
@@ -118,6 +121,13 @@ func parseCheckMode(args []string) (checkMode, error) {
 	return mode, nil
 }
 
+func (m checkMode) suite(e *env, name string, inputs []string, f func() error) error {
+	if !m.fast {
+		return f()
+	}
+	return e.unlessPassed(name, inputs, f)
+}
+
 func (m checkMode) buildNixVet(e *env) bool {
 	return m.fast && !m.local && nixOnPath(e)
 }
@@ -126,6 +136,7 @@ func (m checkMode) skips(buildVet bool) []string {
 	var lines []string
 	if m.fast {
 		lines = append(lines,
+			"unchanged suites: fast check does not repeat a web app suite or the oxlint self-tests when their inputs match the last pass",
 			"headless Playwright: fast check does not build the browser fixtures or run the browser suite",
 			"pi-ai pin: fast check does not compare gateway/prices.json with agent/pnpm-lock.yaml",
 			"gateway end to end: fast check does not start the stub gateway or run the DeepSeek-compatible fixture smoke",

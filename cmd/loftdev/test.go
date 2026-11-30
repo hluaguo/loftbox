@@ -12,9 +12,11 @@ var appTestDirs = map[string]string{
 	"portal":        "web/portal",
 	"admin":         "web/admin",
 	"workspace":     "web/workspace",
+	"desktop":       "web/desktop",
 	"web/portal":    "web/portal",
 	"web/admin":     "web/admin",
 	"web/workspace": "web/workspace",
+	"web/desktop":   "web/desktop",
 }
 
 func appTestDir(e *env, name string) (string, bool) {
@@ -52,7 +54,7 @@ func runTest(ctx context.Context, e *env, args []string) error {
 	for _, arg := range args {
 		if dir, ok := appTestDir(e, arg); ok {
 			if err := e.timed("test "+dir, func() error {
-				return pnpm(ctx, e, dir, "test")
+				return appTest(ctx, e, dir)
 			}); err != nil {
 				return err
 			}

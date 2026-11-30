@@ -38,14 +38,14 @@ func runLint(ctx context.Context, e *env, args []string) error {
 		}
 		for _, pkg := range jsPackages(e) {
 			if err := e.timed("typecheck "+pkg, func() error {
-				return pnpm(ctx, e, pkg, "typecheck")
+				return typecheck(ctx, e, pkg)
 			}); err != nil {
 				return err
 			}
 		}
 		if _, err := os.Stat(filepath.Join(e.root, browserDir, "package.json")); err == nil {
 			if err := e.timed("typecheck "+browserDir, func() error {
-				return pnpm(ctx, e, browserDir, "typecheck")
+				return typecheck(ctx, e, browserDir)
 			}); err != nil {
 				return err
 			}
@@ -118,9 +118,29 @@ func (e *env) ensureInstall(pkg string, install func(string) error) error {
 	return nil
 }
 
-func pnpm(ctx context.Context, e *env, pkg string, script string) error {
+func pnpm(ctx context.Context, e *env, pkg string, script string, args ...string) error {
 	if err := pnpmInstalled(ctx, e, pkg); err != nil {
 		return err
 	}
-	return e.run(ctx, filepath.Join(e.root, pkg), "pnpm", "run", script)
+	return e.run(ctx, filepath.Join(e.root, pkg), "pnpm", append([]string{"run", script}, args...)...)
+}
+
+func typecheck(ctx context.Context, e *env, pkg string) error {
+	return pnpm(ctx, e, pkg, "typecheck", "--incremental", "--tsBuildInfoFile", e.buildInfo(pkg))
+}
+
+func (e *env) buildInfo(pkg string) string {
+	return e.lab("tsc", strings.ReplaceAll(pkg, "/", "-")+".tsbuildinfo")
+}
+
+func appTest(ctx context.Context, e *env, pkg string) error {
+	if err := pnpmInstalled(ctx, e, pkg); err != nil {
+		return err
+	}
+	c := e.cmd(ctx, filepath.Join(e.root, pkg), "pnpm", "run", "test")
+	c.Env = workerEnv(os.Environ(), vitestWorkers, hostMemory())
+	if err := c.Run(); err != nil {
+		return fmt.Errorf("pnpm run test in %s: %w", pkg, err)
+	}
+	return nil
 }

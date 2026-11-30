@@ -13,7 +13,7 @@
 | `smoke deepseek [--stub]` | gateway, pi-ai, ACP approval and file write, persisted session replay, follow-up and usage reconciliation; five small, billed DeepSeek Flash requests from `.dev.env`, or the same chain on a local fixture with `--stub`; legacy `smoke [--stub]` aliases this command |
 | `smoke oidc` | local signed OIDC discovery and sign-in round trips for all four presets, no external client secrets |
 | `smoke agents [--list-models] [--claude-model id] [--codex-model id]` | opt-in build and actual stdio ACP launch of the pinned Claude Code and Codex profiles, sign-in readiness and text-only fixture prompts (Codex defaults to GPT-6.2 Sol); `--list-models` lists matching priced ids without building the agents; no provider accounts or paid requests |
-| `test <go package\|app>...` | run `go test -p 1` for a Go package, or `pnpm test` for `agent`, `portal`, `admin` or `workspace`; each target prints its own timing |
+| `test <go package\|app>...` | run `go test -p 1` for a Go package, or `pnpm test` for `agent`, `portal`, `admin`, `workspace` or `desktop`; each target prints its own timing |
 | `e2e [Playwright options]` | build the four web apps and local fixture binaries, then run headless Playwright; filter with `--project=portal\|admin\|workspace\|desktop`, `--grep` or a test filename |
 | `gen prices -from <pi-ai dir> [-check]` | regenerate `gateway/prices.json`, or verify it matches the pinned pi-ai |
 | `stub-provider [-listen address] [-text-only]` | serve the local model fixture; text-only mode never requests tools |
@@ -39,12 +39,16 @@ Operator commands are documented in [deploy.md](deploy.md). Set `LOFTBOX_NIX` to
 - Model smoke runs use private temporary directories outside the checkout, normally under the user's `loftdev` cache. The gateway and stubs run in-process on ephemeral loopback ports, with a fresh database and virtual key per run. Their client homes, databases, credentials and listeners are cleaned up on completion; no running dev VM is touched.
 - `loftdev lint`, `check`, `test`, `e2e` and `web` run `pnpm install --frozen-lockfile` once per workspace they use. The install roots are `agent/`, `lint/oxlint/`, `web/` and the independent `web/e2e/` test workspace.
 - `LOFTBOX_CHROMIUM` selects the Chromium executable (path or command). Outside the dev shell, `loftdev e2e` looks for an installed Chromium or Google Chrome, falling back to Playwright's installed Chromium.
-- `loftdev lint` runs `loftbox-vet` with `GOMEMLIMIT=2GiB` and batches of 4 packages; set `LOFTDEV_VET_MEMLIMIT` (for example `512MiB`, or `off`) and `LOFTDEV_VET_BATCH` to change them. The limit is soft: see the memory section in [devex.md](devex.md).
+- `loftdev lint` runs `loftbox-vet` with `GOMEMLIMIT=2GiB` and batches of 64 packages; set `LOFTDEV_VET_MEMLIMIT` (for example `512MiB`, or `off`) and `LOFTDEV_VET_BATCH` to change them. The limit is soft: see the memory section in [devex.md](devex.md).
+- Typechecks run `tsc --incremental` with their build info in `.lab/tsc/`, so an unchanged package costs about 1.1 s instead of 3–5 s. Delete the directory to start over.
+- `check --fast` records the input fingerprint of each passing web app suite and of the oxlint self-tests in `.lab/passed/`, and skips the suite while that fingerprint holds. Inputs are all of `web/` plus `gateway/prices.json`, or `lint/oxlint/`, and the Node binary. A failure or an edit during the run records nothing. `loftdev test` and `check` without `--fast` always run.
+- `VITEST_MAX_WORKERS` and `LOFTDEV_E2E_WORKERS` set the Vitest and Playwright worker counts. `loftdev` defaults them to 4 and 2, or 2 and 1 when less than 4 GiB is available. `loftdev e2e --workers=N` also works.
+- The dev shell unsets Nix's per-shell `TMPDIR`: `nix develop -c` never removes that directory, and `/tmp` is RAM on most distributions.
 - `loftdev help`, `loftdev --help` and `loftdev help <command>` exit 0; `loftdev <command> --help` prints that command's purpose.
 
 ## Targeted tests
 
-`loftdev test` takes one or more targets. A Go target accepts a package path with or without `./` or `loftbox/`, so `gateway`, `./gateway` and `loftbox/gateway` are the same package. An app target is `agent`, `portal`, `admin` or `workspace` (or its `web/` path). Every target runs alone with `go test -p 1` or `pnpm test`, and prints `== <target>` plus its duration and a total.
+`loftdev test` takes one or more targets. A Go target accepts a package path with or without `./` or `loftbox/`, so `gateway`, `./gateway` and `loftbox/gateway` are the same package. An app target is `agent`, `portal`, `admin`, `workspace` or `desktop` (or its `web/` path). Every target runs alone with `go test -p 1` or `pnpm test`, and prints `== <target>` plus its duration and a total.
 
 ```bash
 loftdev test ./gateway internal/shared/addr

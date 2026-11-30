@@ -38,7 +38,7 @@ func TestFastSkipsNameEverySkippedStep(t *testing.T) {
 	for _, nix := range []bool{false, true} {
 		mode := checkMode{fast: true}
 		got := strings.Join(mode.skips(nix), "\n")
-		for _, step := range []string{"headless Playwright", "pi-ai pin", "gateway end to end", "fixture smoke", "nix checks"} {
+		for _, step := range []string{"unchanged suites", "headless Playwright", "pi-ai pin", "gateway end to end", "fixture smoke", "nix checks"} {
 			if !strings.Contains(got, step) {
 				t.Fatalf("fast mode with nix=%v is missing %s: %q", nix, step, got)
 			}
