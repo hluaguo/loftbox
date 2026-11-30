@@ -1,6 +1,7 @@
-import { mkdtemp } from "node:fs/promises";
+import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
+import { after } from "node:test";
 
 import { createModels, fauxProvider } from "@earendil-works/pi-ai";
 
@@ -15,8 +16,14 @@ export const modelList: GatewayModel[] = [
   { id: "m1", name: "Loft M1", api: "openai-completions", baseUrl: "http://gateway.internal/v1", contextWindow: 1000, maxTokens: 100, cost: { input: 1, output: 2, cacheRead: 0.1, cacheWrite: 1 } },
 ];
 
+const tempDirs: string[] = [];
+
+after(() => Promise.all(tempDirs.map((dir) => rm(dir, { recursive: true, force: true }))));
+
 export async function tempDir(prefix: string): Promise<string> {
-  return mkdtemp(path.join(tmpdir(), prefix));
+  const dir = await mkdtemp(path.join(tmpdir(), prefix));
+  tempDirs.push(dir);
+  return dir;
 }
 
 export async function harness(opts: { maxSteps?: number; compactAt?: number; keepRecent?: number; contextWindow?: number; retryBaseMs?: number } = {}) {
