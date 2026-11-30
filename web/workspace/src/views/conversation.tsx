@@ -220,7 +220,7 @@ export function UserMessage(props: { item: Extract<TimelineItem, { kind: "user" 
   const long = () => body().split("\n").length > LONG_LINES || body().length > LONG_CHARS
   const clamped = () => long() && !expanded()
   return (
-    <div class="ui-enter ms-auto flex max-w-[80%] flex-col items-end gap-1.5">
+    <div class="ms-auto flex max-w-[80%] flex-col items-end gap-1.5">
       <Show when={props.item.attachments.length > 0}>
         <ul aria-label="Attached files" class="flex flex-wrap justify-end gap-1.5">
           <For each={props.item.attachments}>{(path) => <FileChip path={path} />}</For>
@@ -355,6 +355,17 @@ export function PermissionCard(props: {
 }) {
   const [collapsed, setCollapsed] = createSignal(false)
   let reopening = false
+  const [compact, setCompact] = createSignal(false)
+  let observer: ResizeObserver | undefined
+  useSubscription(() => () => observer?.disconnect())
+  const observeCard = (element: HTMLElement) => {
+    observer?.disconnect()
+    observer = new ResizeObserver(([entry]) => {
+      const width = entry?.contentRect.width ?? 0
+      if (width > 0) setCompact(width < 420)
+    })
+    observer.observe(element)
+  }
   const answered = () => props.item.options.find((o) => o.optionId === props.item.answer)
   const settled = () => Boolean(answered()) || props.item.closed !== null
   const allowed = () => (answered() ? Boolean(answered()?.kind.startsWith("allow")) : props.item.closed === "allowed")
@@ -381,7 +392,7 @@ export function PermissionCard(props: {
     const path = props.item.toolCall.locations?.[0]?.path
     return path === diff()?.path ? undefined : path
   }
-  const overflowOptions = () => props.item.options.length > INLINE_OPTIONS
+  const overflowOptions = () => props.item.options.length > INLINE_OPTIONS || (compact() && props.item.options.length > 2)
   const inlineOptions = (): readonly PermissionOption[] => {
     if (!overflowOptions()) return props.item.options
     return [firstOption(props.item.options, ["allow_once", "allow_always"]), firstOption(props.item.options, ["reject_once", "reject_always"])].filter(
@@ -428,8 +439,9 @@ export function PermissionCard(props: {
           </div>
         }
       >
-        <section aria-label="Approval needed" class="ui-hairline-beam ui-enter flex flex-col gap-3 rounded-2xl border border-edge bg-raised p-4 shadow-card">
+        <section ref={observeCard} aria-label="Approval needed" class="ui-enter flex flex-col gap-3 rounded-2xl border border-edge border-t-accent bg-raised p-4 shadow-card">
           <div class="flex min-w-0 flex-col gap-1">
+            <span class="text-xs font-medium text-accent-ink">Waiting for your approval</span>
             <span class="text-sm font-medium text-ink">
               {props.agent} would like to {headlineAction()}
             </span>
@@ -565,7 +577,7 @@ function Turn(props: {
       .some((block) => block.kind === "item" && block.item.kind === "agent" && block.item.text.trim().length > 0)
   const canContinue = () => props.onContinue !== undefined && props.blocks.some((block) => block.kind === "work")
   return (
-    <div class="group/turn ui-enter flex min-w-0 flex-col gap-3" data-turn-prose="true">
+    <div class={cls("group/turn flex min-w-0 flex-col gap-3", props.live && "ui-enter")} data-turn-prose="true">
       <For each={props.blocks} keyed={(block) => block.key}>
         {(block, index) => (
           <Switch>
@@ -726,7 +738,7 @@ function PlanPill(props: { entries: readonly PlanEntry[]; expired: boolean }) {
                   </Match>
                   <Match when={entry.status === "in_progress"}>
                     <span class="grid size-3.5 place-items-center">
-                      <span class={cls("size-2 rounded-full bg-accent", !props.expired && "animate-pulse motion-reduce:animate-none")} />
+                      <span class="size-2 rounded-full bg-accent" />
                     </span>
                   </Match>
                 </Switch>
@@ -940,15 +952,6 @@ export function Composer(props: {
   }
   const model = () => props.config.find((o) => o.category === "model" && o.type === "select")
   const mode = () => props.config.find((o) => o.category === "mode" && o.type === "select")
-  const cycleMode = (): { readonly id: string; readonly value: string } | null => {
-    const option = mode()
-    if (!option) return null
-    const choices = selectChoices(option)
-    if (choices.length === 0) return null
-    const at = choices.findIndex((choice) => choice.value === currentValue(option))
-    const next = choices[(at + 1) % choices.length]
-    return next === undefined ? null : { id: option.id, value: next.value }
-  }
   return (
     <FileInput aria-label="Attach files" multiple value={selectedFiles()} onValueChange={(picked, details) => {
       setSelectedFiles(picked)
@@ -956,11 +959,11 @@ export function Composer(props: {
     }}>
       <FileInputDropzone
         pasteTarget={() => textarea()}
-        class="group/drop relative block rounded-2xl border border-edge bg-raised shadow-card transition-colors focus-within:border-edge-focus data-dragging:border-accent data-dragging:bg-accent-soft motion-reduce:transition-none"
+        class="group/drop @container/composer relative block rounded-2xl border border-edge bg-raised shadow-card transition-colors focus-within:border-edge-focus data-dragging:border-accent data-dragging:bg-accent-soft motion-reduce:transition-none"
       >
         <span
           aria-hidden="true"
-          class="ui-hairline-beam pointer-events-none invisible absolute inset-0 rounded-2xl group-data-dragging/drop:visible"
+          class="ui-drag-beam pointer-events-none invisible absolute inset-0 rounded-2xl group-data-dragging/drop:visible"
         />
         <Show when={skill()}>
           {(command) => (
@@ -1018,13 +1021,6 @@ export function Composer(props: {
           value={props.draft.text}
           onValueChange={(value) => changeDraft(keepQuotes({ text: value, attachments: currentDraft().attachments }))}
           onKeyDown={(event: KeyboardEvent) => {
-            if (event.key === "Tab" && event.shiftKey) {
-              const next = cycleMode()
-              if (!next) return
-              event.preventDefault()
-              props.onConfigure(next.id, next.value)
-              return
-            }
             if (event.key === "Enter" && !event.shiftKey && !event.isComposing && !softKeyboard()) {
               event.preventDefault()
               send()
@@ -1032,17 +1028,17 @@ export function Composer(props: {
           }}
           class="block max-h-60 min-h-12 w-full resize-none bg-transparent px-4 pt-4 pb-1 text-sm/6 text-ink caret-accent outline-none placeholder:text-ink-subtle"
         />
-        <div data-composer="toolbar" class="flex min-w-0 flex-nowrap items-center gap-0.5 px-2 pb-2">
+        <div data-composer="toolbar" class="flex min-w-0 flex-wrap items-center gap-1 px-2 pb-2">
           <FileInputTrigger
             aria-label="Attach files"
-            class="ui-button-frame ui-btn-ghost inline-flex size-7 items-center justify-center rounded-lg select-none"
+            class="ui-button-frame ui-btn-ghost inline-flex size-7 shrink-0 items-center justify-center rounded-lg select-none"
           >
             <Icon name="plus" />
           </FileInputTrigger>
-          <ToolsMenu commands={props.commands} apps={props.apps} onSkill={useSkill} onApp={useApp} />
+          <ToolsMenu showLabel={props.config.length === 0 && !props.running} commands={props.commands} apps={props.apps} onSkill={useSkill} onApp={useApp} />
           <Show when={mode()}>
             {(option) => (
-              <div data-composer="mode" class="flex min-w-0 max-w-36 shrink [&>button]:min-w-0 [&>button>span:first-child]:truncate">
+              <div data-composer="mode" class="flex min-w-0 max-w-36 shrink-0 [&>button]:min-w-0 [&>button>span:first-child]:truncate">
                 <ChoiceSelect
                   label={option().name}
                   items={selectChoices(option())}
@@ -1053,14 +1049,14 @@ export function Composer(props: {
             )}
           </Show>
           <ScopePopover />
-          <div class="ms-auto flex min-w-0 items-center gap-1.5">
+          <div class="ms-auto flex min-w-0 flex-wrap items-center justify-end gap-2">
             <Show when={contextWarning(props.usage)}>{(warning) => <span class="text-xs text-warning">{warning()}</span>}</Show>
             <Show when={uploading().length > 0}>
               <span class="text-xs text-ink-subtle">{sendPending() ? "Sends when uploads finish" : "Uploading files…"}</span>
             </Show>
             <Show when={model()} fallback={props.modelPicker}>
               {(option) => (
-                <div data-composer="model" class="flex min-w-0 max-w-40 shrink justify-end [&>button]:min-w-0 [&>button>span:first-child]:truncate">
+                <div data-composer="model" class="flex min-w-0 max-w-40 shrink-0 justify-end [&>button]:min-w-0 [&>button>span:first-child]:truncate">
                   <ChoiceSelect
                     label={option().name}
                     items={selectChoices(option())}
@@ -1259,7 +1255,7 @@ export function Conversation(props: {
             <Show when={awaitingFirst()}>
               <p class="ui-enter flex min-h-7 items-center gap-2 text-[13px] text-ink-muted">
                 <Spinner class="size-3.5 text-ink-muted" />
-                <span class="ui-shimmer-text">Working…</span>
+                <span>Working…</span>
               </p>
             </Show>
             <Show when={props.view.outcomeUnknown}>
@@ -1416,7 +1412,7 @@ export function Welcome(props: {
   const batch = () => Array.from({ length: BATCH }, (_, i) => SUGGESTIONS[(offset() + i) % SUGGESTIONS.length]).filter((s): s is Suggestion => s !== undefined)
   return (
     <div class="flex min-h-0 flex-1 flex-col items-center overflow-y-auto px-6 pt-[22vh] pb-16">
-      <div class="flex w-full max-w-2xl flex-col gap-8">
+      <div class="flex w-full max-w-[720px] flex-col gap-8">
         <h1 class="text-center text-3xl font-medium tracking-tight text-ink">What should we work on?</h1>
         <Composer
           commands={props.commands}
@@ -1442,7 +1438,7 @@ export function Welcome(props: {
             props.composerRef?.(element)
           }}
         />
-        <div class="group/sug -mt-4 flex flex-col items-start gap-px">
+        <Show when={props.draft.text.trim().length === 0}><div class="group/sug -mt-4 flex flex-col items-start gap-px">
           <ul aria-label="Suggestions" class="flex w-full flex-col items-start gap-px">
             <For each={batch()}>
               {(suggestion, index) => (
@@ -1473,7 +1469,7 @@ export function Welcome(props: {
           >
             Show other ideas
           </Button>
-        </div>
+        </div></Show>
       </div>
     </div>
   )

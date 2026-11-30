@@ -20,7 +20,7 @@ test("a non-admin is told to reach their admin and offered the way back", async 
   expect(opened).toEqual(["/"])
 })
 
-test("lists every configured provider with its preset", async () => {
+test("lists configured providers with a human-readable sign-in method", async () => {
   const api = createPortalApi(async () =>
     json([
       { name: "corp", preset: "generic" },
@@ -30,7 +30,7 @@ test("lists every configured provider with its preset", async () => {
   render(() => <App path="/" query="" api={api} />)
   const corp = await screen.findByRole("link", { name: /corp/i })
   expect(screen.getByRole("link", { name: /google/i })).toBeTruthy()
-  expect(screen.getByText("Generic")).toBeTruthy()
+  expect(screen.getByText("Single sign-on")).toBeTruthy()
   expect(screen.getByText("Google")).toBeTruthy()
   expect(corp.getAttribute("href")).toBe("/login?provider=corp")
 })

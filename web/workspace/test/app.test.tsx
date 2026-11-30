@@ -72,7 +72,9 @@ test("a suggestion fills the composer instead of sending", async () => {
   screen.getByRole("button", { name: "Summarize what's in my files" }).click()
   await waitFor(() => expect(composer().value).toMatch(/Look through my workspace files/))
   expect(screen.getByRole("heading", { name: "What should we work on?" })).toBeTruthy()
-  screen.getByRole("button", { name: "Show other ideas" }).click()
+  expect(screen.queryByRole("button", { name: "Show other ideas" })).toBeNull()
+  fireEvent.input(composer(), { target: { value: "" } })
+  ;(await screen.findByRole("button", { name: "Show other ideas" })).click()
   expect(await screen.findByRole("button", { name: "Draft a follow-up email from my notes" })).toBeTruthy()
 })
 
@@ -462,4 +464,25 @@ test("closing the inline right pane leaves no box behind once its motion settles
   expect(panel.className).toContain("overflow-clip")
   expect(panel.hasAttribute("inert")).toBe(true)
   expect(screen.getByRole("tablist", { name: "Workspace" })).toBeTruthy()
+})
+
+test("sending a first prompt retains typing focus when the new composer mounts", async () => {
+  renderApp()
+  await openableTask(/Q3 sales summary/)
+  const draft = composer()
+  draft.focus()
+  await type("Keep working")
+  fireEvent.click(screen.getByRole("button", { name: "Send" }))
+  await screen.findByRole("button", { name: "Stop" })
+  await waitFor(() => expect(document.activeElement).toBe(composer()))
+})
+
+test("closing the inline pane returns focus to its visible toggle", async () => {
+  renderApp()
+  await openableTask(/Q3 sales summary/)
+  screen.getByRole("button", { name: "Show desktop and files" }).click()
+  const close = await screen.findByRole("button", { name: "Close panel" })
+  close.focus()
+  close.click()
+  await waitFor(() => expect(document.activeElement).toBe(screen.getByRole("button", { name: "Show desktop and files" })))
 })

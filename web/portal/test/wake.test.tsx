@@ -75,7 +75,7 @@ test("a wake failure says so once and offers Try again", async () => {
   expect(wakes).toBe(2)
 })
 
-test("the waking line shimmers calmly while the workspace starts", async () => {
+test("the waking line stays steady beside one spinner while the workspace starts", async () => {
   const api = createPortalApi(async (url) =>
     url === "/api/wake" ? json({ state: "queued" }) : json({ state: "starting" }),
   )
@@ -89,7 +89,8 @@ test("the waking line shimmers calmly while the workspace starts", async () => {
     />
   ))
   const line = await screen.findByText("Starting your workspace…")
-  expect((line.getAttribute("class") ?? "").split(/\s+/)).toContain("ui-shimmer-text")
+  expect((line.getAttribute("class") ?? "").split(/\s+/)).not.toContain("ui-shimmer-text")
+  expect(document.querySelectorAll(".animate-spin")).toHaveLength(1)
 })
 
 test("a queued workspace explains the memory wait and its queue position", async () => {

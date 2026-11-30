@@ -17,10 +17,12 @@ export function ActionMenu(props: {
   items: readonly MenuAction[]
   onAction: (value: string) => void
   triggerClass?: string
+  triggerRef?: (element: HTMLButtonElement) => void
+  disabled?: boolean
 }) {
   return (
     <Menu onAction={(value) => props.onAction(String(value))}>
-      <MenuTrigger aria-label={props.label} class={cls("inline-flex items-center", props.triggerClass)}>
+      <MenuTrigger ref={props.triggerRef} disabled={props.disabled} aria-label={props.label} class={cls("inline-flex items-center", props.triggerClass)}>
         {props.trigger}
       </MenuTrigger>
       <MenuContent

@@ -31,3 +31,18 @@ test("routine creation is explicit and preparing work never marks the reminder h
   await waitFor(() => expect(messages).toEqual(["Review the sales file"]))
   expect(rows[0]?.lastHandled).toBeUndefined()
 })
+
+test("editing reveals the name and cancellation restores the management trigger", async () => {
+  const routine: Routine = { id: "review", name: "Weekly review", instruction: "Review notes", cadence: "weekly", zone: "UTC", start: "2026-11-01T00:00:00Z", paused: false }
+  const api = createRoutinesApi({ fetch: async () => new Response(JSON.stringify([routine]), { status: 200 }) })
+  render(() => <Routines api={api} onPrepare={() => undefined} />)
+  const manage = await screen.findByRole("button", { name: "Manage Weekly review" })
+  manage.focus()
+  fireEvent.click(manage)
+  fireEvent.click(await screen.findByRole("menuitem", { name: "Edit" }))
+  const name = await screen.findByRole("textbox", { name: "Routine name" })
+  await waitFor(() => expect(document.activeElement).toBe(name))
+  expect((name as HTMLInputElement).value).toBe("Weekly review")
+  fireEvent.click(screen.getByRole("button", { name: "Cancel" }))
+  await waitFor(() => expect(document.activeElement).toBe(manage))
+})

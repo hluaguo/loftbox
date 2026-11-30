@@ -27,7 +27,7 @@ export function SplitView(props: {
       }}
     >
       <ResizablePanel
-        minSize={30}
+        minSize="400px"
         class="flex min-h-0 min-w-0 flex-col group-data-animating/split:transition-[flex-basis] group-data-animating/split:duration-(--motion-base) group-data-animating/split:ease-(--motion-ease-spring) motion-reduce:transition-none!"
       >
         {props.main}
@@ -43,7 +43,7 @@ export function SplitView(props: {
         />
       </ResizableHandle>
       <ResizablePanel
-        minSize={24}
+        minSize="320px"
         collapsible
         data-panel="side"
         data-closed={closed() ? "" : undefined}

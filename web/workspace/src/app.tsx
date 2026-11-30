@@ -164,6 +164,8 @@ export function App() {
   let tasksButton: HTMLButtonElement | undefined
   let viewOpener: HTMLElement | undefined
   let composerElement: HTMLTextAreaElement | undefined
+  let sideToggle: HTMLButtonElement | undefined
+  let restoreNewComposer = false
   useSubscription(() => () => {
     mounted = false
     storageEpoch += 1
@@ -178,6 +180,7 @@ export function App() {
     verifiedTenant = null
     setStorageTenant(null)
     workspace.setStorageTenant(null)
+    restoreNewComposer = false
     workspace.clear()
   }
   const invalidateIdentity = () => {
@@ -258,6 +261,7 @@ export function App() {
     if (drawerOpen()) setDrawerOpen(false)
   }
   const openTask = (id: string) => {
+    restoreNewComposer = false
     placeTouched = true
     hideView()
     workspace.open(id)
@@ -353,8 +357,12 @@ export function App() {
   }
   const focusComposer = () => composerElement?.focus()
 
+  const restoreSideFocus = () => {
+    if (layout().sideMode === "inline" && document.activeElement?.closest('[data-panel="side"], [data-slot="resizable-handle"]')) sideToggle?.focus()
+  }
   const toggleSide = (open: boolean) => {
     if (open === sideOpen()) return
+    if (!open) restoreSideFocus()
     setSideAnimating(true)
     setSideOpen(open)
     afterMotion(() => setSideAnimating(false), 240)
@@ -469,9 +477,12 @@ export function App() {
     const original = draftValues[NEW_TASK] ?? emptyDraft
     const epoch = storageEpoch
     placeTouched = true
-    return workspace.start(agent.name, prompt, () => untrack(() => {
+    restoreNewComposer = document.activeElement === composerElement
+    const started = workspace.start(agent.name, prompt, () => untrack(() => {
       if (epoch === storageEpoch && (draftValues[NEW_TASK] ?? emptyDraft) === original) setDraftFor(NEW_TASK, emptyDraft, epoch)
     }))
+    if (!started) restoreNewComposer = false
+    return started
   }
 
   const taskContent = (
@@ -571,6 +582,10 @@ export function App() {
                       onContinue={() => workspace.continueTask(id)}
                       composerRef={(element) => {
                         composerElement = element
+                        if (restoreNewComposer) {
+                          restoreNewComposer = false
+                          queueMicrotask(() => { if (document.activeElement === document.body && element.isConnected) element.focus() })
+                        }
                       }}
                     />
               )}
@@ -652,6 +667,7 @@ export function App() {
         get body() {
           return <Routines api={loftd.routines} onPrepare={(instruction) => {
             setDraftAgent(null)
+            restoreNewComposer = false
             workspace.clear()
             hideView()
             showTaskTab()
@@ -713,6 +729,8 @@ export function App() {
             </Show>
             <IconButton
               icon="panelRight"
+              ref={(element) => { sideToggle = element }}
+              visibleLabel="Files & desktop"
               label={sideOpen() ? "Hide desktop and files" : "Show desktop and files"}
               size="sm"
               onClick={() => toggleSide(!sideOpen())}
@@ -744,6 +762,7 @@ export function App() {
         placeTouched = true
         hideView()
         setDraftAgent(null)
+        restoreNewComposer = false
         workspace.clear()
       }}
     />
@@ -820,7 +839,7 @@ export function App() {
           <SplitView
             sideOpen={sideOpen()}
             animating={sideAnimating()}
-            onSideOpenChange={setSideOpen}
+            onSideOpenChange={(open) => { if (!open) restoreSideFocus(); setSideOpen(open) }}
             sideLabel="workspace panel"
             main={main}
             side={<Panel>{sidePane}</Panel>}

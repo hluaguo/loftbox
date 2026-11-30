@@ -190,11 +190,13 @@ test("the narrow side sheet and tasks drawer carry the governed dialog motion", 
   expect(classes(document.querySelector(".bg-scrim"))).toContain("ui-dialog-backdrop")
 })
 
-test("live work shimmers while it runs and holds steady while waiting or done", async () => {
+test("live work has one spinner while running and holds steady while waiting or done", async () => {
   const startedAt = Date.now()
   const items = [toolItem("Reading notes", "read", "in_progress")]
   const running = mount(() => <WorkBlock items={items} live agent="Loft" startedAt={startedAt} />)
-  expect(document.querySelector(".ui-shimmer-text")?.textContent).toContain("Working…")
+  expect(screen.getByText(/Working…/)).toBeTruthy()
+  expect(document.querySelector(".animate-spin")).toBeTruthy()
+  expect(document.querySelector(".ui-shimmer-text")).toBeNull()
   running.unmount()
 
   const waiting = mount(() => <WorkBlock items={items} live waiting agent="Loft" startedAt={startedAt} />)
@@ -206,11 +208,12 @@ test("live work shimmers while it runs and holds steady while waiting or done", 
   expect(document.querySelector(".ui-shimmer-text")).toBeNull()
 })
 
-test("a pending approval arrives with the enter and hairline beam, and settles without them", async () => {
+test("a pending approval arrives with a short entrance and stationary state, then settles", async () => {
   const answered: string[] = []
   const card = mount(() => <PermissionCard item={permissionItem()} agent="Loft" onAnswer={(optionId) => answered.push(optionId)} />)
   const region = screen.getByRole("region", { name: "Approval needed" })
-  expect(classes(region)).toContain("ui-hairline-beam")
+  expect(classes(region)).not.toContain("ui-hairline-beam")
+  expect(screen.getByText("Waiting for your approval")).toBeTruthy()
   expect(classes(region)).toContain("ui-enter")
   fireEvent.keyDown(screen.getByRole("button", { name: "Allow" }), { key: "Escape" })
   await screen.findByRole("button", { name: "Show" })
@@ -228,7 +231,7 @@ test("the file dropzone beams the hairline only while a file is dragged over it"
   const dropzone = document.querySelector('[data-slot="file-input-dropzone"]')
   expect(classes(dropzone)).toContain("data-dragging:border-accent")
   expect(classes(dropzone)).toContain("group/drop")
-  const beam = dropzone?.querySelector(".ui-hairline-beam")
+  const beam = dropzone?.querySelector(".ui-drag-beam")
   expect(classes(beam)).toContain("group-data-dragging/drop:visible")
 })
 
@@ -381,4 +384,11 @@ test("copying pops the check icon in without losing the name that announces it",
   fireEvent.click(await screen.findByRole("button", { name: "Copy" }))
   const fileCopied = await screen.findByRole("button", { name: "Copied" })
   expect(classes(fileCopied)).toContain("ui-icon-pop")
+})
+
+test("completed work opens through the measured collapsible surface", async () => {
+  mount(() => <WorkBlock items={[toolItem("Reading notes", "read", "completed")]} live={false} agent="Loft" startedAt={0} />)
+  const trigger = screen.getByRole("button", { name: /Read|Worked/ })
+  fireEvent.click(trigger)
+  await waitFor(() => expect(classes(collapsiblePanel(trigger))).toContain("ui-collapsible-panel"))
 })

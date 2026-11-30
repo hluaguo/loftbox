@@ -12,6 +12,10 @@ Run it before finishing any change. It does not touch KVM. Nothing else runs it:
 
 Runs `lint --only go`, `lint --only web`, the lint rule self-tests, `go test -p 1 ./...` and the four app test suites, then stops. When Nix is on `PATH` it also runs `nix build .#loftbox-vet --no-link`, which proves the vet `vendorHash` and the lint module's dependency set ([nix.md](nix.md)). It prints the steps it skipped and why: the pi-ai pin, the gateway end-to-end test and the rest of the Nix checks. Use it while iterating; the full `loftdev check` is still the one that proves a change is ready.
 
+## Browser layout regression
+
+For workspace UI changes, also run `LOFTBOX_CHROMIUM=google-chrome pnpm --dir web/workspace test:browser` (or set the executable to your installed Chromium). The test uses the actual app and repository fixtures in headless Chromium, verifies 1440/1280/1100/1024 px control geometry (including concurrent Stop and Queue), resizer minima, idle motion, file refresh focus, and keyboard navigation. It needs no guest, extra browser library, or provider credentials.
+
 ## `loftdev check host`
 
 Run against a running dev VM or a deployment, with `--real` to include the assertions that need a live provider. It covers what unit tests cannot: isolation between two tenants, header stripping, the origin boundary, guest egress refusals, guest loopback, agent turns through `/acp/ws`, agent policy and egress identities, the per-slot user boundary (each bound slot's unit reports its own user, and one slot's user, another slot's user and the shared `microvm` user read that slot's `loftd.key` as their identities allow), budgets, admission and suspend, slot queueing and data survival, computer use through a stock Cua client, and the desktop viewer's RFB handshake through `/desktop/ws` on the real Xvnc (which speaks 3.3, not 3.8).

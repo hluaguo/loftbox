@@ -13,7 +13,7 @@ import {
   SegmentedControlIndicator,
   SegmentedControlItem,
 } from "@ui-sdk/solid/segmented-control"
-import { Drawer, DrawerBackdrop, DrawerClose, DrawerContent, DrawerTitle } from "@ui-sdk/solid/drawer"
+import { Drawer, DrawerBackdrop, DrawerClose, DrawerContent, DrawerTitle } from "../page.tsx"
 import { createSignal, createStore, For, reconcile, Show, untrack } from "solid-js"
 
 const modes: readonly { readonly value: SignInMode; readonly label: string }[] = [
@@ -325,14 +325,13 @@ export function AgentsPage(props: { api: AdminApi }) {
       </Show>
 
       <Drawer
-        side="end"
         open={selected() !== null}
         onOpenChange={(open) => {
           if (!open) close()
         }}
       >
-        <DrawerBackdrop class="bg-scrim" />
-        <DrawerContent class="flex h-full w-[min(92vw,28rem)] flex-col bg-raised shadow-pop">
+        <DrawerBackdrop />
+        <DrawerContent class="w-[min(92vw,28rem)]">
           <Show when={selected()}>
             {(agent) => (
               <>

@@ -56,36 +56,22 @@ function modeTrigger(): HTMLElement {
   return screen.getByRole("combobox", { name: "Approval" })
 }
 
-test("Shift+Tab cycles the approval mode and the select shows it", async () => {
-  const calls = composerHarness("ask")
-  const box = screen.getByRole("textbox", { name: "Message Loft" })
-  expect(modeTrigger().textContent).toContain("Ask first")
-  const notCancelled = fireEvent.keyDown(box, { key: "Tab", shiftKey: true })
-  expect(notCancelled).toBe(false)
-  await waitFor(() => expect(modeTrigger().textContent).toContain("Auto edit"))
-  expect(calls).toEqual([{ id: "mode", value: "auto" }])
-})
-
-test("Shift+Tab at the last mode wraps to the first", async () => {
-  const calls = composerHarness("plan")
-  const box = screen.getByRole("textbox", { name: "Message Loft" })
-  fireEvent.keyDown(box, { key: "Tab", shiftKey: true })
-  await waitFor(() => expect(modeTrigger().textContent).toContain("Ask first"))
-  expect(calls).toEqual([{ id: "mode", value: "ask" }])
-})
-
-test("plain Tab still moves focus instead of cycling the mode", () => {
+test("Tab and Shift+Tab preserve ordinary focus navigation without changing approval", () => {
   const calls = composerHarness("ask")
   const box = screen.getByRole("textbox", { name: "Message Loft" })
   expect(fireEvent.keyDown(box, { key: "Tab" })).toBe(true)
-  expect(calls).toEqual([])
+  expect(fireEvent.keyDown(box, { key: "Tab", shiftKey: true })).toBe(true)
   expect(modeTrigger().textContent).toContain("Ask first")
+  expect(calls).toEqual([])
 })
 
-test("Shift+Tab cycles the mode while a turn runs", async () => {
+test("the explicit mode picker still works while a turn runs", async () => {
   const calls = composerHarness("auto", true)
   const box = screen.getByRole("textbox", { name: "Message Loft" })
-  fireEvent.keyDown(box, { key: "Tab", shiftKey: true })
+  expect(fireEvent.keyDown(box, { key: "Tab", shiftKey: true })).toBe(true)
+  expect(calls).toEqual([])
+  fireEvent.click(modeTrigger())
+  fireEvent.click(await screen.findByRole("option", { name: "Plan first" }))
   await waitFor(() => expect(modeTrigger().textContent).toContain("Plan first"))
   expect(calls).toEqual([{ id: "mode", value: "plan" }])
 })

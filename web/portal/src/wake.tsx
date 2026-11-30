@@ -82,13 +82,13 @@ export function Wake(props: { navigate: (url: string) => void; api?: PortalApi }
     <main class="grid min-h-dvh place-items-center bg-canvas px-6 py-12">
       <div class="flex w-full max-w-sm flex-col items-center gap-6">
         <ProductMark />
-        <Show
+        <div class="flex min-h-28 w-full flex-col items-center justify-start"><Show
           when={phase() === "failed" || phase() === "signed-out" || phase() === "disconnected"}
           fallback={
             <output class="flex flex-col items-center gap-2 text-center text-sm text-ink-muted">
               <span class="flex items-center gap-2">
                 <Spinner class="size-4" />
-                <span class="ui-shimmer-text">{label()}</span>
+                <span>{label()}</span>
               </span>
               <Show when={phase() === "queued"}>
                 <span>{view()?.reason?.startsWith("waiting for memory:") ? "Waiting for enough memory to start your workspace." : "Waiting for an available workspace slot."}</span>
@@ -112,7 +112,7 @@ export function Wake(props: { navigate: (url: string) => void; api?: PortalApi }
               <Button variant="secondary" onClick={retry}>Try again</Button>
             </Show>
           </div>
-        </Show>
+        </Show></div>
       </div>
     </main>
   )

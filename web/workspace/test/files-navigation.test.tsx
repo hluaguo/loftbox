@@ -157,3 +157,24 @@ test("an empty folder says so and keeps the way back", async () => {
   expect(fetch.calls.map((call) => call.url)).toContain("/files/notes/drafts")
   expect(screen.getByRole("button", { name: "Your files" })).toBeTruthy()
 })
+
+test("file refresh preserves the focused row when another file arrives", async () => {
+  const loftd = createTestLoftd()
+  renderFiles(loftd)
+  const file = await screen.findByRole("button", { name: "Open sales-q3.csv" })
+  file.focus()
+  await loftd.files.put("other-report.txt", "A synthetic report")
+  await screen.findByRole("button", { name: "Open other-report.txt" })
+  expect(screen.getByRole("button", { name: "Open sales-q3.csv" })).toBe(file)
+  expect(document.activeElement).toBe(file)
+})
+
+test("the folder chevron is inside the primary row button", async () => {
+  const loftd = createTestLoftd()
+  renderFiles(loftd)
+  const folder = await screen.findByRole("button", { name: "Open notes" })
+  expect(folder.querySelectorAll("svg")).toHaveLength(2)
+  expect(folder.className).toContain("flex-1")
+  fireEvent.click(folder)
+  await screen.findByRole("button", { name: "Open notes/kickoff-2026-11-20.md" })
+})

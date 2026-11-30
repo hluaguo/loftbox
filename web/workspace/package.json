@@ -7,7 +7,8 @@
     "dev": "vite",
     "build": "vite build",
     "typecheck": "tsc --noEmit -p tsconfig.json",
-    "test": "vitest run"
+    "test": "vitest run",
+    "test:browser": "node ../../cmd/loftdev/browser-layout.mjs"
   },
   "packageManager": "pnpm@12.9.0",
   "dependencies": {
