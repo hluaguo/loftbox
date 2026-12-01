@@ -103,6 +103,9 @@ func (m *Manager) noteSignIn(agentName string, err error) {
 	m.mu.Lock()
 	changed := ac.needsSignIn != needs
 	ac.needsSignIn = needs
+	if needs && ac.accountManagement {
+		ac.providerAccount = &ProviderAccount{State: "signed-out", Provider: "chatgpt"}
+	}
 	m.mu.Unlock()
 	if !changed {
 		return
@@ -136,8 +139,14 @@ func (m *Manager) finishSignIn(agentName, methodID string, ok bool) {
 }
 
 func (m *Manager) verifySignIn(ctx context.Context, agentName string) bool {
-	err := m.probeAgentSession(ctx, agentName)
 	ac := m.agentConns[agentName]
+	m.mu.Lock()
+	managed := ac.accountManagement
+	m.mu.Unlock()
+	if managed {
+		return m.verifyProviderAccount(ctx, agentName)
+	}
+	err := m.probeAgentSession(ctx, agentName)
 	m.mu.Lock()
 	ac.needsSignIn = err != nil
 	m.mu.Unlock()
@@ -245,7 +254,7 @@ func (m *Manager) createElicitation(ctx context.Context, agentName string, param
 		return CreateElicitationResult{Action: "decline"}, nil
 	}
 	if !allowedSignInURL(req.URL, ac.spec.SignInHosts) {
-		m.cfg.Log.Warn("declined elicitation outside signInHosts", "agent", agentName, "url", req.URL)
+		m.cfg.Log.Warn("declined elicitation outside signInHosts", "agent", agentName)
 		return CreateElicitationResult{Action: "decline"}, nil
 	}
 	reqID, err := randomID(8)

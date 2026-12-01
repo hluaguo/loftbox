@@ -20,7 +20,31 @@ export type AgentInfo = {
   readonly needsSignIn?: boolean
   readonly vault?: VaultState
   readonly vaultId?: string
+  readonly accountManagement?: boolean
+  readonly providerAccount?: ProviderAccount
 }
+
+export type ProviderUsageWindow = {
+  readonly id: string
+  readonly usedPercent: number
+  readonly windowMinutes?: number
+  readonly resetsAt?: string
+}
+
+export type ProviderAccount = {
+  readonly state: "signed-in" | "signed-out" | "unknown"
+  readonly provider: "chatgpt"
+  readonly email?: string
+  readonly plan?: string
+  readonly workspace?: string
+  readonly usage?: {
+    readonly checkedAt: string
+    readonly windows: readonly ProviderUsageWindow[]
+    readonly unavailable?: boolean
+  }
+}
+
+export type AccountAction = "account.refresh" | "account.logout" | "account.cancel"
 
 export type VaultState = "absent" | "locked" | "open"
 
@@ -63,6 +87,7 @@ export type ClientMessage =
   | { readonly type: "cancel"; readonly id: string }
   | { readonly type: "permission"; readonly id: string; readonly requestId: string; readonly optionId: string }
   | { readonly type: "config"; readonly id: string; readonly configId: string; readonly value: string; readonly requestId?: string }
+  | { readonly type: AccountAction; readonly agent: string }
   | { readonly type: "authenticate"; readonly agent: string; readonly methodId: string }
   | { readonly type: "elicitation"; readonly requestId: string; readonly action: ElicitationAction }
   | { readonly type: VaultOp; readonly agent: string; readonly key: string }
@@ -122,6 +147,7 @@ export type ServerMessage =
       readonly configId: string
       readonly configOptions?: readonly SessionConfigOption[]
     }
+  | { readonly type: "account.result"; readonly agent: string; readonly operation: AccountAction; readonly ok: boolean; readonly message?: string }
   | { readonly type: "authenticated"; readonly agent: string; readonly methodId: string; readonly ok: boolean }
   | { readonly type: "elicitation"; readonly agent: string; readonly requestId: string; readonly message: string; readonly url: string; readonly accepted?: boolean }
   | { readonly type: "elicitation.done"; readonly agent: string; readonly requestId: string }

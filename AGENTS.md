@@ -13,6 +13,7 @@ This file is the entry point: the project in one screen, the rules that bite, an
 | Pass-through model gateway with budgets and metering | `gateway/` | §6 |
 | Default ACP agent | `agent/` | §7.4 |
 | Claude Code agent `loft-claude` on the Claude Agent SDK, optional and unfree | `claude/` | §7.4 |
+| Codex agent `loft-codex` on the native app-server, optional | `codex/` | §7.4 |
 | Web apps: `workspace`, `portal`, `admin`, `desktop`, the `shared` design system, and the Playwright suite `e2e` | `web/` | §2.1, §6, §7.5 |
 | Nix modules, packages, deployment profiles | `nix/`, `examples/` | §10–§12 |
 | Local development tooling (no shell scripts) | `cmd/loftdev` | §2.1, §11, §14 |
@@ -40,8 +41,8 @@ This file is the entry point: the project in one screen, the rules that bite, an
 
 ```bash
 go build -o .lab/bin/loftdev ./cmd/loftdev
-.lab/bin/loftdev lint                 # loftbox-vet, loft-oxlint, agent, claude, all web app and Playwright typechecks; --only go|web for one half
-.lab/bin/loftdev check                # lint, rule self-tests, go test -p 1, agent, claude and web tests, headless Playwright, pi-ai pin, gateway e2e, fixture smoke, nix checks
+.lab/bin/loftdev lint                 # loftbox-vet, loft-oxlint, agent, claude, codex, all web app and Playwright typechecks; --only go|web for one half
+.lab/bin/loftdev check                # lint, rule self-tests, go test -p 1, agent, claude, codex and web tests, headless Playwright, pi-ai pin, gateway e2e, fixture smoke, nix checks
 .lab/bin/loftdev check --local        # all native checks, including Playwright and gateway fixtures, without invoking Nix
 .lab/bin/loftdev check --local --fast # lint, rule self-tests, Go and app tests only; no Nix or VM; skips web suites and oxlint self-tests whose inputs already passed
 .lab/bin/loftdev check --fast         # same through the app tests, plus .#loftbox-vet when nix is on PATH; skips Playwright, pi-ai pin, gateway e2e, fixture smoke and full nix checks
@@ -51,7 +52,7 @@ go build -o .lab/bin/loftdev ./cmd/loftdev
 .lab/bin/loftdev smoke deepseek [--stub] # ACP, file approval, replay and metering; live key in .dev.env or local fixture
 .lab/bin/loftdev smoke oidc           # Google, Entra, generic OIDC and Dex round trips with local signed identity fixtures
 .lab/bin/loftdev smoke agents [--list-models]  # opt-in real packaged Claude Code and Codex agents (GPT-6.2 Sol), or list priced ids
-.lab/bin/loftdev test <go pkg|app>... # go test -p 1 or pnpm test for agent, claude, portal, admin, workspace or desktop
+.lab/bin/loftdev test <go pkg|app>... # go test -p 1 or pnpm test for agent, claude, codex, portal, admin, workspace or desktop
 .lab/bin/loftdev up | status | ssh <cmd> | down   # dev host VM (nixos qemu-vm, examples/dev.nix)
 .lab/bin/loftdev gen prices -from <pi-ai dir> [-check]
 go build -o .lab/bin/loftbox ./cmd/loftbox

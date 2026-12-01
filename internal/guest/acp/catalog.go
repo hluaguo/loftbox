@@ -111,6 +111,9 @@ func (m *Manager) refreshCatalog(ctx context.Context, name string) {
 		m.catalogFailed(name, nil, err)
 		return
 	}
+	if init.AgentCapabilities.Meta.LoftboxAccount && ac.spec.SignIn == "user" {
+		m.refreshProviderAccountAsync(name)
+	}
 	if !init.AgentCapabilities.LoadSession || init.AgentCapabilities.SessionCapabilities.List == nil {
 		m.setCatalog(name, conn, nativeCatalog{state: "unsupported"})
 		return

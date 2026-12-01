@@ -111,9 +111,12 @@ func (m *Manager) vaultAsync(sub *wsSubscriber, op vault.Op, agentName, rawKey s
 			settle(false, err)
 			return
 		}
+		managedAccount := false
 		if op != vault.OpUnlock {
-			if _, _, err := m.ensureConn(ctx, agentName); err != nil {
+			if _, init, err := m.ensureConn(ctx, agentName); err != nil {
 				m.cfg.Log.Warn("connect after vault", "agent", agentName, "err", err)
+			} else {
+				managedAccount = init.AgentCapabilities.Meta.LoftboxAccount
 			}
 			m.mu.Lock()
 			ac.needsSignIn = true
@@ -122,6 +125,8 @@ func (m *Manager) vaultAsync(sub *wsSubscriber, op vault.Op, agentName, rawKey s
 		settle(true, nil)
 		if op == vault.OpUnlock {
 			m.refreshCatalogAsync(agentName)
+		} else if managedAccount {
+			m.refreshProviderAccountAsync(agentName)
 		}
 	}()
 }

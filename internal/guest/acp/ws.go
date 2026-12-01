@@ -140,6 +140,9 @@ func (m wsServerMsg) sizeBytes() int {
 	}
 	for _, agent := range m.Agents {
 		n += 96 + len(agent.Name) + len(agent.Label) + len(agent.SignIn)
+		if account := agent.ProviderAccount; account != nil {
+			n += account.estimatedBytes()
+		}
 		for _, method := range agent.AuthMethods {
 			n += 64 + len(method.ID) + len(method.Name) + len(method.Description) + len(method.Type)
 		}
@@ -423,6 +426,10 @@ func (m *Manager) handleWSMessage(ctx context.Context, sub *wsSubscriber, req ws
 		} else {
 			sub.enqueue(wsServerMsg{Type: "config.result", ID: sid, RequestID: req.RequestID, ConfigID: req.ConfigID, ConfigOptions: opts})
 		}
+
+	case "account.refresh", "account.logout", "account.cancel":
+		m.touchInput()
+		m.providerAccountAction(sub, req.Agent, req.Type)
 
 	case "authenticate":
 		m.touchInput()

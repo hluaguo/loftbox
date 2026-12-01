@@ -152,21 +152,47 @@ async function smokeAgents(profiles: Record<string, Profile>, models: GatewayMod
       const result = await handshake(ctx);
       expectSmoke(result.authMethods?.some((method) => method.id === spec.authId && (!spec.terminal || ("type" in method && method.type === "terminal"))),
         profile.label + ": expected user sign-in method was not advertised");
+      if (spec.name === "codex") {
+        const account = await ctx.request<{ state: string }>("_loftbox/account/read", {}, deadline());
+        expectSmoke(account.state === "signed-out", "fresh Codex HOME must report signed out");
+      }
     });
     process.stdout.write(profile.label + ": clean-home ACP initialize and user sign-in method ok\n");
     const model = models.find((entry) => entry.api === spec.api);
     expectSmoke(model, profile.label + ": missing compatible fixture model");
-    await withAgent(profile, path.join(dir, spec.name + "-gateway"), { model, key, modelsFile: path.join(dir, "models.json") }, async (ctx, workspace, updates) => {
+    const gatewayHome = path.join(dir, spec.name + "-gateway");
+    const gateway = { model, key, modelsFile: path.join(dir, "models.json") };
+    let nativeID = "";
+    await withAgent(profile, gatewayHome, gateway, async (ctx, workspace, updates) => {
       await handshake(ctx);
       const created = await ctx.request("session/new", { cwd: workspace, mcpServers: [] }, deadline());
       expectSmoke(created.sessionId, "ACP session/new did not return an id");
+      nativeID = created.sessionId;
       const response = await ctx.request("session/prompt", { sessionId: created.sessionId, prompt: [{ type: "text", text: "Reply briefly in plain text. Do not use any tools." }] }, deadline());
       const text = updates.map(({ update }) => update.sessionUpdate === "agent_message_chunk" && update.content.type === "text" ? update.content.text : "").join("");
       expectSmoke(response.stopReason === "end_turn" && text.includes("stub reply"),
         "ACP did not finish with the streamed fixture answer (stopReason=" + response.stopReason + ", text=" + text.slice(0, 500) + ")");
       expectSmoke(!updates.some(({ update }) => update.sessionUpdate === "tool_call"), "text-only fixture unexpectedly produced a tool call");
+      if (spec.name === "codex") {
+        await ctx.request("session/set_config_option", { sessionId: nativeID, configId: "mode", value: "read-only" }, deadline());
+      }
     });
     process.stdout.write(profile.label + " (" + model.id + "): gateway-mode ACP session and streamed reply ok\n");
+    if (spec.name === "codex") {
+      await withAgent(profile, gatewayHome, gateway, async (ctx, workspace, updates) => {
+        await handshake(ctx);
+        const listed = await ctx.request("session/list", { cwd: workspace }, deadline());
+        expectSmoke(listed.sessions.some((session) => session.sessionId === nativeID), "Codex native thread missing after restart");
+        const loaded = await ctx.request("session/load", { sessionId: nativeID, cwd: workspace, mcpServers: [] }, deadline());
+        const mode = loaded.configOptions?.find((option) => option.id === "mode");
+        expectSmoke(mode?.type === "select" && mode.currentValue === "read-only", "Codex did not preserve the selected mode after restarting");
+        const history = updates.map(({ update }) => update.sessionUpdate === "agent_message_chunk" && update.content.type === "text" ? update.content.text : "").join("");
+        expectSmoke(history.includes("stub reply"), "Codex did not replay native history");
+        const resumed = await ctx.request("session/prompt", { sessionId: nativeID, prompt: [{ type: "text", text: "Reply briefly in plain text again." }] }, deadline());
+        expectSmoke(resumed.stopReason === "end_turn", "Codex did not resume the saved thread");
+      });
+      process.stdout.write("Codex: native thread list, replay and second prompt after restart ok\n");
+    }
   }
 }
 

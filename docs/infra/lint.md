@@ -4,7 +4,7 @@ Lint is the first gate, and a fix that recurs becomes a rule. Both linters fail 
 
 ## Order
 
-`loftdev lint` runs `loftbox-vet ./...` → `loft-oxlint web/ agent/ claude/` → typecheck of `agent/`, `claude/`, the four web apps and `web/e2e`. The Go analyzer includes the `browser` build tag so its rules apply to the opt-in fixture binaries, without executing them. `loftdev lint --only go` runs only the vet; `--only web` runs oxlint and the typechecks. `loftdev check` adds the lint rule self-tests, then the Go, agent, claude, web, Playwright, gateway and Nix checks ([verification.md](verification.md)). Playwright specs and fixture orchestration run in Node, so `web/e2e/test/` may import Node builtins; browser app source and component tests still cannot. The rule fixtures pin that distinction and prevent the browser suite from importing another app's internals.
+`loftdev lint` runs `loftbox-vet ./...` → `loft-oxlint web/ agent/ claude/ codex/` → typecheck of `agent/`, `claude/`, `codex/`, the four web apps and `web/e2e`. The Go analyzer includes the `browser` build tag so its rules apply to the opt-in fixture binaries, without executing them. `loftdev lint --only go` runs only the vet; `--only web` runs oxlint and the typechecks. `loftdev check` adds the lint rule self-tests, then the Go, agent, claude, codex, web, Playwright, gateway and Nix checks ([verification.md](verification.md)). Playwright specs and fixture orchestration run in Node, so `web/e2e/test/` may import Node builtins; browser app source and component tests still cannot. The rule fixtures pin that distinction and prevent the browser suite from importing another app's internals.
 
 In Nix, every Go derivation runs `loftbox-vet -sandbox -C .` before `go test`, so a finding fails the build that produced it. `lint/` is its own module and source filter: editing a rule does not rebuild the guest.
 
@@ -30,7 +30,7 @@ The exemption file is also checked here: a stale entry, a glob, a count over `bu
 - Everywhere: `loftbox-guard/no-comments`, `no-cross-boundary-import`, and the `landmines` rules (no fixed sleeps, no silent catches, no conditional expects, no test doubles).
 - `web/`: Solid reactivity rules, `no-raw-effect`, `no-direct-fetch-in-ui`, `no-unsafe-dom-html`, and `no-raw-colors`, which confines raw colours in TypeScript and JSX to `web/shared/src/theme`. `no-static-file-input-value` rejects a literal `value={[]}` on the UI SDK `FileInput` in source, including aliased imports; controlled pickers must commit their selection, or use an uncontrolled picker.
 - `web/workspace/src/`: `no-raw-workspace-storage` confines direct browser storage access to the tenant-scoped `state/storage.ts` module; it checks global references, not local names or test fixtures.
-- `agent/` and `claude/`: `no-unconfined-fs` (`node:fs` only through `src/confined`), `no-child-process` (outside `agent/src/tools/shell` and `claude/src/process.ts`), `no-provider-literal` (models only from `LOFT_MODELS_FILE`; only `catalog.ts` reads pi-ai's `providers/*.models`), and `no-unbounded-fetch` (network calls carry an `AbortSignal` timeout).
+- `agent/`, `claude/` and `codex/`: `no-unconfined-fs` (`node:fs` only through `src/confined`), `no-child-process` (outside `agent/src/tools/shell`, `claude/src/process.ts` and `codex/src/process.ts`), `no-provider-literal` (models only from `LOFT_MODELS_FILE`; only `catalog.ts` reads pi-ai's `providers/*.models`), and `no-unbounded-fetch` (network calls carry an `AbortSignal` timeout).
 
 ## Adding a rule
 

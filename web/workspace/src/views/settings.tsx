@@ -1,5 +1,5 @@
 import type { JSX } from "@solidjs/web"
-import type { Account, AgentInfo, ElicitationAction } from "@loftbox/shared/api"
+import type { Account, AccountAction, AgentInfo, ElicitationAction, SessionSummary } from "@loftbox/shared/api"
 import { Button as BaseButton } from "@ui-sdk/solid/button"
 import { For, onSettled, Show } from "solid-js"
 import type { SignInPrompt, SignInState, VaultView } from "../state/workspace.ts"
@@ -13,6 +13,11 @@ function signedIn(agent: AgentInfo, signIn: SignInState | undefined, vault: Vaul
 
 function stateLabel(agent: AgentInfo, signIn: SignInState | undefined, vault: VaultView | undefined): string {
   if (signIn?.busy === true || vault?.busy === true) return "Signing in…"
+  if (agent.accountManagement) {
+    if (agent.providerAccount?.state === "signed-in") return "Signed in"
+    if (agent.providerAccount?.state === "signed-out") return "Not signed in"
+    return agent.connected && !agent.providerAccount ? "Checking account…" : "Account unavailable"
+  }
   return signedIn(agent, signIn, vault) ? "Signed in" : "Not signed in"
 }
 
@@ -23,6 +28,8 @@ export function Settings(props: {
   signIn: Record<string, SignInState>
   vaults: Record<string, VaultView>
   prompts: readonly SignInPrompt[]
+  sessions: readonly SessionSummary[]
+  onAccountAction: (agent: string, action: AccountAction) => void
   agent: string | null
   onSignInAgain: (agent: string) => void
   onMethod: (agent: string, methodId: string) => void
@@ -88,28 +95,34 @@ export function Settings(props: {
           <p class="mt-1 text-xs/5 text-ink-muted">Gateway agents use your workspace's key instead, so they aren't listed here.</p>
           <Show when={accounts().length > 0}>
             <div class="mt-3 flex flex-col divide-y divide-line rounded-xl border border-line px-4">
-              <For each={accounts()}>
-                {(agent) => (
-                  <section
-                    ref={(element: HTMLElement) => {
-                      sections.set(agent.name, element)
-                    }}
-                    aria-label={`Sign in to ${agent.label}`}
-                    class="flex flex-col gap-3 py-4"
-                  >
-                    <SignInCardBody
-                      agent={agent}
-                      state={props.signIn[agent.name]}
-                      status={stateLabel(agent, props.signIn[agent.name], props.vaults[agent.name])}
-                      vault={props.vaults[agent.name]}
-                      prompts={props.prompts.filter((prompt) => prompt.agent === agent.name)}
-                      onSignInAgain={() => props.onSignInAgain(agent.name)}
-                      onMethod={(methodId) => props.onMethod(agent.name, methodId)}
-                      onTerminal={() => props.onTerminal(agent.name)}
-                      onTerminalFailed={() => props.onTerminalFailed?.(agent.name)}
-                      onAnswer={props.onAnswer}
-                    />
-                  </section>
+              <For each={accounts().map((agent) => agent.name)}>
+                {(name) => (
+                  <Show when={props.agents.find((agent) => agent.name === name)}>
+                    {(agent) => (
+                      <section
+                        ref={(element: HTMLElement) => {
+                          sections.set(name, element)
+                        }}
+                        aria-label={`Sign in to ${agent().label}`}
+                        class="flex flex-col gap-3 py-4"
+                      >
+                        <SignInCardBody
+                          agent={agent()}
+                          state={props.signIn[name]}
+                          status={stateLabel(agent(), props.signIn[name], props.vaults[name])}
+                          vault={props.vaults[name]}
+                          working={props.sessions.some((session) => session.agent === name && session.busy)}
+                          onAccountAction={(action) => props.onAccountAction(name, action)}
+                          prompts={props.prompts.filter((prompt) => prompt.agent === name)}
+                          onSignInAgain={() => props.onSignInAgain(name)}
+                          onMethod={(methodId) => props.onMethod(name, methodId)}
+                          onTerminal={() => props.onTerminal(name)}
+                          onTerminalFailed={() => props.onTerminalFailed?.(name)}
+                          onAnswer={props.onAnswer}
+                        />
+                      </section>
+                    )}
+                  </Show>
                 )}
               </For>
             </div>

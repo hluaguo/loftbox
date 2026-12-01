@@ -51,13 +51,14 @@ type fakeMockAgent struct {
 	setConfig  []acp.SetConfigOptionParams
 	history    []json.RawMessage
 
-	promptHook func(sendNotify func(any), callClient func(string, any, any) error, params acp.PromptParams) (acp.PromptResult, error)
-	authHook   func(callClient func(string, any, any) error, notify func(string, any)) error
-	newErr     *acp.RPCError
-	promptErr  *acp.RPCError
-	cancelHook func()
-	listHook   func(acp.ListSessionsParams) (acp.ListSessionsResult, *acp.RPCError)
-	loadErr    *acp.RPCError
+	promptHook  func(sendNotify func(any), callClient func(string, any, any) error, params acp.PromptParams) (acp.PromptResult, error)
+	authHook    func(callClient func(string, any, any) error, notify func(string, any)) error
+	newErr      *acp.RPCError
+	promptErr   *acp.RPCError
+	cancelHook  func()
+	listHook    func(acp.ListSessionsParams) (acp.ListSessionsResult, *acp.RPCError)
+	accountHook func(string, json.RawMessage) (any, *acp.RPCError)
+	loadErr     *acp.RPCError
 
 	activeMu    sync.Mutex
 	activeConns []net.Conn
@@ -225,6 +226,7 @@ func (m *fakeMockAgent) handleRPC(
 		m.mu.Lock()
 		m.initParams = &p
 		caps := acp.SessionCapabilities{}
+		accountManagement := m.accountHook != nil
 		if m.listHook != nil {
 			caps.List = &struct{}{}
 		}
@@ -233,6 +235,7 @@ func (m *fakeMockAgent) handleRPC(
 			ProtocolVersion: acp.ProtocolVersion,
 			AgentCapabilities: acp.AgentCapabilities{
 				LoadSession:         m.supportsL,
+				Meta:                acp.AgentCapabilityMeta{LoftboxAccount: accountManagement},
 				SessionCapabilities: caps,
 			},
 			AuthMethods: []acp.AuthMethod{
@@ -240,6 +243,17 @@ func (m *fakeMockAgent) handleRPC(
 				{ID: "cli", Name: "Sign in in a terminal", Type: "terminal", Args: []string{`printf '__SIGNED_IN_%s__\n' "$AUTH_MODE"`}, Env: map[string]string{"AUTH_MODE": "claudeai"}},
 			},
 		}, nil)
+
+	case "_loftbox/account/read", "_loftbox/account/logout", "_loftbox/account/cancelLogin":
+		m.mu.Lock()
+		hook := m.accountHook
+		m.mu.Unlock()
+		if hook == nil {
+			reply(nil, &acp.RPCError{Code: -32601, Message: "unknown method"})
+			return
+		}
+		result, err := hook(msg.Method, msg.Params)
+		reply(result, err)
 
 	case "authenticate":
 		var p acp.AuthenticateParams

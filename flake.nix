@@ -84,6 +84,9 @@
           };
           cua-computer-server = pkgs.callPackage ./nix/packages/cua-computer-server.nix { };
           loft-agent = pkgs.callPackage ./nix/packages/loft-agent.nix { };
+          loft-codex = pkgs.callPackage ./nix/packages/loft-codex.nix {
+            codex-cli = pkgs.callPackage ./nix/packages/codex-cli.nix { };
+          };
           loft-oxlint = pkgs.callPackage ./nix/packages/loft-oxlint.nix { };
         };
     in
@@ -162,6 +165,7 @@
             web-admin
             web-desktop
             loft-agent
+            loft-codex
             loft-oxlint
             ;
           host-source-boundary =
@@ -179,6 +183,8 @@
                     ./agent/e2e
                     ./claude/src
                     ./claude/test
+                    ./codex/src
+                    ./codex/test
                   ]
                   ++ pkgs.lib.optional (builtins.pathExists ./web) ./web
                 );

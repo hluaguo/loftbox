@@ -10,6 +10,7 @@ import (
 var appTestDirs = map[string]string{
 	"agent":         "agent",
 	"claude":        "claude",
+	"codex":         "codex",
 	"portal":        "web/portal",
 	"admin":         "web/admin",
 	"workspace":     "web/workspace",
