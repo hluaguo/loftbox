@@ -80,7 +80,7 @@ test("Settings has one page heading inside the task header", () => {
     view: {
       label: "Settings",
       body: () => (
-        <Settings agents={[]} signIn={{}} vaults={{}} prompts={[]} agent={null} onSignInAgain={noop} onMethod={noop} onTerminal={noop} onAnswer={noop} />
+        <Settings sessions={[]} onAccountAction={() => undefined} agents={[]} signIn={{}} vaults={{}} prompts={[]} agent={null} onSignInAgain={noop} onMethod={noop} onTerminal={noop} onAnswer={noop} />
       ),
     },
   })

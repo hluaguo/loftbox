@@ -258,6 +258,7 @@ export function App() {
     setViewAgent(agent)
     setView(destination)
     setViewShown(true)
+    if (destination === "settings") workspace.refreshAccounts()
     if (drawerOpen()) setDrawerOpen(false)
   }
   const openTask = (id: string) => {
@@ -309,6 +310,10 @@ export function App() {
       writePlace(next.tenant, next.place)
     },
   )
+
+  useDocumentEvent("visibilitychange", () => {
+    if (document.visibilityState === "visible" && shownView() === "settings") workspace.refreshAccounts()
+  })
 
   useDocumentEvent("submit", (event) => {
     const form = event.target
@@ -651,6 +656,8 @@ export function App() {
               signIn={state.signIn}
               vaults={state.vaults}
               prompts={state.signInPrompts}
+              sessions={state.sessions}
+              onAccountAction={(agent, action) => workspace.accountAction(agent, action)}
               agent={viewAgent()}
               onSignInAgain={(agent) => void workspace.signInAgain(agent)}
               onMethod={(agent, methodId) => workspace.signIn(agent, methodId)}

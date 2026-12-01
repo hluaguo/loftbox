@@ -96,7 +96,7 @@
       }
     },
     {
-      "files": ["**/agent/**", "**/claude/**"],
+      "files": ["**/agent/**", "**/claude/**", "**/codex/**"],
       "env": { "node": true }
     },
     {

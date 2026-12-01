@@ -8,7 +8,7 @@ import type {
   ToolCall,
   ToolCallUpdate,
 } from "@agentclientprotocol/sdk"
-import type { AcpChannel, AgentInfo, ClientMessage, ConnectionPhase, ElicitationAction, PendingPermission, ServerMessage, SessionSummary, VaultKeys } from "@loftbox/shared/api"
+import type { AccountAction, AcpChannel, AgentInfo, ClientMessage, ConnectionPhase, ElicitationAction, PendingPermission, ServerMessage, SessionSummary, VaultKeys } from "@loftbox/shared/api"
 import { createVaultKeys } from "@loftbox/shared/api"
 import { useSubscription } from "@loftbox/shared/effects"
 import { createStore, reconcile } from "solid-js"
@@ -75,7 +75,7 @@ export type SignInPrompt = {
   accepted: boolean
 }
 
-export type SignInState = { busy: boolean; error: string | null }
+export type SignInState = { busy: boolean; error: string | null; accountAction?: AccountAction; cancelRequested?: boolean }
 
 export type VaultView = { busy: boolean; lost: boolean; resetting?: boolean }
 
@@ -900,10 +900,21 @@ export function createWorkspace(channel: AcpChannel, keys: VaultKeys = createVau
           if (message.requestId) configRequests.delete(message.requestId)
           if (draft.views[message.id]) applyConfig(message.id, view(message.id, draft), message.configOptions ?? [])
           return
+        case "account.result": {
+          const previous = draft.signIn[message.agent]
+          if (previous?.accountAction && previous.accountAction !== message.operation) return
+          draft.signIn[message.agent] = {
+            busy: previous?.busy === true,
+            error: message.ok ? null : message.message ?? "Couldn't change the provider account.",
+            cancelRequested: message.ok && message.operation === "account.cancel" ? true : previous?.cancelRequested,
+          }
+          return
+        }
         case "authenticated": {
+          const cancelled = draft.signIn[message.agent]?.cancelRequested === true
           draft.signIn[message.agent] = {
             busy: false,
-            error: message.ok ? null : "Sign-in didn't finish. Start it again when you're ready.",
+            error: message.ok || cancelled ? null : "Sign-in didn't finish. Start it again when you're ready.",
           }
           draft.signInPrompts = draft.signInPrompts.filter((p) => p.agent !== message.agent)
           if (message.ok) {
@@ -958,7 +969,7 @@ export function createWorkspace(channel: AcpChannel, keys: VaultKeys = createVau
             draft.newTaskError = message.message
           }
           if (message.agent && !message.id) {
-            draft.signIn[message.agent] = { busy: false, error: message.message }
+            draft.signIn[message.agent] = { busy: false, error: message.operation === "authenticate" && draft.signIn[message.agent]?.cancelRequested ? null : message.message }
             if (message.operation === "authenticate") draft.signInPrompts = draft.signInPrompts.filter((p) => p.agent !== message.agent)
             return
           }
@@ -1059,7 +1070,7 @@ export function createWorkspace(channel: AcpChannel, keys: VaultKeys = createVau
           firstDispatch = undefined
         }
         for (const [agent, current] of Object.entries(draft.signIn)) {
-          if (current.busy) draft.signIn[agent] = { busy: false, error: "Sign-in was interrupted by the connection. Try again when you're ready." }
+          if (current.busy || current.accountAction) draft.signIn[agent] = { busy: false, error: "Account action was interrupted by the connection. Check your sign-in when you're ready." }
         }
         draft.signInPrompts = []
         for (const request of prompts.values()) {
@@ -1219,6 +1230,26 @@ export function createWorkspace(channel: AcpChannel, keys: VaultKeys = createVau
     },
     continueTask(id: string) {
       prompt(id, { text: "Continue from where you stopped without repeating completed steps.", attachments: [] })
+    },
+    accountAction(agent: string, action: AccountAction) {
+      const current = state.signIn[agent]
+      if (current?.accountAction || (current?.busy && action !== "account.cancel")) return
+      const sent = send({ type: action, agent })
+      setState((draft) => {
+        draft.signIn[agent] = {
+          busy: current?.busy === true,
+          accountAction: sent ? action : undefined,
+          cancelRequested: sent && action === "account.cancel" ? true : undefined,
+          error: sent ? null : CONNECTION_ERROR,
+        }
+      })
+    },
+    refreshAccounts() {
+      for (const agent of state.agents) {
+        if (agent.accountManagement && !state.signIn[agent.name]?.busy && !state.signIn[agent.name]?.accountAction) {
+          send({ type: "account.refresh", agent: agent.name })
+        }
+      }
     },
     signIn(agent: string, methodId: string) {
       const sent = send({ type: "authenticate", agent, methodId })

@@ -18,7 +18,7 @@ const MODEL_ID_RE = /^(?:gpt-\d|o\d(?:-|$)|chatgpt-|claude-|gemini-|deepseek-|gr
 const PROVIDER_KEY_RE = /\b(?:sk-[A-Za-z0-9_-]{8,}|sk-ant-[A-Za-z0-9_-]+|AIza[0-9A-Za-z_-]{20,})/
 const PIAI_CATALOG_RE = /^@earendil-works\/pi-ai\/(?:providers\/|compat$)/
 const PIAI_MODEL_DATA_RE = /^@earendil-works\/pi-ai\/providers\/[a-z0-9-]+\.models$/
-const processHome = { agent: 'tools/shell', claude: 'process.ts' }
+const processHome = { agent: 'tools/shell', claude: 'process.ts', codex: 'process.ts' }
 const TS_EXPRESSION_WRAPPERS = new Set(['TSAsExpression', 'TSSatisfiesExpression', 'TSNonNullExpression', 'TSTypeAssertion', 'TSInstantiationExpression'])
 
 function normalize(filePath) {
@@ -27,7 +27,7 @@ function normalize(filePath) {
 
 function area(filePath) {
   const f = normalize(filePath)
-  const agent = /(?:^|\/)(agent|claude)\/(src|test|e2e)\/(.+)$/.exec(f)
+  const agent = /(?:^|\/)(agent|claude|codex)\/(src|test|e2e)\/(.+)$/.exec(f)
   if (agent) return { kind: 'agent', app: agent[1], part: agent[2], rel: agent[3], root: f.slice(0, agent.index + (agent[0].startsWith('/') ? 1 : 0)) + agent[1] }
   const web = /(?:^|\/)web\/([a-z][a-z0-9-]*)\/(src|test)\/(.+)$/.exec(f)
   if (web) return { kind: 'web', app: web[1], part: web[2], rel: web[3], root: f.slice(0, web.index + (web[0].startsWith('/') ? 1 : 0)) + 'web' }
@@ -126,7 +126,7 @@ function inside(where, ...prefixes) {
 export default {
   meta: { name: 'loftbox-guard' },
   rules: {
-    'no-comments': rule('Disallow comments in web/, agent/ and claude/ source', (context) => {
+    'no-comments': rule('Disallow comments in web/ and agent source', (context) => {
       if (area(context.filename).kind === 'other' || isDeclaration(context.filename)) return {}
       return {
         Program() {
@@ -137,7 +137,7 @@ export default {
       }
     }),
 
-    'no-cross-boundary-import': rule('Keep agent/, claude/, each web app and web/shared apart', (context) => {
+    'no-cross-boundary-import': rule('Keep each agent, web app and web/shared apart', (context) => {
       const where = area(context.filename)
       if (where.kind === 'other') return {}
       const dir = posix.dirname(normalize(context.filename))
@@ -252,7 +252,7 @@ export default {
       return { Literal: check, TemplateLiteral: check, JSXText: check }
     }),
 
-    'no-unconfined-fs': rule('node:fs only through agent/src/confined and claude/src/confined', (context) => {
+    'no-unconfined-fs': rule('node:fs only through designated confined directories', (context) => {
       const where = area(context.filename)
       if (where.kind !== 'agent' || where.part !== 'src' || inside(where, 'confined')) return {}
       return moduleSources((node, specifier) => {
@@ -260,7 +260,7 @@ export default {
       })
     }),
 
-    'no-child-process': rule('Processes start only in agent/src/tools/shell and claude/src/process.ts', (context) => {
+    'no-child-process': rule('Processes start only in designated agent process modules', (context) => {
       const where = area(context.filename)
       if (where.kind !== 'agent' || where.part !== 'src' || inside(where, processHome[where.app])) return {}
       return moduleSources((node, specifier) => {

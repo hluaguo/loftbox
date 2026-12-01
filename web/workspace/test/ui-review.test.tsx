@@ -197,6 +197,8 @@ test("a dropped terminal is an ErrorNotice", async () => {
 test("the focus target heading keeps the shared focus ring", async () => {
   render(() => (
     <Settings
+          sessions={[]}
+          onAccountAction={() => undefined}
       agents={[]}
       signIn={{}}
       vaults={{}}

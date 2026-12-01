@@ -53,6 +53,11 @@ A result from an MCP tool is refused above 1 MiB of text, or above 4 MiB of all 
 
 `claude/test` drives the real ACP server with a scripted SDK query, so it needs no binary. `loftdev smoke agents` runs the packaged agent with the real binary.
 
+
+## Loft-codex
+
+The [Codex app-server adapter](codex.md) is the first-party replacement for the Codex ACP package. `codex/src/process.ts` owns the app-server process, `acp.ts` owns the ACP connection and native thread identity, `session.ts` owns turns and configuration, `updates.ts` projects item and usage events, `models.ts` handles model discovery, and `accounts.ts` handles the provider's own account operations. The package uses the pinned native CLI, preserves its home and thread IDs, and does not read credentials. `codex/test` drives the ACP adapter against a scripted native peer; `loftdev smoke agents` also exercises the packaged binary through the fixture gateway.
+
 ## Adding an agent
 
 Set `services.loftbox.guest.agents.<name>` with `package`, `command`, `env`, `policy` and `signInHosts`; the operator decides what is installed, the admin decides at runtime which tenants may use it and how it signs in. The portal computes that agent's egress identity token at bind and writes `agents.json` into the config share, and `loft-setup` renders the env file. Profiles for Claude Code and Codex live in `examples/agents/`.

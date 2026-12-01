@@ -10,7 +10,7 @@ One flake builds the host binary, the guest binary, the agent, the linters, the 
 | `devShells.<system>.default` | Go 1.27, Node 24, pnpm 12, Chromium for headless browser checks |
 | `nixosModules` | `host`, `guest`, `targets.ssh`; `default` is `host` |
 | `nixosConfigurations` | `dev` (the qemu-vm host), `example-google`, `example-entra` |
-| `checks.<system>` | `loftbox-vet`, `loftbox`, `loftd`, `loftdev`, the four web apps, `loft-agent`, `loft-oxlint`, the host source boundary, the oxlint run over `web/`, `agent/` and `claude/`, and the `prices.json` pin. `cua-computer-server` is a package but not a check |
+| `checks.<system>` | `loftbox-vet`, `loftbox`, `loftd`, `loftdev`, the four web apps, `loft-agent`, `loft-codex`, `loft-oxlint`, the host source boundary, the oxlint run over `web/`, `agent/`, `claude/` and `codex/`, and the `prices.json` pin. `cua-computer-server` is a package but not a check |
 
 ## Packages
 
@@ -28,6 +28,7 @@ The other derivations:
 
 - `loft-agent.nix` fetches pnpm deps (`fetcherVersion = 5`), runs `pnpm typecheck` in `buildPhase`, `pnpm test` in `checkPhase`, and installs with `pnpm install --prod --offline`, wrapped around Node with `--disable-warning=ExperimentalWarning` and `NODE_ENV=production`.
 - `loft-claude.nix` builds `claude/` the same way, and fails unless `@anthropic-ai/claude-agent-sdk` names the packaged `claude-code` version as its `claudeCodeVersion`: after a nixpkgs bump, move both together. The SDK's bundled platform binaries are dropped in `claude/pnpm-workspace.yaml`, the wrapper points `LOFT_CLAUDE_EXECUTABLE` at `pkgs.claude-code`, and its peer packages are development dependencies only for types. It is unfree, so it is neither a flake package nor a check; `loftdev smoke agents` builds it.
+- `loft-codex.nix` builds and checks `codex/` with the ACP SDK, and its wrapper points `LOFT_CODEX_EXECUTABLE` at the pinned published package from `codex-cli.nix`. The optional Codex profile uses this package instead of the former npm adapter.
 - `codex-cli.nix` pins the published Codex CLI 0.172.0 native npm distribution and companion resources for each Linux architecture, checks the installed CLI version, and leaves the binaries unmodified. The optional Codex profile points its ACP adapter at that package instead of the older CLI in the flake-wide nixpkgs pin, so GPT-6.2 works without upgrading the entire host.
 - `loft-oxlint.nix` carries the oxlint JS plugins, pinned so its hash is platform independent (`supportedArchitectures`).
 - `cua-computer-server.nix` pins the Python service the guest runs on loopback.

@@ -38,6 +38,8 @@ function settingsHarness() {
   render(() => (
     <LoftdContext value={createTestLoftd({ delayScale: 0 })}>
       <Settings
+        sessions={[]}
+        onAccountAction={() => undefined}
         agents={state.agents}
         signIn={state.signIn}
         vaults={{}}

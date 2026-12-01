@@ -952,6 +952,7 @@ export function Composer(props: {
   }
   const model = () => props.config.find((o) => o.category === "model" && o.type === "select")
   const mode = () => props.config.find((o) => o.category === "mode" && o.type === "select")
+  const thoughtLevel = () => props.config.find((o) => o.category === "thought_level" && o.type === "select")
   return (
     <FileInput aria-label="Attach files" multiple value={selectedFiles()} onValueChange={(picked, details) => {
       setSelectedFiles(picked)
@@ -1053,6 +1054,18 @@ export function Composer(props: {
             <Show when={contextWarning(props.usage)}>{(warning) => <span class="text-xs text-warning">{warning()}</span>}</Show>
             <Show when={uploading().length > 0}>
               <span class="text-xs text-ink-subtle">{sendPending() ? "Sends when uploads finish" : "Uploading files…"}</span>
+            </Show>
+            <Show when={thoughtLevel()}>
+              {(option) => (
+                <div data-composer="reasoning" class="flex min-w-0 max-w-28 shrink-0 [&>button]:min-w-0 [&>button>span:first-child]:truncate">
+                  <ChoiceSelect
+                    label={option().name}
+                    items={selectChoices(option())}
+                    value={currentValue(option())}
+                    onValueChange={(value) => props.onConfigure(option().id, value)}
+                  />
+                </div>
+              )}
             </Show>
             <Show when={model()} fallback={props.modelPicker}>
               {(option) => (

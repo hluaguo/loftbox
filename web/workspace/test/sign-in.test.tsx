@@ -2,6 +2,7 @@ import type { AcpChannel, AgentInfo, ClientMessage, Loftd, ServerMessage, Termin
 import { signInTerminalPath } from "@loftbox/shared/api"
 import { fireEvent, render, screen, waitFor, within } from "@solidjs/testing-library"
 import { createRoot, flush } from "solid-js"
+import { createAgent } from "@ui-sdk/solid/agent"
 import { expect, test } from "vitest"
 import { App } from "../src/app.tsx"
 import { createWorkspace } from "../src/state/workspace.ts"
@@ -243,4 +244,143 @@ test("a task started before sign-in starts again once sign-in succeeds", () => {
   ])
   expect(requests[0]?.requestId).not.toBe(requests[1]?.requestId)
   stop()
+})
+
+const managedCodex: AgentInfo = {
+  ...codex,
+  accountManagement: true,
+  authMethods: [{ id: "chat-gpt-device-code", name: "Continue with ChatGPT" }],
+  providerAccount: { state: "signed-out", provider: "chatgpt" },
+}
+
+const connectedCodex: AgentInfo = {
+  ...managedCodex,
+  needsSignIn: false,
+  providerAccount: {
+    state: "signed-in",
+    provider: "chatgpt",
+    email: "user@example.test",
+    workspace: "Personal",
+    plan: "plus",
+    usage: {
+      checkedAt: "2026-11-30T01:00:00Z",
+      windows: [
+        { id: "primary", usedPercent: 33, windowMinutes: 300, resetsAt: "2026-11-30T05:00:00Z" },
+        { id: "secondary", usedPercent: 85, windowMinutes: 10080, resetsAt: "2026-12-07T01:00:00Z" },
+      ],
+    },
+  },
+}
+
+test("managed Codex uses actual account state rather than an open transport", async () => {
+  const { api, emit } = channel()
+  renderWith(api)
+  emit({ type: "agents", defaultAgent: "codex", agents: [{ ...managedCodex, connected: true, needsSignIn: false }] })
+  await openSettings()
+  const row = screen.getByRole("region", { name: "Sign in to Codex" })
+  expect(within(row).getByText("Not signed in")).toBeTruthy()
+  expect(within(row).getByRole("button", { name: "Continue with ChatGPT" })).toBeTruthy()
+  expect(within(row).queryByText("Signed in", { exact: true })).toBeNull()
+})
+
+test("connected Codex shows actual plan, usage and native disconnect without vault reset", async () => {
+  const { api, sent, emit } = channel()
+  renderWith(api)
+  emit({ type: "agents", defaultAgent: "codex", agents: [connectedCodex] })
+  await openSettings()
+  const row = screen.getByRole("region", { name: "Sign in to Codex" })
+  expect(within(row).getByText("user@example.test")).toBeTruthy()
+  expect(within(row).getByText("ChatGPT Plus")).toBeTruthy()
+  expect(within(row).getByRole("meter", { name: "Codex 5-hour limit" }).getAttribute("aria-valuenow")).toBe("33")
+  expect(within(row).getByRole("meter", { name: "Codex weekly limit" }).getAttribute("aria-valuenow")).toBe("85")
+  expect(within(row).getAllByText(/Resets /)).toHaveLength(2)
+  expect(within(row).queryByRole("button", { name: "Continue with ChatGPT" })).toBeNull()
+  const manage = within(row).getByRole("link", { name: "Manage subscription" })
+  expect(manage.getAttribute("href")).toBe("https://chatgpt.com/#settings/Usage")
+  expect(manage.getAttribute("rel")).toBe("noopener noreferrer")
+  sent.splice(0)
+  fireEvent.click(within(row).getByRole("button", { name: "Refresh usage" }))
+  expect(sent).toContainEqual({ type: "account.refresh", agent: "codex" })
+  await within(row).findByRole("button", { name: "Refreshing…" })
+  emit({ type: "account.result", agent: "codex", operation: "account.refresh", ok: true })
+  const disconnect = await within(row).findByRole("button", { name: "Disconnect" })
+  await waitFor(() => expect((disconnect as HTMLButtonElement).disabled).toBe(false))
+  fireEvent.click(disconnect)
+  expect(await within(row).findByText(/Your saved tasks stay here/)).toBeTruthy()
+  expect(sent.some((message) => message.type === "account.logout")).toBe(false)
+  fireEvent.click(await within(row).findByRole("button", { name: "Disconnect account" }))
+  expect(sent).toContainEqual({ type: "account.logout", agent: "codex" })
+  expect(sent.some((message) => message.type === "vault.reset")).toBe(false)
+  emit({ type: "agents", defaultAgent: "codex", agents: [managedCodex] })
+  emit({ type: "account.result", agent: "codex", operation: "account.logout", ok: true })
+  await within(row).findByRole("button", { name: "Continue with ChatGPT" })
+  expect(within(row).queryByText("user@example.test")).toBeNull()
+  expect(within(row).queryAllByRole("meter")).toHaveLength(0)
+})
+
+test("managed device flow keeps the code and cancellation available after opening ChatGPT", async () => {
+  const { api, sent, emit } = channel()
+  renderWith(api)
+  emit({ type: "agents", defaultAgent: "codex", agents: [managedCodex] })
+  await openSettings()
+  fireEvent.click(await screen.findByRole("button", { name: "Continue with ChatGPT" }))
+  emit({ type: "elicitation", agent: "codex", requestId: "device", message: "Sign in to ChatGPT and enter this code: ABCD-1234", url: "https://auth.openai.com/codex/device" })
+  const link = await screen.findByRole("link", { name: "Open link" })
+  link.addEventListener("click", (event) => event.preventDefault())
+  fireEvent.click(link)
+  await screen.findByText(/Finish signing in on auth.openai.com/)
+  expect(screen.getByText("ABCD-1234")).toBeTruthy()
+  fireEvent.click(screen.getByRole("button", { name: "Cancel" }))
+  expect(sent).toContainEqual({ type: "account.cancel", agent: "codex" })
+  emit({ type: "account.result", agent: "codex", operation: "account.cancel", ok: true })
+  emit({ type: "elicitation.done", agent: "codex", requestId: "device" })
+  emit({ type: "authenticated", agent: "codex", methodId: "chat-gpt-device-code", ok: false })
+  await screen.findByRole("button", { name: "Continue with ChatGPT" })
+  expect(screen.queryByText(/Sign-in didn't finish/)).toBeNull()
+})
+
+test("unavailable limits are not displayed as zero and connection remains usable", async () => {
+  const { api, emit } = channel()
+  renderWith(api)
+  emit({
+    type: "agents", defaultAgent: "codex",
+    agents: [{ ...connectedCodex, providerAccount: { state: "signed-in", provider: "chatgpt", plan: "plus", usage: { checkedAt: "2026-11-30T01:00:00Z", windows: [], unavailable: true } } }],
+  })
+  await openSettings()
+  expect(await screen.findByText("ChatGPT didn't report usage. Your account is still connected.")).toBeTruthy()
+  expect(screen.queryAllByRole("meter")).toHaveLength(0)
+  expect(screen.getByRole("button", { name: "Disconnect" })).toBeTruthy()
+})
+
+test("provider account actions are discoverable and confirmation can be dismissed without sign-out", async () => {
+  const { api, sent, emit } = channel()
+  renderWith(api)
+  emit({ type: "agents", defaultAgent: "codex", agents: [connectedCodex] })
+  await openSettings()
+  const ui = createAgent()
+  const labels = ui.snapshot().filter((entry) => !entry.offPage && entry.component !== "more").map((entry) => entry.label)
+  expect(labels).toContain("Refresh usage")
+  expect(labels).toContain("Disconnect")
+  const action = await ui.act({ steps: [{ ref: "Disconnect", action: "press" }] })
+  expect(action.ok, action.error?.message).toBe(true)
+  await screen.findByRole("button", { name: "Disconnect account" })
+  await waitFor(() => expect(document.activeElement).toBe(screen.getByRole("button", { name: "Cancel" })))
+  fireEvent.keyDown(document, { key: "Escape" })
+  await waitFor(() => expect(document.activeElement).toBe(screen.getByRole("button", { name: "Disconnect" })))
+  expect(sent.some((message) => message.type === "account.logout")).toBe(false)
+})
+
+test("a background usage refresh does not finish a pending disconnect", async () => {
+  const { api, sent, emit } = channel()
+  renderWith(api)
+  emit({ type: "agents", defaultAgent: "codex", agents: [connectedCodex] })
+  await openSettings()
+  expect(sent).toContainEqual({ type: "account.refresh", agent: "codex" })
+  fireEvent.click(await screen.findByRole("button", { name: "Disconnect" }))
+  fireEvent.click(await screen.findByRole("button", { name: "Disconnect account" }))
+  await screen.findByText("Disconnecting…")
+  emit({ type: "account.result", agent: "codex", operation: "account.refresh", ok: true })
+  flush()
+  expect(screen.getByText("Disconnecting…")).toBeTruthy()
+  expect((screen.getByRole("button", { name: "Disconnect" }) as HTMLButtonElement).disabled).toBe(true)
 })

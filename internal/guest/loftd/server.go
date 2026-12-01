@@ -184,10 +184,10 @@ func (s *Server) status(w http.ResponseWriter, r *http.Request) {
 	if s.cfg.ACP != nil {
 		agents = s.cfg.ACP.Agents()
 		busy = s.cfg.ACP.Busy()
-		for _, a := range agents {
-			if !a.Ready {
+		for i := range agents {
+			agents[i].ProviderAccount = nil
+			if !agents[i].Ready {
 				ready = false
-				break
 			}
 		}
 	}

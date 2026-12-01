@@ -1,5 +1,8 @@
 export type {
   Account,
+  AccountAction,
+  ProviderAccount,
+  ProviderUsageWindow,
   AcpChannel,
   AgentInfo,
   ClientMessage,

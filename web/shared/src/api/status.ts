@@ -1,16 +1,7 @@
-import type { AuthMethod } from "@agentclientprotocol/sdk"
 import { requestJson, type ApiOptions } from "./http.ts"
 import type { Account, AgentInfo, StatusApi, WorkspaceStatus } from "./protocol.ts"
 
-type ServerAgent = {
-  readonly name: string
-  readonly label: string
-  readonly signIn?: string
-  readonly ready?: boolean
-  readonly connected?: boolean
-  readonly default?: boolean
-  readonly authMethods?: readonly AuthMethod[]
-}
+type ServerAgent = AgentInfo
 
 type ServerHealth = {
   readonly ok?: boolean
@@ -39,15 +30,7 @@ type ServerStatus = {
 }
 
 function agentOf(agent: ServerAgent): AgentInfo {
-  return {
-    name: agent.name,
-    label: agent.label,
-    default: agent.default === true,
-    signIn: agent.signIn,
-    ready: agent.ready,
-    connected: agent.connected,
-    authMethods: agent.authMethods,
-  }
+  return { ...agent, default: agent.default === true }
 }
 
 function accountOf(account: ServerAccount | undefined): Account | undefined {

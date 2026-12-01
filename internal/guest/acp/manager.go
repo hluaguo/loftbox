@@ -33,16 +33,18 @@ type Config struct {
 }
 
 type AgentStatus struct {
-	Name        string       `json:"name"`
-	Label       string       `json:"label"`
-	SignIn      string       `json:"signIn"`
-	Ready       bool         `json:"ready"`
-	Connected   bool         `json:"connected"`
-	Default     bool         `json:"default,omitempty"`
-	AuthMethods []AuthMethod `json:"authMethods,omitempty"`
-	NeedsSignIn bool         `json:"needsSignIn,omitempty"`
-	Vault       vault.State  `json:"vault,omitempty"`
-	VaultID     string       `json:"vaultId,omitempty"`
+	Name              string           `json:"name"`
+	Label             string           `json:"label"`
+	SignIn            string           `json:"signIn"`
+	Ready             bool             `json:"ready"`
+	Connected         bool             `json:"connected"`
+	Default           bool             `json:"default,omitempty"`
+	AuthMethods       []AuthMethod     `json:"authMethods,omitempty"`
+	NeedsSignIn       bool             `json:"needsSignIn,omitempty"`
+	AccountManagement bool             `json:"accountManagement,omitempty"`
+	ProviderAccount   *ProviderAccount `json:"providerAccount,omitempty"`
+	Vault             vault.State      `json:"vault,omitempty"`
+	VaultID           string           `json:"vaultId,omitempty"`
 }
 
 type SessionSummary struct {
@@ -82,15 +84,19 @@ type PermissionPrompt struct {
 }
 
 type agentConn struct {
-	spec          setup.RuntimeAgent
-	dialMu        sync.Mutex
-	conn          *Conn
-	init          InitializeResult
-	needsSignIn   bool
-	vaultMu       sync.Mutex
-	catalogGate   chan struct{}
-	discovering   bool
-	discoverAgain bool
+	spec              setup.RuntimeAgent
+	dialMu            sync.Mutex
+	conn              *Conn
+	init              InitializeResult
+	needsSignIn       bool
+	accountMu         sync.Mutex
+	accountChecking   bool
+	accountManagement bool
+	providerAccount   *ProviderAccount
+	vaultMu           sync.Mutex
+	catalogGate       chan struct{}
+	discovering       bool
+	discoverAgain     bool
 }
 
 type agentSessKey struct {
@@ -229,16 +235,18 @@ func (m *Manager) Agents() []AgentStatus {
 		ac := m.agentConns[name]
 		_, err := os.Stat(ac.spec.Socket)
 		out = append(out, AgentStatus{
-			Vault:       vaults[name],
-			VaultID:     ac.spec.VaultID,
-			Name:        ac.spec.Name,
-			Label:       ac.spec.Label,
-			SignIn:      ac.spec.SignIn,
-			Ready:       err == nil,
-			Connected:   ac.conn != nil,
-			Default:     ac.spec.Name == m.cfg.DefaultAgent,
-			AuthMethods: ac.init.AuthMethods,
-			NeedsSignIn: ac.needsSignIn,
+			Vault:             vaults[name],
+			VaultID:           ac.spec.VaultID,
+			Name:              ac.spec.Name,
+			Label:             ac.spec.Label,
+			SignIn:            ac.spec.SignIn,
+			Ready:             err == nil,
+			Connected:         ac.conn != nil,
+			Default:           ac.spec.Name == m.cfg.DefaultAgent,
+			AuthMethods:       ac.init.AuthMethods,
+			NeedsSignIn:       ac.needsSignIn,
+			AccountManagement: ac.accountManagement && (vaults[name] == "" || vaults[name] == vault.Open),
+			ProviderAccount:   visibleProviderAccount(ac, vaults[name]),
 		})
 	}
 	return out
@@ -757,10 +765,17 @@ func (m *Manager) Authenticate(ctx context.Context, agentName, methodID string) 
 	if methodID == "" {
 		return "", fmt.Errorf("agent %q has no authMethods", agentName)
 	}
+	found := false
 	for _, am := range init.AuthMethods {
+		if am.ID == methodID {
+			found = true
+		}
 		if am.ID == methodID && am.Type == "terminal" {
 			return "", fmt.Errorf("auth method %q of agent %q runs in its sign-in terminal, /auth/%s/terminal", methodID, agentName, agentName)
 		}
+	}
+	if !found {
+		return "", fmt.Errorf("agent %q has no auth method %q", agentName, methodID)
 	}
 	if err := conn.Call(ctx, "authenticate", AuthenticateParams{MethodID: methodID}, nil); err != nil {
 		return methodID, fmt.Errorf("authenticate %s: %w", agentName, err)
@@ -932,11 +947,19 @@ func (m *Manager) ensureConn(ctx context.Context, agentName string) (*Conn, Init
 	m.mu.Lock()
 	ac.conn = conn
 	ac.init = initRes
+	ac.accountManagement = ac.spec.SignIn == "user" && initRes.AgentCapabilities.Meta.LoftboxAccount
+	if !ac.accountManagement {
+		ac.providerAccount = nil
+	}
 	m.mu.Unlock()
 	return conn, initRes, nil
 }
 
 func (m *Manager) handleNotify(agentName string, conn *Conn, method string, params json.RawMessage) {
+	if method == accountUpdatedMethod {
+		m.handleProviderAccountUpdate(agentName, conn, params)
+		return
+	}
 	if method == "elicitation/complete" {
 		m.completeElicitation(agentName, params)
 		return
@@ -1039,10 +1062,12 @@ func (m *Manager) handleRequest(ctx context.Context, agentName, method string, p
 func (m *Manager) handleConnClose(agentName string, conn *Conn, err error) {
 	m.cfg.Log.Info("acp connection closed", "agent", agentName, "err", err)
 	m.mu.Lock()
-	defer m.mu.Unlock()
+	accountChanged := false
 	if ac := m.agentConns[agentName]; ac != nil && ac.conn == conn {
 		ac.conn = nil
 		ac.init = InitializeResult{}
+		accountChanged = ac.accountManagement
+		ac.providerAccount = nil
 	}
 	for _, ls := range m.sessions {
 		if ls.meta.Agent == agentName {
@@ -1063,6 +1088,10 @@ func (m *Manager) handleConnClose(agentName string, conn *Conn, err error) {
 		if pe.prompt.Agent == agentName {
 			m.dropElicitationLocked(reqID, pe)
 		}
+	}
+	m.mu.Unlock()
+	if accountChanged {
+		m.broadcastAgents()
 	}
 }
 

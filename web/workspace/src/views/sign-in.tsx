@@ -1,5 +1,5 @@
 import type { AuthMethod } from "@agentclientprotocol/sdk"
-import type { AgentInfo, ElicitationAction, TerminalSession } from "@loftbox/shared/api"
+import type { AccountAction, AgentInfo, ElicitationAction, TerminalSession } from "@loftbox/shared/api"
 import { useDocumentEvent, useStickToBottom, useSubscription, useTimeout } from "@loftbox/shared/effects"
 import { Button } from "@loftbox/shared/ui/button"
 import { ErrorNotice } from "@loftbox/shared/ui/error-notice"
@@ -9,6 +9,7 @@ import { LiveStatus } from "@loftbox/shared/ui/status"
 import { Input } from "@ui-sdk/solid/input"
 import { createMemo, createSignal, For, Show } from "solid-js"
 import { useLoftd } from "../loftd-context.ts"
+import { ProviderAccountDetails } from "./provider-account.tsx"
 import type { SignInPrompt, SignInState, VaultView } from "../state/workspace.ts"
 
 const ESC = 27
@@ -162,10 +163,11 @@ function OpenLink(props: { url: string; label: string; onAnswer: (action: Elicit
   )
 }
 
-function DeviceCodePrompt(props: { prompt: SignInPrompt; code: string; onAnswer: (action: ElicitationAction) => void }) {
+function DeviceCodePrompt(props: { prompt: SignInPrompt; code: string; onAnswer: (action: ElicitationAction) => void; onCancel?: () => void; cancelling?: boolean }) {
   return (
     <div class="flex flex-col gap-3 rounded-lg border border-line bg-sunken p-3">
-      <Show when={!props.prompt.accepted} fallback={<Accepted url={props.prompt.url} />}>
+      <Show when={!props.prompt.accepted || props.onCancel !== undefined} fallback={<Accepted url={props.prompt.url} />}>
+        <Show when={props.prompt.accepted}><Accepted url={props.prompt.url} /></Show>
         <ol class="flex list-decimal flex-col gap-2 ps-5 marker:text-xs marker:text-ink-subtle">
           <li class="flex flex-col gap-1">
             <span class="text-xs/5 text-ink">Open this link in your browser</span>
@@ -183,9 +185,9 @@ function DeviceCodePrompt(props: { prompt: SignInPrompt; code: string; onAnswer:
           </li>
         </ol>
         <div class="flex flex-wrap items-center gap-2">
-          <OpenLink url={props.prompt.url} label="Open link" onAnswer={props.onAnswer} />
-          <Button size="sm" variant="ghost" onClick={() => props.onAnswer("decline")}>
-            Cancel
+          <OpenLink url={props.prompt.url} label="Open link" onAnswer={(action) => { if (!props.prompt.accepted) props.onAnswer(action) }} />
+          <Button size="sm" variant="ghost" disabled={props.cancelling} onClick={() => props.onCancel ? props.onCancel() : props.onAnswer("decline")}>
+            {props.cancelling ? "Cancelling…" : "Cancel"}
           </Button>
         </div>
       </Show>
@@ -214,6 +216,8 @@ export type SignInCardProps = {
   state: SignInState | undefined
   status: string
   vault?: VaultView | undefined
+  working?: boolean
+  onAccountAction?: (action: AccountAction) => void
   prompts: readonly SignInPrompt[]
   onSignInAgain?: () => void
   onMethod: (methodId: string) => void
@@ -225,7 +229,8 @@ export type SignInCardProps = {
 function signInLine(label: string, status: string): string {
   if (status.startsWith("Signing")) return `${label} is signing in.`
   if (status.startsWith("Signed")) return `${label} is signed in.`
-  return `${label} isn't signed in.`
+  if (status === "Not signed in") return `${label} isn't signed in.`
+  return `${label}: ${status}.`
 }
 
 export function accountBlurb(label: string): string {
@@ -246,6 +251,9 @@ export function SignInCardBody(props: SignInCardProps) {
     }
   })
   const methods = () => signInMethods(props.agent)
+  const managed = () => props.agent.accountManagement === true && props.onAccountAction !== undefined
+  const canConnect = () => !managed() || props.agent.providerAccount?.state === "signed-out"
+  const cancelLogin = () => props.onAccountAction?.("account.cancel")
   const lost = () => props.vault?.lost === true
   const preparing = () => props.vault?.busy === true
   const busy = () => props.state?.busy === true || terminal() !== null || preparing()
@@ -319,7 +327,7 @@ export function SignInCardBody(props: SignInCardProps) {
           <p class="text-xs/5 text-ink-muted">{accountBlurb(props.agent.label)}</p>
         </div>
         <div class="flex min-w-0 flex-1 flex-col gap-2 sm:items-end">
-          <Show when={!lost() && !busy()}>
+          <Show when={!lost() && !busy() && canConnect()}>
             <Show
               when={methods().length > 0}
               fallback={<p class="text-xs/5 text-ink-muted">{props.agent.label} didn't offer a way to sign in from here. Ask your admin to switch it to your workspace's account.</p>}
@@ -327,7 +335,7 @@ export function SignInCardBody(props: SignInCardProps) {
               <div class="flex flex-wrap items-center gap-2 sm:justify-end">
                 <For each={methods()}>
                   {(method, index) => (
-                    <Button size="sm" variant={index() === 0 ? "primary" : "secondary"} onClick={() => start(method)}>
+                    <Button size="sm" variant={index() === 0 ? "primary" : "secondary"} disabled={props.state?.accountAction !== undefined || (managed() && props.working)} onClick={() => start(method)}>
                       {method.name}
                     </Button>
                   )}
@@ -340,16 +348,22 @@ export function SignInCardBody(props: SignInCardProps) {
               <Spinner class="size-3.5" />
               Signing in…
             </span>
+            <Show when={managed() && props.state?.busy}>
+              <Button size="sm" variant="ghost" disabled={props.state?.accountAction === "account.cancel"} onClick={cancelLogin}>Cancel sign-in</Button>
+            </Show>
           </Show>
         </div>
       </div>
+      <Show when={managed() && !lost() && !preparing() && !props.state?.busy}>
+        <ProviderAccountDetails agent={props.agent} state={props.state} working={props.working} onAction={(action) => props.onAccountAction?.(action)} />
+      </Show>
       <Show when={props.state?.error}>{(error) => <ErrorNotice message={error()} />}</Show>
       <For each={props.prompts}>
         {(prompt) => {
           const code = createMemo(() => deviceCode(prompt.message))
           return (
             <Show when={code()} fallback={<LinkPrompt prompt={prompt} onAnswer={(action) => props.onAnswer(prompt.requestId, action)} />}>
-              {(value) => <DeviceCodePrompt prompt={prompt} code={value()} onAnswer={(action) => props.onAnswer(prompt.requestId, action)} />}
+              {(value) => <DeviceCodePrompt prompt={prompt} code={value()} onAnswer={(action) => props.onAnswer(prompt.requestId, action)} onCancel={managed() ? cancelLogin : undefined} cancelling={props.state?.accountAction === "account.cancel"} />}
             </Show>
           )
         }}

@@ -76,7 +76,12 @@ type InitializeParams struct {
 	ClientInfo         Implementation     `json:"clientInfo"`
 }
 
+type AgentCapabilityMeta struct {
+	LoftboxAccount bool `json:"loftboxAccount,omitempty"`
+}
+
 type AgentCapabilities struct {
+	Meta                AgentCapabilityMeta `json:"_meta,omitempty"`
 	LoadSession         bool                `json:"loadSession"`
 	PromptCapabilities  json.RawMessage     `json:"promptCapabilities,omitempty"`
 	McpCapabilities     json.RawMessage     `json:"mcpCapabilities,omitempty"`

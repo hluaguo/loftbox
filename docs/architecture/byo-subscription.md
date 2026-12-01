@@ -37,13 +37,13 @@ An agent has one package and two environments. `env` applies when the admin puts
 | Agent | `env` (gateway) | `userEnv` (user) |
 |---|---|---|
 | Claude Code (`examples/agents/claude.nix`) | `ANTHROPIC_BASE_URL`/`ANTHROPIC_API_KEY` from the gateway, telemetry off; `loft-claude` turns `WebSearch` and `WebFetch` off so P10 holds | `DISABLE_AUTOUPDATER=1` only |
-| Codex (`examples/agents/codex.nix`) | a `loftbox` model provider pointing at the gateway, `NO_BROWSER=1`, web search off | no `NO_BROWSER` (it hides the ChatGPT methods), the default OpenAI provider, `cli_auth_credentials_store = "file"` so `auth.json` lands in the vault, updates off |
+| Codex (`examples/agents/codex.nix`) | a `loftbox` model provider pointing at the gateway, web search off | the native OpenAI provider, `cli_auth_credentials_store = "file"` so the credential stays in the vault, updates off |
 
 In both modes `loft-claude` starts `pkgs.claude-code` itself, unwrapped.
 
-Both Codex sign-in modes use the same published CLI and companion binaries, pinned by the optional profile in `nix/packages/codex-cli.nix`. CLI 0.172.0 supports GPT-6.2 without changing the pinned ACP adapter or Loftbox's gateway tool policy.
+Both Codex sign-in modes use the same published CLI and companion binaries, pinned by the optional profile in `nix/packages/codex-cli.nix`. CLI 0.172.0 supports GPT-6.2 without changing Loftbox's gateway tool policy.
 
-`codex-acp` hides `chat-gpt` when `NO_BROWSER` is set. `loft-claude` ignores it.
+`loft-codex` offers native device sign-in and account management only in personal mode. Its app-server launch configuration is derived from the same gateway environment that Loftbox passes to `loft-agent`. See [Codex app-server](codex.md).
 
 ## Sign-in
 
@@ -64,14 +64,14 @@ ACP defines how a client signs an agent in: `initialize` returns `authMethods`, 
 
 ### URL elicitation (Codex)
 
-`codex-acp` 2.12.1 offers `chat-gpt-device-code` only to a client that advertises `elicitation.url`. During `authenticate` it sends `elicitation/create` with `mode: "url"`, the verification URL and a message containing the one-time code, waits for `{action: "accept"}`, then polls until the user finishes, and ends with `elicitation/complete`.
+`loft-codex` offers `chat-gpt-device-code` (Continue with ChatGPT) only to a client that advertises `elicitation.url`. Its app-server starts native `chatgptDeviceCode` authorization. ACP URL elicitation carries the provider's verification URL and one-time code; the native client handles polling, token storage and refresh. The adapter waits for the matching account-login completion event and verifies `account/read`, then sends `elicitation/complete`. Cancellation, including after the browser link opens, cancels that same native login attempt.
 
 - `loftd` advertises `elicitation: {url: {}}` only to agents on `user` sign-in, and declines form-mode elicitations.
 - The URL must be `https` and its host must be in that agent's `signInHosts`, so an agent can't use the sign-in card to send the user anywhere else.
 - `loftd` sends `elicitation {agent, requestId, message, url}` to every tab, and the first answer wins, as with permissions. `elicitation/complete` and a closed agent connection both send `elicitation.done {requestId}`.
 - `authenticate` runs off the WebSocket read loop, because the elicitation answer arrives on the same socket.
 
-The `chat-gpt` method (browser plus localhost callback) can't work, because the user's browser can't reach the guest's loopback. The workspace UI hides it whenever `chat-gpt-device-code` is offered.
+A localhost callback cannot reach the guest from the user's browser, so the adapter offers the device-code method rather than a callback relay or token transfer. The optional account extension lets loftd check signed-in state, email, plan and quota via the agent, independently of task discovery. Sign-in verification for this extension does not create a probe thread. **Disconnect** calls native logout, invalidates the agent connection, and preserves the encrypted home and task history. The provider's own usage/settings page handles subscription purchases and changes.
 
 ## The vault
 
@@ -121,7 +121,7 @@ The per-slot source address is not built. It needs IPv6 egress on the host, whic
 | Owner | Core, because it is the ACP client's `authenticate` path and the guest's storage. |
 | Rich interaction | No. A card, a terminal and a link. |
 | Continuity | The vault unlocks from any tab in the browser that holds the key, idle stop and wake need no new step, and sessions are unaffected. |
-| Status and control | The card shows which agent and which account mode. **Sign in again** resets the vault, and the admin can switch the agent back to gateway at any time. A separate sign-out action is not built. |
+| Status and control | The card shows which agent and which account mode. **Sign in again** resets the vault, and the admin can switch the agent back to gateway at any time. Codex exposes a separate native disconnect action that keeps the encrypted home and task history, and reports its plan and quota windows. |
 
 ## Build order
 
@@ -134,3 +134,4 @@ The per-slot source address is not built. It needs IPv6 egress on the host, whic
 | 5 | The vault: `loftd vault`, `loft-vault` units, `vault.*` messages, `HOME` on the mount | built |
 | 6 | A check that a stopped tenant image holds no plaintext credential | planned |
 | 7 | One egress source address per slot | planned |
+| 8 | Native Codex app-server adapter, account discovery, login cancellation, logout and subscription usage | built |
