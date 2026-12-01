@@ -125,8 +125,6 @@
               system = "x86_64-linux";
               modules = [ self.nixosModules.host ] ++ modules;
             };
-        in
-        {
           dev = lib.nixosSystem {
             system = "x86_64-linux";
             modules = [
@@ -136,6 +134,12 @@
               })
               ./nix/modules/targets/dev-vm.nix
             ];
+          };
+        in
+        {
+          inherit dev;
+          dev-deepseek = dev.extendModules {
+            modules = [ (import ./cmd/loftdev/deepseek.nix { inherit self; }) ];
           };
           example-google = host [
             self.nixosModules.targets.ssh

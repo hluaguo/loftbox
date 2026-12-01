@@ -1,5 +1,6 @@
+import { randomUUID } from "node:crypto";
 import { constants } from "node:fs";
-import { lstat, mkdir, open, readdir, readFile, realpath, rename, rm } from "node:fs/promises";
+import { link, lstat, mkdir, open, readdir, readFile, realpath, rename, rm } from "node:fs/promises";
 import path from "node:path";
 
 export class EscapeError extends Error {}
@@ -46,31 +47,53 @@ export class Workspace {
     }
   }
 
-  async read(rel: string): Promise<Buffer> {
+  async read(rel: string, maxBytes?: number): Promise<Buffer> {
     const file = await this.resolve(rel);
-    const handle = await open(file, constants.O_RDONLY | constants.O_NOFOLLOW).catch((err: NodeJS.ErrnoException) => {
+    const handle = await open(file, constants.O_RDONLY | constants.O_NOFOLLOW | (maxBytes === undefined ? 0 : constants.O_NONBLOCK)).catch((err: NodeJS.ErrnoException) => {
       if (err.code === "ELOOP") throw new EscapeError(`${rel} is a symbolic link`);
       throw err;
     });
     try {
-      return await handle.readFile();
+      if (maxBytes === undefined) return await handle.readFile();
+      const info = await handle.stat();
+      if (!info.isFile() || info.size > maxBytes) throw new Error(`${rel} is not a regular file within the ${maxBytes} byte limit`);
+      const chunks: Buffer[] = [];
+      let size = 0;
+      for (;;) {
+        const chunk = Buffer.alloc(Math.min(64 * 1024, maxBytes - size + 1));
+        const { bytesRead } = await handle.read(chunk);
+        if (bytesRead === 0) break;
+        size += bytesRead;
+        if (size > maxBytes) throw new Error(`${rel} exceeds the ${maxBytes} byte limit`);
+        chunks.push(chunk.subarray(0, bytesRead));
+      }
+      return Buffer.concat(chunks);
     } finally {
       await handle.close();
     }
   }
 
-  async write(rel: string, data: string | Buffer): Promise<void> {
+  async write(rel: string, data: string | Buffer, options: { overwrite?: boolean; signal?: AbortSignal } = {}): Promise<void> {
     const file = await this.resolve(rel);
     await mkdir(path.dirname(file), { recursive: true });
     await this.resolve(rel);
-    const tmp = path.join(path.dirname(file), `.loft-agent-${path.basename(file)}.tmp`);
-    const handle = await open(tmp, constants.O_WRONLY | constants.O_CREAT | constants.O_TRUNC | constants.O_NOFOLLOW, 0o660);
+    const tmp = path.join(path.dirname(file), `.loft-agent-${randomUUID()}.tmp`);
+    options.signal?.throwIfAborted();
+    const handle = await open(tmp, constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | constants.O_NOFOLLOW, 0o660);
     try {
-      await handle.writeFile(data);
+      try {
+        await handle.writeFile(data);
+      } finally {
+        await handle.close();
+      }
+      options.signal?.throwIfAborted();
+      await this.resolve(rel);
+      options.signal?.throwIfAborted();
+      if (options.overwrite === false) await link(tmp, file);
+      else await rename(tmp, file);
     } finally {
-      await handle.close();
+      await rm(tmp, { force: true });
     }
-    await rename(tmp, file);
   }
 
   async remove(rel: string): Promise<void> {

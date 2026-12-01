@@ -621,3 +621,26 @@ test("a reply starts at the column's edge, with no avatar gutter beside it", asy
   expect(classList(turn?.parentElement)).toContain("max-w-3xl")
   expect(screen.getByRole("textbox", { name: "Message Loft" })).toBeTruthy()
 })
+
+test("a connected action approval shows the actual tool and the arguments that will be sent", () => {
+  const item = {
+    ...permissionItem(threeOptions),
+    toolCall: { toolCallId: "record", title: "records · Write", kind: "execute" as const, rawInput: { server: "records", tool: "write", arguments: { record: "42", value: "Approved" } } },
+  }
+  render(() => <PermissionCard item={item} agent="Loft" onAnswer={noop} />)
+  expect(screen.getByText("Loft would like to use records · Write")).toBeTruthy()
+  expect(screen.getByText("Action details")).toBeTruthy()
+  expect(screen.getByText(/"record": "42"/)).toBeTruthy()
+  expect(screen.getByText(/"value": "Approved"/)).toBeTruthy()
+})
+
+test("an Office approval distinguishes replacement from creating a new file", () => {
+  const item = {
+    ...permissionItem(threeOptions),
+    toolCall: { toolCallId: "office", title: "Save Word document `brief.docx`", kind: "edit" as const, rawInput: { server: "loft-office", tool: "make_docx", arguments: { outPath: "brief.docx", markdown: "revised", overwrite: true } }, locations: [{ path: "brief.docx" }] },
+  }
+  render(() => <PermissionCard item={item} agent="Loft" onAnswer={noop} />)
+  expect(screen.getByText("Loft would like to save Word document `brief.docx`")).toBeTruthy()
+  expect(screen.getByText("Replace the existing file if it exists.")).toBeTruthy()
+  expect(screen.queryByText("Action details")).toBeNull()
+})

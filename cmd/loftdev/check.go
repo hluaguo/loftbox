@@ -170,6 +170,10 @@ func checkPricesPin(e *env) error {
 	if m == nil {
 		return errors.New("agent/pnpm-lock.yaml does not pin @earendil-works/pi-ai")
 	}
+	core := regexp.MustCompile(`(?m)^  '@earendil-works/pi-agent-core@([0-9][^':]*)':`).FindSubmatch(lock)
+	if core == nil || !bytes.Equal(core[1], m[1]) {
+		return errors.New("agent/pnpm-lock.yaml must pin pi-agent-core and pi-ai to the same version")
+	}
 	raw, err := os.ReadFile(filepath.Join(e.root, "gateway", "prices.json"))
 	if err != nil {
 		return fmt.Errorf("prices: %w", err)
@@ -266,6 +270,26 @@ func nixChecks(ctx context.Context, e *env) error {
 			fmt.Fprintf(e.stdout, "%s evaluates\n", c)
 		}
 		return nil
+	}); err != nil {
+		return err
+	}
+	if err := e.timed("nix: DeepSeek dev mode is explicit and uses a volatile host credential", func() error {
+		_, err := e.nixOutput(ctx, "eval", "--json", ".#nixosConfigurations", "--apply", `configs:
+let
+  offline = configs.dev.config;
+  live = configs.dev-deepseek.config;
+  credentials = cfg: cfg.systemd.services.loftbox-gateway.serviceConfig.LoadCredential;
+in
+assert offline.services.loftbox.gateway.providers == [];
+assert !(builtins.any (c: builtins.match "provider-deepseek:.*" c != null) (credentials offline));
+assert live.services.loftbox.gateway.providers == [ "deepseek" ];
+assert live.services.loftbox.gateway.defaultModels == [ "deepseek-flash" ];
+assert builtins.elem "provider-deepseek:`+devDeepSeekCredential+`" (credentials live);
+assert live.systemd.services.loftbox-gateway.wantedBy == [];
+assert live.systemd.services.loftbox-portal.wantedBy == [];
+assert builtins.elem "loftbox-portal.service" live.systemd.services.loftdev-deepseek-models.requiredBy;
+true`)
+		return err
 	}); err != nil {
 		return err
 	}

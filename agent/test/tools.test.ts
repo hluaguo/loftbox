@@ -36,7 +36,7 @@ async function runBigTool(kind: "text" | "image", size: number): Promise<Turn> {
     largest = Math.max(largest, JSON.stringify(params).length);
   });
   try {
-    h.faux.setResponses([fauxAssistantMessage([fauxToolCall("big", {})], { stopReason: "toolUse" }), fauxAssistantMessage("done")]);
+    h.faux.setResponses([fauxAssistantMessage([fauxToolCall("mcp_list_tools", { server: "big", tool: "big" })], { stopReason: "toolUse" }), fauxAssistantMessage([fauxToolCall("mcp_call_tool", { server: "big", tool: "big", arguments: {} })], { stopReason: "toolUse" }), fauxAssistantMessage("done")]);
     let stopReason = "";
     await cli.connectWith(h.app, async (ctx) => {
       await ctx.request("initialize", initializeParams);
@@ -49,7 +49,7 @@ async function runBigTool(kind: "text" | "image", size: number): Promise<Turn> {
       stopReason = (await ctx.request("session/prompt", { sessionId, prompt: [{ type: "text", text: "call big" }] })).stopReason;
     });
     const messages = h.store.messages(sessionId).map((m) => m.message);
-    const toolResult = messages.find((m) => m.role === "toolResult");
+    const toolResult = messages.find((m) => m.role === "toolResult" && m.toolName === "mcp_call_tool");
     const block = toolResult?.role === "toolResult" ? toolResult.content[0] : undefined;
     return {
       largest,
@@ -71,7 +71,7 @@ test("an 8 MiB MCP result is refused with a size and a way forward", async () =>
   assert.match(turn.result, /write the output to a file in the workspace/i);
   assert.ok(turn.largest < 1024 * 1024, `the largest session/update was ${turn.largest} bytes`);
   assert.equal(turn.stopReason, "end_turn");
-  assert.deepEqual(turn.roles, ["user", "assistant", "toolResult", "assistant"]);
+  assert.deepEqual(turn.roles, ["user", "assistant", "toolResult", "assistant", "toolResult", "assistant"]);
 });
 
 test("a 900 KiB MCP result reaches the client whole", async () => {

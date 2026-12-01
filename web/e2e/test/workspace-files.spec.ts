@@ -214,3 +214,23 @@ test("a failed preview keeps its download alternative available", async ({ page,
   await preview.getByRole("link", { name: "Download", exact: true }).click()
   expect((await downloading).suggestedFilename()).toBe("notes.md")
 })
+
+
+test("Office files open as sandboxed content previews and download the original package", async ({ page, context, fixture }) => {
+  await openWorkspace(page, fixture)
+  await openFiles(page)
+  await page.getByRole("button", { name: "Open reports", exact: true }).click()
+  await page.getByRole("button", { name: "Open reports/brief.docx", exact: true }).click()
+  const preview = page.getByRole("tabpanel", { name: "brief.docx" })
+  const frame = preview.locator('iframe[title="Preview of brief.docx"]')
+  await expect(frame).toHaveAttribute("sandbox", "")
+  await expect(frame.contentFrame().getByText("Quarterly office brief", { exact: true })).toBeVisible()
+  await expect(preview.getByText("Content preview. Download the original for full formatting and editing.")).toBeVisible()
+  const original = await context.request.get(fixture.url + "/files/reports/brief.docx")
+  const downloading = page.waitForEvent("download")
+  await preview.getByRole("link", { name: "Download", exact: true }).click()
+  const download = await downloading
+  expect(download.suggestedFilename()).toBe("brief.docx")
+  const file = await download.path()
+  expect(await readFile(file)).toEqual(await original.body())
+})

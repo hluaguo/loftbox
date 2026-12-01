@@ -4,6 +4,10 @@ Loftbox has the foundations of an isolated, persistent AI workspace: agents, fil
 
 This directory contains proposals, in priority order, not promises of dates or descriptions of shipped behaviour. [PRODUCT.md](../../PRODUCT.md) remains the source of truth for what exists. Each proposal answers the [feature gate](../product-rules/PRINCIPLES.md#1-serve-real-work-pursue-excellence) and records the first useful release, boundaries and acceptance criteria. Resolve its remaining design decisions and update the product and design rules when implementing it.
 
+## Shipped agent foundations
+
+The [native Pi harness, progressive MCP discovery and Office tools](../architecture/pi-harness.md) form the default agent work runtime. These are available without installing a plugin or connecting a provider account beyond the existing gateway. See [PRODUCT.md §7.4](../../PRODUCT.md#loft-agent) for the implemented tool catalog and approval behavior.
+
 ## Priorities
 
 | Priority | Feature | Outcome | Status |

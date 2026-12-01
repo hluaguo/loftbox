@@ -227,8 +227,8 @@ in
 
     assertions = [
       {
-        assertion = lib.all (name: name != "computer" && builtins.match "[a-zA-Z0-9_-]+" name != null) (builtins.attrNames cfg.connectors);
-        message = "Connector names must use letters, digits, hyphens or underscores. The computer name is reserved.";
+        assertion = lib.all (name: name != "computer" && name != "loft-office" && builtins.match "[a-zA-Z0-9_-]+" name != null) (builtins.attrNames cfg.connectors);
+        message = "Connector names must use letters, digits, hyphens or underscores. The computer and loft-office names are reserved.";
       }
       {
         assertion = !(config.systemd.services.loftd.serviceConfig.RestrictSUIDSGID or false);

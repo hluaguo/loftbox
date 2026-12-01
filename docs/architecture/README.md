@@ -10,6 +10,7 @@ Where each part of Loftbox lives, how the parts talk to each other, and the trap
 | [gateway.md](gateway.md) | The pass-through gateway: served formats, request checks, metering, budgets, control API |
 | [network.md](network.md) | TAP and SLiRP, guest firewall, host nftables, Caddy, the egress proxy |
 | [agents.md](agents.md) | ACP: agent sockets, `loftd`'s client, sessions, `loft-agent` |
+| [pi-harness.md](pi-harness.md) | Native Pi SDK, progressive tool discovery and Office documents |
 | [acp.md](acp.md) | The `/acp/ws` envelope field by field, the declared capabilities, the session lifecycle, and every known deviation from ACP v1 |
 | [web.md](web.md) | The web apps, `/acp/ws`, and the HTTP surface they use |
 | [byo-subscription.md](byo-subscription.md) | Agents on the user's own Claude or ChatGPT plan: provider terms, the credential guarantees, terminal and URL sign-in, the vault, ban risk |

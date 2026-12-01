@@ -19,6 +19,7 @@ import type { Agent, AgentEvent } from "./agent.ts";
 import type { GatewayModel } from "./models.ts";
 import type { Mode, Session, Store } from "./store.ts";
 import { approvalScope } from "./tools/index.ts";
+import { officeServer } from "./tools/mcp-discovery.ts";
 import { McpRegistry } from "./tools/mcp.ts";
 
 export type AcpServerOptions = {
@@ -30,7 +31,7 @@ export type AcpServerOptions = {
 };
 
 export function createAcpApp(opts: AcpServerOptions): { app: AgentApp; mcp: McpRegistry } {
-  const mcp = opts.mcp ?? new McpRegistry();
+  const mcp = opts.mcp ?? new McpRegistry(opts.store);
   const alwaysAllowedBySession = new Map<string, Set<string>>();
   const alwaysDeniedBySession = new Map<string, Set<string>>();
 
@@ -57,6 +58,8 @@ export function createAcpApp(opts: AcpServerOptions): { app: AgentApp; mcp: McpR
   ];
 
   const attach = async (sessionId: string, servers: readonly McpServer[], cwd: string) => {
+    alwaysAllowedBySession.delete(sessionId);
+    alwaysDeniedBySession.delete(sessionId);
     for (const { server, reason } of await mcp.attach(sessionId, servers, cwd || opts.workspaceDir)) {
       process.stderr.write(`connector ${server} is not available in session ${sessionId}: ${reason}\n`);
     }
@@ -96,9 +99,10 @@ export function createAcpApp(opts: AcpServerOptions): { app: AgentApp; mcp: McpR
       if (session === undefined) {
         throw RequestError.resourceNotFound(`session ${params.sessionId} not found`);
       }
+      if (opts.agent.running(session.id)) throw RequestError.invalidParams("session is already running");
       await attach(session.id, params.mcpServers ?? [], params.cwd);
       const history = opts.store.messages(session.id);
-      const recordedCalls = new Map(opts.store.toolCalls(session.id).map((c) => [c.callId, c.status]));
+      const recordedCalls = new Map(opts.store.toolCalls(session.id).map((c) => [c.callId, c]));
       for (const item of history) {
         const msg = item.message;
         if (msg.role === "user") {
@@ -138,8 +142,9 @@ export function createAcpApp(opts: AcpServerOptions): { app: AgentApp; mcp: McpR
                   sessionUpdate: "tool_call",
                   toolCallId: tc.id,
                   title: toolCallTitle(tc.name, tc.arguments),
-                  status: replayStatus(recordedCalls.get(tc.id)),
-                  ...fsLocation(tc.name, tc.arguments, opts.workspaceDir),
+                  status: replayStatus(recordedCalls.get(tc.id)?.status),
+                  kind: recordedCalls.get(tc.id)?.kind,
+                  ...toolLocation(tc.name, tc.arguments, opts.workspaceDir),
                   rawInput: tc.arguments,
                 },
               });
@@ -259,7 +264,7 @@ export function createAcpApp(opts: AcpServerOptions): { app: AgentApp; mcp: McpR
             title,
             kind: ev.kind,
             status: "pending",
-            ...fsLocation(ev.name, ev.args, opts.workspaceDir),
+            ...toolLocation(ev.name, ev.args, opts.workspaceDir),
             rawInput: ev.args,
           });
           const task = (async () => {
@@ -267,7 +272,7 @@ export function createAcpApp(opts: AcpServerOptions): { app: AgentApp; mcp: McpR
               await notifyChain;
               const permission: RequestPermissionRequest = {
                 sessionId: session.id,
-                toolCall: { toolCallId: ev.callId, title, kind: ev.kind, ...fsLocation(ev.name, ev.args, opts.workspaceDir), rawInput: ev.args },
+                toolCall: { toolCallId: ev.callId, title, kind: ev.kind, ...toolLocation(ev.name, ev.args, opts.workspaceDir), rawInput: ev.args },
                 options: [
                   { optionId: "allow_once", name: "Allow once", kind: "allow_once" },
                   { optionId: "allow_always", name: "Always allow", kind: "allow_always" },
@@ -303,7 +308,7 @@ export function createAcpApp(opts: AcpServerOptions): { app: AgentApp; mcp: McpR
                 title,
                 kind: ev.kind,
                 status: "in_progress",
-                ...fsLocation(ev.name, ev.args, opts.workspaceDir),
+                ...toolLocation(ev.name, ev.args, opts.workspaceDir),
                 rawInput: ev.args,
               });
             } else {
@@ -323,7 +328,7 @@ export function createAcpApp(opts: AcpServerOptions): { app: AgentApp; mcp: McpR
                 title,
                 kind: ev.kind,
                 status: "pending",
-                ...fsLocation(ev.name, ev.args, opts.workspaceDir),
+                ...toolLocation(ev.name, ev.args, opts.workspaceDir),
                 rawInput: ev.args,
               });
             }
@@ -348,8 +353,8 @@ export function createAcpApp(opts: AcpServerOptions): { app: AgentApp; mcp: McpR
           cancelled = true;
         } else if (ev.type === "error") {
           turnError = ev.message;
-        } else if (ev.type === "message" && ev.message.role === "assistant" && ev.message.stopReason === "length") {
-          truncated = true;
+        } else if (ev.type === "message" && ev.message.role === "assistant") {
+          truncated = ev.message.stopReason === "length";
         }
       });
 
@@ -393,6 +398,7 @@ export async function serveAcp(opts: AcpServerOptions): Promise<void> {
   const stream = ndJsonStream(Writable.toWeb(process.stdout), Readable.toWeb(process.stdin));
   const conn = app.connect(stream);
   await conn.closed;
+  await opts.agent.shutdown();
   mcp.closeAll();
 }
 
@@ -418,6 +424,22 @@ export function toolCallTitle(name: string, args: unknown): string {
     const target = stringArg(args, "path");
     return verb === undefined || target === undefined ? name : `${verb} \`${clip(oneLine(target))}\``;
   }
+  if (name === "mcp_list_tools") {
+    const server = stringArg(args, "server");
+    const tool = stringArg(args, "tool");
+    if (server && tool) return `Inspect ${clip(oneLine(server))} · ${clip(oneLine(tool))}`;
+    return server ? `Find tools in ${clip(oneLine(server))}` : "Find connected tools";
+  }
+  if (name === "mcp_call_tool") {
+    const server = stringArg(args, "server");
+    const tool = stringArg(args, "tool");
+    if (server === officeServer && tool) {
+      const target = stringArg(argsRecord(args)?.["arguments"], "outPath");
+      const label = officeFormats[tool];
+      if (target && label) return `Save ${label} \`${clip(oneLine(target))}\``;
+    }
+    if (server && tool) return `${clip(oneLine(server))} · ${clip(oneLine(humanise(tool) ?? tool))}`;
+  }
   if (Object.keys(argsRecord(args) ?? {}).length === 0) return name;
   return humanise(name) ?? name;
 }
@@ -431,11 +453,23 @@ function stringArg(args: unknown, key: string): string | undefined {
   return typeof value === "string" && value.trim() !== "" ? value : undefined;
 }
 
-function fsLocation(name: string, args: unknown, workspace: string): { kind?: "edit" | "delete" | "search" | "read"; locations?: { path: string }[] } {
-  if (name !== "fs") return {};
-  const action = stringArg(args, "action");
-  const target = stringArg(args, "path");
-  const kind = action === "write" || action === "edit" ? "edit" : action === "delete" ? "delete" : action === "search" || action === "list" ? "search" : "read";
+const officeFormats: Record<string, string> = {
+  make_docx: "Word document",
+  make_xlsx: "Excel workbook",
+  make_pptx: "PowerPoint presentation",
+};
+
+function toolLocation(name: string, args: unknown, workspace: string): { kind?: "edit" | "delete" | "search" | "read"; locations?: { path: string }[] } {
+  let target: string | undefined;
+  let kind: "edit" | "delete" | "search" | "read";
+  if (name === "fs") {
+    const action = stringArg(args, "action");
+    target = stringArg(args, "path");
+    kind = action === "write" || action === "edit" ? "edit" : action === "delete" ? "delete" : action === "search" || action === "list" ? "search" : "read";
+  } else if (name === "mcp_call_tool" && stringArg(args, "server") === officeServer && Object.hasOwn(officeFormats, stringArg(args, "tool") ?? "")) {
+    target = stringArg(argsRecord(args)?.["arguments"], "outPath");
+    kind = "edit";
+  } else return {};
   if (!target || path.isAbsolute(target)) return { kind };
   const root = path.resolve(workspace);
   const absolute = path.resolve(root, target);

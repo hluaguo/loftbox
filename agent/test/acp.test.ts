@@ -129,8 +129,10 @@ test("ACP lifecycle: initialize, MCP computer_* tools, permissions, config optio
     );
 
     faux.setResponses([
-      fauxAssistantMessage([fauxToolCall("computer_screenshot", {})], { stopReason: "toolUse" }),
-      fauxAssistantMessage([fauxToolCall("computer_click", { x: 10, y: 20 })], { stopReason: "toolUse" }),
+      fauxAssistantMessage([fauxToolCall("mcp_list_tools", { server: "computer", tool: "computer_screenshot" })], { stopReason: "toolUse" }),
+      fauxAssistantMessage([fauxToolCall("mcp_call_tool", { server: "computer", tool: "computer_screenshot", arguments: {} })], { stopReason: "toolUse" }),
+      fauxAssistantMessage([fauxToolCall("mcp_list_tools", { server: "computer", tool: "computer_click" })], { stopReason: "toolUse" }),
+      fauxAssistantMessage([fauxToolCall("mcp_call_tool", { server: "computer", tool: "computer_click", arguments: { x: 10, y: 20 } })], { stopReason: "toolUse" }),
       fauxAssistantMessage("clicked it"),
     ]);
 
@@ -139,10 +141,10 @@ test("ACP lifecycle: initialize, MCP computer_* tools, permissions, config optio
     assert.equal(p1.stopReason, "end_turn");
 
     assert.equal(permissions.length, 1);
-    assert.equal(permissions[0]?.toolCall.title, "Computer click");
+    assert.equal(permissions[0]?.toolCall.title, "computer · Computer click");
     const mcpTitles = updates.flatMap((u) => (u.update.sessionUpdate === "tool_call" ? [u.update.title] : []));
-    assert.ok(mcpTitles.includes("computer_screenshot"), `a call without arguments keeps its name, saw ${mcpTitles.join(", ")}`);
-    assert.ok(mcpTitles.includes("Computer click"), `a named MCP tool is humanised, saw ${mcpTitles.join(", ")}`);
+    assert.ok(mcpTitles.includes("computer · Computer screenshot"), `a discovery call names the actual tool, saw ${mcpTitles.join(", ")}`);
+    assert.ok(mcpTitles.includes("computer · Computer click"), `a named MCP tool is humanised, saw ${mcpTitles.join(", ")}`);
     assert.ok(updates.some((u) => u.update.sessionUpdate === "usage_update"));
     assert.ok(updates.some((u) => u.update.sessionUpdate === "agent_message_chunk"));
 
@@ -161,7 +163,7 @@ test("ACP lifecycle: initialize, MCP computer_* tools, permissions, config optio
     assert.equal(modelRes.configOptions.find((o) => o.id === "model")?.currentValue, "m2");
 
     faux.setResponses([
-      fauxAssistantMessage([fauxToolCall("computer_click", { x: 1, y: 2 })], { stopReason: "toolUse" }),
+      fauxAssistantMessage([fauxToolCall("mcp_call_tool", { server: "computer", tool: "computer_click", arguments: { x: 1, y: 2 } })], { stopReason: "toolUse" }),
       fauxAssistantMessage("auto clicked"),
     ]);
     const p2 = await ctx.request("session/prompt", {

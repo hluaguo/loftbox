@@ -2,7 +2,10 @@ import type { McpServer, ToolKind } from "@agentclientprotocol/sdk";
 import type { ImageContent, TextContent, Tool } from "@earendil-works/pi-ai";
 import { StringDecoder } from "node:string_decoder";
 import { spawnStdio, type StdioProcess } from "./shell/index.ts";
+import type { Store } from "../store.ts";
+import { McpDiscovery, officeServer, type CatalogEntry } from "./mcp-discovery.ts";
 import type { ToolSpec } from "./index.ts";
+import { officeTools } from "./office/index.ts";
 
 type RpcResponse = {
   jsonrpc: string;
@@ -29,12 +32,14 @@ type McpContent =
   | { type: string; [key: string]: unknown };
 
 type McpCallResult = {
+  structuredContent?: unknown;
   content?: McpContent[];
   isError?: boolean;
 };
 
 const textLimit = 1024 * 1024;
 const contentLimit = 4 * 1024 * 1024;
+const messageLimit = 16 * 1024 * 1024;
 
 export class McpClient {
   private readonly proc: StdioProcess;
@@ -88,15 +93,25 @@ export class McpClient {
       await client.notify("notifications/initialized", {});
       const defs: McpToolDef[] = [];
       let cursor: string | undefined;
+      const cursors = new Set<string>();
+      const deadline = AbortSignal.timeout(15_000);
       for (;;) {
         const res = await client.request<McpToolsListResult>(
           "tools/list",
           cursor === undefined ? {} : { cursor },
-          AbortSignal.timeout(15_000),
+          deadline,
         );
         if (res.tools) defs.push(...res.tools);
+        if (defs.length > 10_000) throw new Error("MCP tool catalog is too large");
         if (!res.nextCursor) break;
+        if (cursors.has(res.nextCursor)) throw new Error("MCP tool catalog repeated a cursor");
+        cursors.add(res.nextCursor);
         cursor = res.nextCursor;
+      }
+      const names = new Set<string>();
+      for (const def of defs) {
+        if (typeof def.name !== "string" || def.name.length === 0 || def.name.length > 256 || names.has(def.name)) throw new Error("invalid or duplicate MCP tool name");
+        names.add(def.name);
       }
       const tools = defs.map((def): ToolSpec => {
         const readOnly = def.annotations?.readOnlyHint === true;
@@ -145,6 +160,7 @@ export class McpClient {
       const onAbort = () => {
         this.pending.delete(id);
         reject(new Error(`mcp request ${method} aborted`));
+        if (method === "tools/call") void this.notify("notifications/cancelled", { requestId: id, reason: "cancelled by the user" }).catch(() => { process.stderr.write("MCP cancellation notification could not be sent\n"); });
       };
       if (signal?.aborted) {
         reject(new Error(`mcp request ${method} aborted`));
@@ -184,6 +200,12 @@ export class McpClient {
     this.buffer += text;
     for (;;) {
       const nl = this.buffer.indexOf("\n");
+      if (nl > messageLimit || (nl < 0 && this.buffer.length > messageLimit)) {
+        this.failAll(new Error("MCP message exceeds 16 MiB"));
+        this.buffer = "";
+        this.close();
+        return;
+      }
       if (nl < 0) break;
       const raw = this.buffer.slice(0, nl).trim();
       this.buffer = this.buffer.slice(nl + 1);
@@ -216,22 +238,35 @@ export type McpFailure = { server: string; reason: string };
 export class McpRegistry {
   private readonly bySession = new Map<string, { clients: McpClient[]; tools: ToolSpec[]; failed: McpFailure[] }>();
 
+  private readonly store?: Store;
+
+  constructor(store?: Store) {
+    this.store = store;
+  }
+
   async attach(sessionId: string, servers: readonly McpServer[], cwd: string): Promise<McpFailure[]> {
     this.detach(sessionId);
     const clients: McpClient[] = [];
-    const tools: ToolSpec[] = [];
+    const entries: CatalogEntry[] = officeTools.map((spec) => ({ server: officeServer, spec }));
     const failed: McpFailure[] = [];
-    const settled = await Promise.allSettled(servers.map((s) => McpClient.connect(s, cwd)));
+    const counts = new Map<string, number>();
+    for (const server of servers) counts.set(server.name, (counts.get(server.name) ?? 0) + 1);
+    const settled = await Promise.allSettled(servers.map(async (s) => {
+      if (s.name === officeServer || s.name.length === 0 || s.name.length > 256 || counts.get(s.name) !== 1) throw new Error("invalid, reserved or duplicate MCP server name");
+      return McpClient.connect(s, cwd);
+    }));
     for (const [i, result] of settled.entries()) {
       if (result.status === "fulfilled") {
         clients.push(result.value.client);
-        tools.push(...result.value.tools);
+        const server = servers[i]?.name ?? "";
+        for (const spec of result.value.tools) entries.push({ server, spec });
       } else {
         const reason: unknown = result.reason;
         failed.push({ server: servers[i]?.name ?? "", reason: reason instanceof Error ? reason.message : String(reason) });
       }
     }
     this.detach(sessionId);
+    const tools = new McpDiscovery(sessionId, entries, this.store).tools();
     this.bySession.set(sessionId, { clients, tools, failed });
     return failed;
   }
@@ -269,7 +304,7 @@ function translateResult(res: McpCallResult): { content: (TextContent | ImageCon
       out.push({ type: "text", text: JSON.stringify(item) });
     }
   }
-  if (out.length === 0) out.push({ type: "text", text: "" });
+  if (out.length === 0) out.push({ type: "text", text: res.structuredContent === undefined ? "" : JSON.stringify(res.structuredContent) });
   const refused = refusalFor(out);
   if (refused !== undefined) return { content: [{ type: "text", text: refused }], isError: true };
   return { content: out, isError: Boolean(res.isError) };

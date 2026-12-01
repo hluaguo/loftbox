@@ -260,3 +260,14 @@ test("an image the model refuses is dropped so the session goes on", async () =>
   assert.match(sent, /could not read this image/);
   assert.doesNotMatch(sent, /AAAA/);
 });
+
+test("a truncated tool call cannot write a partially generated document", async () => {
+  const { agent, faux, workspace } = await harness();
+  const s = await agent.createSession({ mode: "auto" });
+  faux.setResponses([
+    fauxAssistantMessage([fauxToolCall("fs", { action: "write", path: "partial.txt", content: "incomplete" })], { stopReason: "length" }),
+    fauxAssistantMessage("the request was cut short"),
+  ]);
+  await agent.send(s.id, "write the complete report");
+  await assert.rejects(workspace.read("partial.txt"), /ENOENT/);
+});

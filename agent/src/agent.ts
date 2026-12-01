@@ -1,13 +1,14 @@
+import { Agent as PiAgent, type AgentEvent as PiEvent, type AgentTool, type BeforeToolCallContext } from "@earendil-works/pi-agent-core";
 import type { ToolKind } from "@agentclientprotocol/sdk";
-import { clampThinkingLevel, normalizeContext, type Api, type Context, type ImageContent, type Message, type Model, type Models, type TextContent, type ToolCall, type UserMessage } from "@earendil-works/pi-ai";
+import { clampThinkingLevel, normalizeContext, type Api, type Context, type ImageContent, type Message, type Model, type Models, type TextContent, type UserMessage } from "@earendil-works/pi-ai";
 import { estimateContextTokens } from "@earendil-works/pi-ai/utils/estimate";
 
 import { clipForSummary, cutPoint, resume, summaryAsk } from "./compaction.ts";
 import type { Workspace } from "./confined/index.ts";
 import { providerId, type GatewayModel } from "./models.ts";
-import { respond, type Deltas } from "./respond.ts";
+import { respond } from "./respond.ts";
 import type { Mode, Session, Store, Usage } from "./store.ts";
-import { approvalScope, findTool, baseTools, type ToolOutcome, type ToolSpec } from "./tools/index.ts";
+import { approvalScope, findTool, baseTools, type Args, type PreparedTool, type ToolOutcome, type ToolSpec } from "./tools/index.ts";
 
 export type AgentEvent =
   | { type: "status"; running: boolean }
@@ -35,6 +36,11 @@ type Run = {
   prompt: UserMessage;
   controller: AbortController;
   approvals: Map<string, (ok: boolean) => void>;
+  prepared: Map<string, PreparedTool>;
+  denied: Set<string>;
+  calls: Map<string, { name: string; args: Args }>;
+  runtime?: PiAgent;
+  completion?: Promise<void>;
   extraTools: readonly ToolSpec[];
   alwaysAllowed: Set<string>;
   alwaysDenied: Set<string>;
@@ -55,7 +61,7 @@ const basePrompt = (workspace: string) =>
   [
     "You are loft-agent, an AI agent working for one user inside their own Linux virtual machine.",
     `The workspace is ${workspace}; files there persist between sessions and the user can see them.`,
-    "Use the shell and fs tools for files and commands, and any connected MCP tools (such as computer_* when present) to inspect or drive the desktop.",
+    "Use the shell and fs tools for files and commands.",
     "Outbound network access goes through an egress proxy that may refuse some hosts.",
     "Be concise.",
   ].join("\n");
@@ -150,6 +156,9 @@ export class Agent {
       prompt: user,
       controller: new AbortController(),
       approvals: new Map(),
+      prepared: new Map(),
+      denied: new Set(),
+      calls: new Map(),
       extraTools: sendOpts.extraTools ?? [],
       alwaysAllowed: sendOpts.alwaysAllowed ?? new Set(),
       alwaysDenied: sendOpts.alwaysDenied ?? new Set(),
@@ -158,20 +167,28 @@ export class Agent {
     if (this.opts.store.messages(id, true).length === 0) {
       this.opts.store.updateSession(id, { title: deriveTitle(input) });
     }
-    this.emit(id, { type: "message", seq: this.opts.store.append(id, user), message: user });
     this.emit(id, { type: "status", running: true });
-    return this.loop(session, run)
+    const completion = this.prompt(session, run)
       .catch((err: unknown) => this.emit(id, { type: "error", message: err instanceof Error ? err.message : String(err) }))
       .finally(() => {
         this.runs.delete(id);
         this.emit(id, { type: "status", running: false });
       });
+    run.completion = completion;
+    return completion;
   }
 
   cancel(id: string): boolean {
     const run = this.runs.get(id);
     run?.controller.abort();
+    run?.runtime?.abort();
     return run !== undefined;
+  }
+
+  async shutdown(): Promise<void> {
+    const runs = [...this.runs.entries()];
+    for (const [id] of runs) this.cancel(id);
+    await Promise.all(runs.map(([, run]) => run.completion));
   }
 
   approve(id: string, callId: string, ok: boolean): boolean {
@@ -185,7 +202,11 @@ export class Agent {
   }
 
   context(session: Session, extraTools: readonly ToolSpec[] = [], messages = this.opts.store.messages(session.id).map((m) => m.message)): Context {
-    return { systemPrompt: session.systemPrompt, tools: [...baseTools, ...extraTools].map((t) => t.tool), messages };
+    const discovery = extraTools.some((t) => t.tool.name === "mcp_list_tools");
+    const systemPrompt = discovery
+      ? `${session.systemPrompt}\nUse mcp_list_tools to find work-app, computer and Office tools and inspect their exact schemas before invoking them through mcp_call_tool. Prefer the built-in loft-office tools for editable Word, Excel and PowerPoint deliverables. For desktop tools, look up the computer server.`
+      : session.systemPrompt;
+    return { systemPrompt, tools: [...baseTools, ...extraTools].map((t) => t.tool), messages };
   }
 
   contextTokens(session: Session, extraTools: readonly ToolSpec[]): number {
@@ -193,57 +214,131 @@ export class Agent {
     return estimateContextTokens(messages.map((m) => ({ ...m, timestamp: 0 }))).tokens;
   }
 
-  respond(session: Session, model: Model<Api>, context: Context, signal: AbortSignal, deltas?: Deltas) {
+  respond(session: Session, model: Model<Api>, context: () => Context, signal: AbortSignal, recover?: (reply: { errorMessage?: string }) => boolean) {
     const reasoning = clampThinkingLevel(model, thinkingLevel);
     const options = { signal, sessionId: session.id, cacheRetention: "short" as const };
     return respond({
+      model,
       open: (onResponse) =>
         model.reasoning
-          ? this.opts.models.streamSimple(model, context, { ...options, onResponse, ...(reasoning === "off" ? {} : { reasoning }) })
-          : this.opts.models.stream(model, context, { ...options, onResponse }),
+          ? this.opts.models.streamSimple(model, context(), { ...options, onResponse, ...(reasoning === "off" ? {} : { reasoning }) })
+          : this.opts.models.stream(model, context(), { ...options, onResponse }),
       signal,
       baseMs: this.opts.retryBaseMs,
-      deltas,
+      recover,
     });
   }
 
-  async loop(initial: Session, run: Run): Promise<void> {
+  nativeTools(run: Run): AgentTool[] {
+    return [...baseTools, ...run.extraTools].map((spec) => ({
+      ...spec.tool,
+      label: spec.tool.name,
+      execute: async (callId, _args, signal) => {
+        const prepared = run.prepared.get(callId);
+        if (prepared === undefined) throw new Error("tool was not prepared");
+        const active = signal ?? run.controller.signal;
+        active.throwIfAborted();
+        return { ...await prepared.run({ workspace: this.opts.workspace, signal: active }), details: undefined };
+      },
+    }));
+  }
+
+  async prompt(initial: Session, run: Run): Promise<void> {
     const id = initial.id;
     const signal = run.controller.signal;
-    for (let step = 0; this.opts.maxSteps === undefined || step < this.opts.maxSteps; step++) {
-      const session = this.session(id);
-      const model = this.model(session.model);
-      await this.compact(session, model, run);
-      const reply = await this.respond(session, model, this.context(session, run.extraTools), signal, {
-        text: (delta) => this.emit(id, { type: "text", delta }),
-        thinking: (delta) => this.emit(id, { type: "thinking", delta }),
-      });
-      if (reply.stopReason === "error") {
-        if (/\bimage/i.test(reply.errorMessage ?? "") && this.dropUnseenImages(id)) continue;
-        this.emitUsage(session, model, run);
-        this.emit(id, { type: "error", message: reply.errorMessage ?? "model request failed" });
-        return;
-      }
-      this.record(id, reply);
-      this.emitUsage(session, model, run);
-      const calls = reply.content.filter((b): b is ToolCall => b.type === "toolCall");
-      if (reply.stopReason === "aborted" || calls.length === 0) {
-        if (signal.aborted) this.emit(id, { type: "cancelled" });
-        return;
-      }
-      for (const call of calls) {
-        const outcome = signal.aborted
-          ? { content: [{ type: "text" as const, text: "cancelled by the user" }], isError: true }
-          : await this.runTool(session, run, call);
-        this.record(id, { role: "toolResult", toolCallId: call.id, toolName: call.name, content: outcome.content, isError: outcome.isError, timestamp: Date.now() });
-      }
-      if (signal.aborted) {
-        this.emit(id, { type: "cancelled" });
-        return;
-      }
+    const tools = this.nativeTools(run);
+    let steps = 0;
+    let recoveredImages = false;
+    const runtime = new PiAgent({
+      initialState: {
+        model: this.model(initial.model),
+        messages: normalizeContext(this.context(initial, run.extraTools)).messages,
+        tools,
+      },
+      sessionId: id,
+      identity: { attribution: null },
+      toolExecution: "sequential",
+      streamFn: (model, context, options) => {
+        recoveredImages = false;
+        return this.respond(this.session(id), model, () => recoveredImages ? this.context(this.session(id), run.extraTools) : context, options?.signal ?? signal, (reply) => {
+          recoveredImages = /\bimage/i.test(reply.errorMessage ?? "") && this.dropUnseenImages(id);
+          return recoveredImages;
+        });
+      },
+      prepareRequest: async () => {
+        const session = this.session(id);
+        const model = this.model(session.model);
+        await this.compact(session, model, run);
+        return {
+          model,
+          thinkingLevel: clampThinkingLevel(model, thinkingLevel),
+          context: { tools, messages: normalizeContext(this.context(session, run.extraTools)).messages },
+        };
+      },
+      beforeToolCall: (call, active) => this.prepareTool(id, run, call, active ?? signal),
+      finishTurn: ({ message, toolResults }) => {
+        steps += 1;
+        if (signal.aborted) return { action: "end" };
+        const limit = this.opts.maxSteps;
+        if (message.stopReason !== "error" && message.stopReason !== "aborted" && toolResults.length > 0 && limit !== undefined && steps >= limit) {
+          this.emit(id, { type: "max_steps", limit });
+          return { action: "end" };
+        }
+        return undefined;
+      },
+    });
+    run.runtime = runtime;
+    const off = runtime.subscribe((event) => this.project(id, run, event));
+    try {
+      if (!signal.aborted) await runtime.prompt(run.prompt);
+    } finally {
+      off();
     }
-    if (this.opts.maxSteps !== undefined) {
-      this.emit(id, { type: "max_steps", limit: this.opts.maxSteps });
+    if (signal.aborted) this.emit(id, { type: "cancelled" });
+  }
+
+  project(id: string, run: Run, event: PiEvent): void {
+    switch (event.type) {
+      case "message_update": {
+        const delta = event.assistantMessageEvent;
+        if (delta.type === "text_delta") this.emit(id, { type: "text", delta: delta.delta });
+        if (delta.type === "thinking_delta") this.emit(id, { type: "thinking", delta: delta.delta });
+        break;
+      }
+      case "message_end": {
+        const { message } = event;
+        if (message.role === "system") break;
+        if (message.role === "assistant" && message.stopReason === "error") break;
+        this.record(id, message);
+        break;
+      }
+      case "tool_execution_start":
+        run.calls.set(event.toolCallId, { name: event.toolName, args: event.args as Args });
+        break;
+      case "tool_execution_end": {
+        const call = run.calls.get(event.toolCallId);
+        const prepared = run.prepared.get(event.toolCallId);
+        const args = prepared?.args ?? call?.args ?? {};
+        const spec = findTool(event.toolName, run.extraTools);
+        const kind = prepared?.kind ?? inferToolKind(spec, event.toolName, args);
+        const state = run.denied.has(event.toolCallId) ? "denied" : event.isError ? "error" : "done";
+        const result = event.result as { content: ToolOutcome["content"] };
+        this.opts.store.recordToolCall(id, event.toolCallId, event.toolName, args, state, kind);
+        this.emit(id, { type: "tool", callId: event.toolCallId, name: event.toolName, kind, state, args, outcome: { content: result.content, isError: event.isError } });
+        run.prepared.delete(event.toolCallId);
+        run.denied.delete(event.toolCallId);
+        run.calls.delete(event.toolCallId);
+        break;
+      }
+      case "turn_end": {
+        const session = this.session(id);
+        const model = this.model(session.model);
+        this.emitUsage(session, model, run);
+        if (event.message.role === "assistant" && event.message.stopReason === "error" && !run.controller.signal.aborted) {
+          this.emit(id, { type: "error", message: event.message.errorMessage ?? "model request failed" });
+        }
+        break;
+      }
     }
   }
 
@@ -265,46 +360,39 @@ export class Agent {
     return dropped;
   }
 
-  async runTool(session: Session, run: Run, call: ToolCall): Promise<ToolOutcome> {
-    const id = session.id;
+  async prepareTool(id: string, run: Run, call: BeforeToolCallContext, signal: AbortSignal): Promise<{ block: true; reason: string } | undefined> {
+    const { id: callId, name } = call.toolCall;
+    const spec = findTool(name, run.extraTools);
+    if (spec === undefined) return { block: true, reason: `unknown tool ${name}` };
+    const args = call.args as Args;
+    const prepared = spec.prepare?.(args) ?? {
+      args,
+      kind: inferToolKind(spec, name, args),
+      needsApproval: spec.needsApproval(args),
+      run: (ctx) => spec.run(args, ctx),
+    };
+    run.prepared.set(callId, prepared);
     const store = this.opts.store;
-    const spec = findTool(call.name, run.extraTools);
-    if (spec === undefined) return { content: [{ type: "text", text: `unknown tool ${call.name}` }], isError: true };
-    const args = call.arguments as Record<string, unknown>;
-    const kind = inferToolKind(spec, call.name, args);
-    const mode = this.session(id).mode;
-    const scope = approvalScope(call.name, args);
-    if (mode === "ask" && spec.needsApproval(args) && !run.alwaysAllowed.has(scope.allow)) {
+    const scope = approvalScope(name, prepared.args);
+    if (this.session(id).mode === "ask" && prepared.needsApproval && !run.alwaysAllowed.has(scope.allow)) {
       if (run.alwaysDenied.has(scope.deny)) {
-        store.recordToolCall(id, call.id, call.name, args, "denied");
-        this.emit(id, { type: "tool", callId: call.id, name: call.name, kind, state: "denied", args });
-        return { content: [{ type: "text", text: "the user denied this tool call" }], isError: true };
+        run.denied.add(callId);
+        return { block: true, reason: "the user denied this tool call" };
       }
-      store.recordToolCall(id, call.id, call.name, args, "pending");
-      this.emit(id, { type: "approval", callId: call.id, name: call.name, kind, args });
-      const ok = await this.wait(run, run.approvals, call.id, false);
-      run.approvals.delete(call.id);
-      if (!ok) {
-        store.recordToolCall(id, call.id, call.name, args, "denied");
-        this.emit(id, { type: "tool", callId: call.id, name: call.name, kind, state: "denied", args });
-        return { content: [{ type: "text", text: "the user denied this tool call" }], isError: true };
+      store.recordToolCall(id, callId, name, prepared.args, "pending", prepared.kind);
+      const pending = this.wait(run, run.approvals, callId, false);
+      this.emit(id, { type: "approval", callId, name, kind: prepared.kind, args: prepared.args });
+      const ok = await pending;
+      run.approvals.delete(callId);
+      if (!ok || signal.aborted) {
+        run.denied.add(callId);
+        return { block: true, reason: "the user denied this tool call" };
       }
-      store.recordToolCall(id, call.id, call.name, args, "approved");
+      store.recordToolCall(id, callId, name, prepared.args, "approved", prepared.kind);
     }
-    this.emit(id, { type: "tool", callId: call.id, name: call.name, kind, state: "running", args });
-    let outcome: ToolOutcome;
-    try {
-      outcome = await spec.run(args, {
-        workspace: this.opts.workspace,
-        signal: run.controller.signal,
-      });
-    } catch (err) {
-      outcome = { content: [{ type: "text", text: err instanceof Error ? err.message : String(err) }], isError: true };
-    }
-    const state = outcome.isError ? "error" : "done";
-    store.recordToolCall(id, call.id, call.name, args, state);
-    this.emit(id, { type: "tool", callId: call.id, name: call.name, kind, state, outcome });
-    return outcome;
+    if (signal.aborted) return { block: true, reason: "cancelled by the user" };
+    this.emit(id, { type: "tool", callId, name, kind: prepared.kind, state: "running", args: prepared.args });
+    return undefined;
   }
 
   wait<T>(run: Run, pending: Map<string, (v: T) => void>, callId: string, onAbort: T): Promise<T> {
@@ -332,7 +420,7 @@ export class Agent {
     if (cut === undefined) return;
     const older = clipForSummary(messages.slice(0, cut), limit / 2);
     const context = this.context(session, run.extraTools, [...older, { role: "user", content: summaryAsk, timestamp: Date.now() }]);
-    const summary = await this.respond(session, model, context, run.controller.signal);
+    const summary = await this.respond(session, model, () => context, run.controller.signal).result();
     if (summary.stopReason !== "stop") return;
     this.record(session.id, summary);
     this.opts.store.hideThrough(session.id, this.opts.store.messages(session.id, true).at(-1)?.seq ?? 0);
@@ -341,8 +429,8 @@ export class Agent {
   }
 }
 
-function inferToolKind(spec: ToolSpec, name: string, args: Record<string, unknown>): ToolKind {
-  if (spec.kind !== undefined) return spec.kind;
+function inferToolKind(spec: ToolSpec | undefined, name: string, args: Record<string, unknown>): ToolKind {
+  if (spec?.kind !== undefined) return spec.kind;
   if (name === "fs") {
     const action = typeof args["action"] === "string" ? args["action"] : "";
     if (action === "write" || action === "edit") return "edit";

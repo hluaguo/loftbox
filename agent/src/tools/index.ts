@@ -4,6 +4,8 @@ import type { ToolKind } from "@agentclientprotocol/sdk";
 import type { ImageContent, TextContent, Tool } from "@earendil-works/pi-ai";
 
 import type { Workspace } from "../confined/index.ts";
+import { isOfficeFile } from "./office/read.ts";
+import { maxOfficeFileBytes } from "./office/schema.ts";
 import { readFileContent } from "./content.ts";
 import { runShell } from "./shell/index.ts";
 
@@ -16,9 +18,17 @@ export type ToolOutcome = { content: (TextContent | ImageContent)[]; isError: bo
 
 export type Args = Record<string, unknown>;
 
+export type PreparedTool = {
+  kind: ToolKind;
+  args: Args;
+  needsApproval: boolean;
+  run: (ctx: ToolContext) => Promise<ToolOutcome>;
+};
+
 export type ToolSpec = {
   kind?: ToolKind;
   tool: Tool;
+  prepare?: (args: Args) => PreparedTool;
   needsApproval: (args: Args) => boolean;
   run: (args: Args, ctx: ToolContext) => Promise<ToolOutcome>;
 };
@@ -63,7 +73,7 @@ const fsTool: ToolSpec = {
   tool: {
     name: "fs",
     description:
-      "Read, list, search, write, edit or delete files inside the workspace. Paths are relative to the workspace root. Reading a PNG, JPEG, GIF or WebP file shows the image, and reading a PDF returns its text.",
+      "Read, list, search, write, edit or delete files inside the workspace. Paths are relative to the workspace root. Reading a PNG, JPEG, GIF or WebP file shows the image, and reading a PDF, Word or PowerPoint file returns its text. Excel workbooks return first-sheet data; use the loft-office read_sheet tool for more rows and sheets.",
     parameters: {
       type: "object",
       properties: {
@@ -84,7 +94,7 @@ const fsTool: ToolSpec = {
     const ws = ctx.workspace;
     switch (action) {
       case "read":
-        return readFileContent(target, await ws.read(target), maxRead, ctx.signal);
+        return readFileContent(target, await ws.read(target, isOfficeFile(target) ? maxOfficeFileBytes : undefined), maxRead, ctx.signal);
       case "list":
         return text(
           (await ws.list(target))
@@ -132,12 +142,15 @@ export function approvalScope(name: string, args: unknown): ApprovalScope {
     if (action === "delete") return { allow: `fs:delete:${path.normalize(String(given["path"]))}`, deny: "fs:delete" };
     return { allow: "fs:edit", deny: "fs:edit" };
   }
-  return { allow: `tool:${name}`, deny: `tool:${name}` };
+  const key = name === "mcp_call_tool"
+    ? `mcp:${JSON.stringify([given["server"], given["tool"]])}`
+    : `tool:${name}`;
+  return { allow: key, deny: key };
 }
 
 export const baseTools: ToolSpec[] = [shell, fsTool];
 export const tools: ToolSpec[] = baseTools;
 
 export function findTool(name: string, extra: readonly ToolSpec[] = []): ToolSpec | undefined {
-  return extra.find((t) => t.tool.name === name) ?? baseTools.find((t) => t.tool.name === name);
+  return baseTools.find((t) => t.tool.name === name) ?? extra.find((t) => t.tool.name === name);
 }

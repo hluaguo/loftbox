@@ -1,6 +1,6 @@
 # AGENTS.md
 
-`loftbox` is a Nix flake that runs multi-tenant AI agent workspaces on one KVM host: OIDC sign-in, one QEMU MicroVM per active tenant, a Go pass-through gateway that holds every provider key, one workspace UI per guest over any [ACP](https://agentclientprotocol.com) agent (default `loft-agent`, TypeScript on pi-ai), and a NixOS module for host and guest. `PRODUCT.md` describes the product as it stands at this commit: read it before changing behaviour, and change it in the same commit when the behaviour changes.
+`loftbox` is a Nix flake that runs multi-tenant AI agent workspaces on one KVM host: OIDC sign-in, one QEMU MicroVM per active tenant, a Go pass-through gateway that holds every provider key, one workspace UI per guest over any [ACP](https://agentclientprotocol.com) agent (default `loft-agent`, TypeScript on the native Pi agent SDK and pi-ai), and a NixOS module for host and guest. `PRODUCT.md` describes the product as it stands at this commit: read it before changing behaviour, and change it in the same commit when the behaviour changes.
 
 This file is the entry point: the project in one screen, the rules that bite, and where to read the rest.
 
@@ -11,7 +11,7 @@ This file is the entry point: the project in one screen, the rules that bite, an
 | Host and operator binary `loftbox`: services, deployment, secrets, `qemu-args` | `cmd/loftbox`, `internal/host` | `PRODUCT.md` §2–§6, §9, §11 |
 | Guest binary `loftd`: workspace UI, ACP client, files, desktop, terminal, Cua gate | `cmd/loftd`, `internal/guest` | §7 |
 | Pass-through model gateway with budgets and metering | `gateway/` | §6 |
-| Default ACP agent | `agent/` | §7.4 |
+| Default ACP agent on native Pi | `agent/` | §7.4 |
 | Claude Code agent `loft-claude` on the Claude Agent SDK, optional and unfree | `claude/` | §7.4 |
 | Codex agent `loft-codex` on the native app-server, optional | `codex/` | §7.4 |
 | Web apps: `workspace`, `portal`, `admin`, `desktop`, the `shared` design system, and the Playwright suite `e2e` | `web/` | §2.1, §6, §7.5 |
@@ -53,7 +53,7 @@ go build -o .lab/bin/loftdev ./cmd/loftdev
 .lab/bin/loftdev smoke oidc           # Google, Entra, generic OIDC and Dex round trips with local signed identity fixtures
 .lab/bin/loftdev smoke agents [--list-models]  # opt-in real packaged Claude Code and Codex agents (GPT-6.2 Sol), or list priced ids
 .lab/bin/loftdev test <go pkg|app>... # go test -p 1 or pnpm test for agent, claude, codex, portal, admin, workspace or desktop
-.lab/bin/loftdev up | status | ssh <cmd> | down   # dev host VM (nixos qemu-vm, examples/dev.nix)
+.lab/bin/loftdev up [--deepseek] | status | ssh <cmd> | down   # dev host VM; optional live key from .dev.env
 .lab/bin/loftdev gen prices -from <pi-ai dir> [-check]
 go build -o .lab/bin/loftbox ./cmd/loftbox
 .lab/bin/loftbox init -ssh root@host -domain … -email … -google-client-id … -ssh-allow <cidr> && .lab/bin/loftbox deploy
