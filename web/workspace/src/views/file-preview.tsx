@@ -13,7 +13,7 @@ import { useLoftd } from "../loftd-context.ts"
 import { fileFormat, fileName } from "./format.ts"
 import { RichText } from "./rich-text.tsx"
 
-export type PreviewKind = "markdown" | "table" | "image" | "page" | "pdf" | "text" | "none"
+export type PreviewKind = "markdown" | "table" | "image" | "page" | "pdf" | "office" | "text" | "none"
 
 export type CiteSelection = { readonly path: string; readonly excerpt: string }
 
@@ -35,6 +35,7 @@ export function previewKind(path: string): PreviewKind {
   if (ext === "csv" || ext === "tsv") return "table"
   if (ext === "html" || ext === "htm") return "page"
   if (ext === "pdf") return "pdf"
+  if (ext === "docx" || ext === "xlsx" || ext === "pptx") return "office"
   if (IMAGE.has(ext)) return "image"
   if (TEXT.has(ext)) return "text"
   return "none"
@@ -161,7 +162,7 @@ function PreviewPanel(props: PreviewProps) {
   const kind = () => previewKind(props.path)
   const format = () => fileFormat(props.path)
   const readable = () => kind() === "markdown" || kind() === "table" || kind() === "text"
-  const previewable = () => kind() === "page" || kind() === "image" || kind() === "pdf" || kind() === "markdown"
+  const previewable = () => kind() === "page" || kind() === "image" || kind() === "pdf" || kind() === "office" || kind() === "markdown"
   const name = () => fileName(props.path)
   let generation = 0
 
@@ -342,7 +343,7 @@ function PreviewPanel(props: PreviewProps) {
             </Show>
           </div>
         </Match>
-        <Match when={kind() === "pdf" || kind() === "page"}>
+        <Match when={kind() === "pdf" || kind() === "page" || kind() === "office"}>
           <div class="relative flex min-h-0 flex-1 flex-col">
             <Show when={frame() === "loading"}>
               <div class="absolute inset-0 grid place-items-center">
@@ -353,11 +354,11 @@ function PreviewPanel(props: PreviewProps) {
               {(url) => (
                 <iframe
                   title={`Preview of ${name()}`}
-                  sandbox={kind() === "page" ? "allow-scripts" : undefined}
+                  sandbox={kind() === "page" ? "allow-scripts" : kind() === "office" ? "" : undefined}
                   src={url}
                   onLoad={() => loaded(url)}
                   onError={() => unavailable(url)}
-                  class={cls("min-h-0 flex-1 border-0", kind() === "page" ? "bg-surface" : "bg-sunken", frame() !== "ready" && "invisible")}
+                  class={cls("min-h-0 flex-1 border-0", kind() === "page" || kind() === "office" ? "bg-surface" : "bg-sunken", frame() !== "ready" && "invisible")}
                 />
               )}
             </Show>
@@ -406,6 +407,9 @@ function PreviewPanel(props: PreviewProps) {
       </Switch>
       <Show when={kind() === "page" && failure() === null}>
         <p class="border-t border-line px-3 py-1 text-xs text-ink-muted">Shown in a sandbox: the page can't reach your workspace or sign-ins.</p>
+      </Show>
+      <Show when={kind() === "office" && failure() === null}>
+        <p class="border-t border-line px-3 py-1 text-xs text-ink-muted">Content preview. Download the original for full formatting and editing.</p>
       </Show>
       <Show when={citeAt()}>
         {(at) => (

@@ -20,7 +20,7 @@ import type { JSX } from "@solidjs/web"
 import { useLoftd } from "../loftd-context.ts"
 import { changedInReply, type Prompt, type QueuedPrompt, type SessionUsage, type SessionView, type TimelineItem, unknownLine } from "../state/workspace.ts"
 import { DiffPreview, stepAction, type WorkItem, WorkBlock } from "./activity.tsx"
-import { fileFormat, fileName, toolCommand } from "./format.ts"
+import { connectedTool, fileFormat, fileName, toolCommand } from "./format.ts"
 import { BlockedNotice, blockedBy, cardOf, HandoffCard, handoffOf, LimitNotice, QuestionCard, questionOf, ScopePopover } from "./cards.tsx"
 import { RichText } from "./rich-text.tsx"
 import { appPrompt, type CatalogApp, withPrompt } from "../state/apps.ts"
@@ -377,12 +377,22 @@ export function PermissionCard(props: {
     return "No answer needed anymore"
   }
   const command = () => toolCommand(props.item.toolCall)
+  const connected = () => connectedTool(props.item.toolCall)
+  const officeWrite = () => connected()?.server === "loft-office" && props.item.toolCall.kind === "edit"
+  const connectedAction = () => {
+    const value = connected()
+    return value && !officeWrite() ? `use ${props.item.toolCall.title}` : null
+  }
+  const connectedArgs = () => {
+    const value = connected()
+    return value && !officeWrite() ? JSON.stringify(value.args, null, 2) : null
+  }
   const action = () => stepAction(props.item.toolCall)?.[0]
   const headlineAction = () =>
-    command() === null ? (action() ?? props.item.toolCall.title?.replace(/^./, (c) => c.toLowerCase())) : "run a command"
+    command() === null ? (connectedAction() ?? action() ?? props.item.toolCall.title?.replace(/^./, (c) => c.toLowerCase())) : "run a command"
   const settledAction = () => {
     const line = command()
-    return line === null ? (action() ?? props.item.toolCall.title) : `run \`${line}\``
+    return line === null ? (connectedAction() ?? action() ?? props.item.toolCall.title) : `run \`${line}\``
   }
   const settledText = () =>
     declined()
@@ -453,6 +463,17 @@ export function PermissionCard(props: {
                 {line()}
               </pre>
             )}
+          </Show>
+          <Show when={connectedArgs()}>
+            {(details) => (
+              <div class="flex flex-col gap-1">
+                <span class="text-xs text-ink-muted">Action details</span>
+                <pre class="max-h-40 overflow-auto rounded-lg border border-line bg-sunken px-3 py-2 font-mono text-xs/5 whitespace-pre-wrap break-words text-ink">{details()}</pre>
+              </div>
+            )}
+          </Show>
+          <Show when={officeWrite()}>
+            <p class="text-xs text-ink-muted">{connected()?.args["overwrite"] === true ? "Replace the existing file if it exists." : "Create a new file without replacing an existing one."}</p>
           </Show>
           <Show when={scope()}>
             {(path) => (

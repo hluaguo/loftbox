@@ -7,6 +7,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"unicode"
 
@@ -17,6 +18,12 @@ const (
 	devEnvFile      = ".dev.env"
 	deepSeekKeyName = "DEEPSEEK_API_KEY"
 )
+
+func withoutDeepSeekKey(environ []string) []string {
+	return slices.DeleteFunc(slices.Clone(environ), func(entry string) bool {
+		return strings.HasPrefix(entry, deepSeekKeyName+"=")
+	})
+}
 
 func readDeepSeekKey(root string) (secret.Value, error) {
 	f, err := os.Open(filepath.Join(root, devEnvFile))

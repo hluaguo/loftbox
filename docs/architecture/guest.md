@@ -49,7 +49,7 @@ Every guest socket is `Accept=yes`, so each connection it accepts is a process: 
 | `/desktop/ws` | the WebSocket read limit is off: `websocket.NetConn` sets it to -1, and the RFB parser bounds each message instead (16 MiB for a clipboard paste, 256 KiB for `SetEncodings`) |
 | `/files/{path}` PUT | 1 GiB (`maxUpload`) |
 | `/files/{path}` GET of a directory | no bound: one JSON array with every entry, and a `ReadDir` of a workspace with 100k files builds it in the guest's memory |
-| `/preview/{path}` GET or HEAD | 4 MiB for HTML and SVG, 32 MiB for supported raster images and PDFs; larger files remain downloadable |
+| `/preview/{path}` GET or HEAD | 4 MiB for HTML and SVG, 32 MiB for supported raster images, PDFs and OOXML Office documents; larger files remain downloadable. Office preview parses at most 16 MiB per XML part and 32 MiB in total, with bounded paragraphs, rows and slides; no document code or external relationships are run. |
 
 The `/acp/ws` limit is what a pasted prompt or an image block runs into. At 32 KiB a paste of a few pages of text closed the socket, which the workspace UI shows as a dropped connection; 1 MiB lets a prompt carry a large diff or a log and still bounds one connection's memory. The limit is `maxWSMessage` in `internal/guest/acp/ws.go`.
 

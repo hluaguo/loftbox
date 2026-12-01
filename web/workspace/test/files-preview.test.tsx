@@ -1,5 +1,6 @@
 import type { Loftd } from "@loftbox/shared/api"
 import { fireEvent, render, screen, waitFor, within } from "@solidjs/testing-library"
+import { createAgent } from "@ui-sdk/solid/agent"
 import type { JSX } from "@solidjs/web"
 import { expect, test } from "vitest"
 import { LoftdContext } from "../src/loftd-context.ts"
@@ -7,6 +8,8 @@ import { createTestLoftd } from "./fixtures/test-loftd.ts"
 import { type CiteSelection, FilePreview } from "../src/views/file-preview.tsx"
 import { MainTabs, TASK_TAB } from "../src/views/main-tabs.tsx"
 import { type SideTab, SidePane } from "../src/views/side-pane.tsx"
+
+const agent = createAgent()
 
 function preview(
   props: {
@@ -222,4 +225,24 @@ test("a delete that fails explains itself and keeps the file", async () => {
 test("the desktop says its browser is separate from the one you use", async () => {
   renderSide({ tab: "desktop" })
   expect(await screen.findByText(/The desktop's browser is separate from your own/)).toBeTruthy()
+})
+
+
+test("Office content has a script-free preview, original download and accessible revision action", async () => {
+  const loftd = createTestLoftd({ delayScale: 0 })
+  const revised: string[] = []
+  await loftd.files.put("brief.docx", "Office contents")
+  preview({ path: "brief.docx", onAskToRevise: (path) => revised.push(path) }, loftd)
+  const frame = await screen.findByTitle("Preview of brief.docx")
+  expect(frame.getAttribute("sandbox")).toBe("")
+  expect(screen.getByText("Content preview. Download the original for full formatting and editing.")).toBeTruthy()
+  expect(screen.getByRole("link", { name: "Download" }).getAttribute("download")).toBe("brief.docx")
+  fireEvent.load(frame)
+  const controls = agent.snapshot().filter((entry) => !entry.offPage && entry.component !== "more")
+  for (const entry of controls) expect(entry.label).toBeTruthy()
+  expect(controls.map((entry) => entry.label)).toContain("Ask to revise")
+  expect(controls.map((entry) => entry.label)).toContain("Full screen")
+  const result = await agent.act({ steps: [{ ref: "Ask to revise", action: "press" }] })
+  expect(result.ok, result.error?.message).toBe(true)
+  expect(revised).toEqual(["brief.docx"])
 })

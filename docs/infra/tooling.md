@@ -18,7 +18,7 @@
 | `gen prices -from <pi-ai dir> [-check]` | regenerate `gateway/prices.json`, or verify it matches the pinned pi-ai |
 | `stub-provider [-listen address] [-text-only]` | serve the local model fixture; text-only mode never requests tools |
 | `slots [-n N]` | print the slot table (TAP name, host and guest IP, MAC, hostfwd) for N slots |
-| `up`, `status`, `ssh <cmd>`, `down` | the dev host VM ([deploy.md](deploy.md)) |
+| `up [--deepseek]`, `status`, `ssh <cmd>`, `down` | the dev host VM, offline by default; `--deepseek` loads the local key and enables real DeepSeek Flash in the workspace ([deploy.md](deploy.md)) |
 | `web <workspace\|portal\|admin\|desktop>` | Vite dev server for one `web/` app on its real hostname at port 5173, with that app's backend paths proxied to the dev host VM; refuses when the VM is down |
 
 On Linux, install the pinned Go, Node, pnpm and Chromium toolchain, or obtain it through `nix develop`. Build the tool once per checkout:
@@ -35,7 +35,7 @@ Operator commands are documented in [deploy.md](deploy.md). Set `LOFTBOX_NIX` to
 ## Environment
 
 - `LOFTDEV_NIX` wraps every `nix` call, e.g. `LOFTDEV_NIX="podman exec -w /src <container> nix"` when Nix runs in a container.
-- Only live `loftdev smoke deepseek` (or the legacy bare `smoke`) reads `DEEPSEEK_API_KEY` from the repository-root `.dev.env`. Offline suites never need it. The ignored file accepts `KEY=value` assignments, optional single or double quotes, comments and an optional `export` prefix. It is parsed as data, never sourced, and the key is not exported to the agent process. Keep the file mode 0600.
+- Live `loftdev smoke deepseek` (or the legacy bare `smoke`) and `loftdev up --deepseek` read `DEEPSEEK_API_KEY` from the repository-root `.dev.env`. Offline suites and plain `up` never need it. The ignored file accepts `KEY=value` assignments, optional single or double quotes, comments and an optional `export` prefix. It is parsed as data, never sourced, and the key is not exported to Nix, the VM runner or the agent process. Keep the file mode 0600.
 - Model smoke runs use private temporary directories outside the checkout, normally under the user's `loftdev` cache. The gateway and stubs run in-process on ephemeral loopback ports, with a fresh database and virtual key per run. Their client homes, databases, credentials and listeners are cleaned up on completion; no running dev VM is touched.
 - `loftdev lint`, `check`, `test`, `e2e` and `web` run `pnpm install --frozen-lockfile` once per workspace they use. The install roots are `agent/`, `claude/`, `lint/oxlint/`, `web/` and the independent `web/e2e/` test workspace.
 - `LOFTBOX_CHROMIUM` selects the Chromium executable (path or command). Outside the dev shell, `loftdev e2e` looks for an installed Chromium or Google Chrome, falling back to Playwright's installed Chromium.

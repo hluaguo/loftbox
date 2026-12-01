@@ -65,3 +65,14 @@ export function toolCommand(call: { readonly kind?: string | null; readonly titl
   const shell = call.kind === "execute" || shellTitles.has((call.title ?? "").trim().toLowerCase())
   return shell ? command.trim() : null
 }
+
+
+export function connectedTool(call: { readonly rawInput?: unknown }): { server: string; tool: string; args: Record<string, unknown> } | null {
+  const raw = call.rawInput
+  if (typeof raw !== "object" || raw === null || Array.isArray(raw)) return null
+  const server = Reflect.get(raw, "server")
+  const tool = Reflect.get(raw, "tool")
+  const args = Reflect.get(raw, "arguments")
+  if (typeof server !== "string" || typeof tool !== "string" || typeof args !== "object" || args === null || Array.isArray(args)) return null
+  return { server, tool, args: args as Record<string, unknown> }
+}

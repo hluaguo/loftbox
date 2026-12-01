@@ -429,11 +429,20 @@ func (h *hostCheck) verifyAgentACPLifecycle(ctx context.Context, agentName strin
 	}
 	defer ws.Close(websocket.StatusNormalClosure, "")
 
-	sessID, err := acpNewSession(ctx, ws, agentName)
+	sessID, err := acpNewStubSession(ctx, ws, agentName)
 	if err != nil {
 		return err
 	}
-	shotRes, err := acpPrompt(ctx, ws, sessID, "Take a screenshot [stub-tool:computer_screenshot] [stub-args:{}]")
+	for _, tool := range []string{"computer_screenshot", "computer_click"} {
+		inspect, err := acpPrompt(ctx, ws, sessID, fmt.Sprintf(`Inspect desktop tool [stub-tool:mcp_list_tools] [stub-args:{"server":"computer","tool":%q}]`, tool))
+		if err != nil {
+			return fmt.Errorf("discover %s: %w", tool, err)
+		}
+		if inspect.status != "finished" || !strings.Contains(inspect.joined, "inputSchema") || inspect.permCount != 0 {
+			return fmt.Errorf("discover %s: status=%q permissions=%d", tool, inspect.status, inspect.permCount)
+		}
+	}
+	shotRes, err := acpPrompt(ctx, ws, sessID, `Take a screenshot [stub-tool:mcp_call_tool] [stub-args:{"server":"computer","tool":"computer_screenshot","arguments":{}}]`)
 	if err != nil {
 		return fmt.Errorf("screenshot turn: %w", err)
 	}
@@ -445,7 +454,7 @@ func (h *hostCheck) verifyAgentACPLifecycle(ctx context.Context, agentName strin
 		return err
 	}
 
-	clickRes, err := acpPrompt(ctx, ws, sessID, `Click [stub-tool:computer_click] [stub-args:{"x":10,"y":10}]`)
+	clickRes, err := acpPrompt(ctx, ws, sessID, `Click [stub-tool:mcp_call_tool] [stub-args:{"server":"computer","tool":"computer_click","arguments":{"x":10,"y":10}}]`)
 	if err != nil {
 		return fmt.Errorf("click permission turn: %w", err)
 	}
@@ -537,7 +546,7 @@ os.chmod(p, 0o664)`
 		return err
 	}
 	defer ws.Close(websocket.StatusNormalClosure, "")
-	sessID, err := acpNewSession(ctx, ws, "loft")
+	sessID, err := acpNewStubSession(ctx, ws, "loft")
 	if err != nil {
 		return err
 	}
@@ -655,7 +664,7 @@ import { pathToFileURL } from "node:url";
 const { gatewayModels, parseModels, toPiModel } = await import(pathToFileURL(process.env.PIAI_DIR + "/src/models.ts").href);
 const rawModels = parseModels(fs.readFileSync("/run/loft/models.json", "utf8"));
 const realMode = process.env.CHECK_REAL === "1";
-const selected = realMode ? rawModels.filter((m) => !m.id.startsWith("stub-")) : rawModels;
+const selected = rawModels.filter((m) => realMode ? m.provider !== "stub" : m.provider === "stub");
 assert.ok(selected.length > 0, "no matching models in /run/loft/models.json");
 const models = gatewayModels(selected, process.env.LOFT_GATEWAY_KEY);
 
@@ -1039,7 +1048,7 @@ PY`
 		return err
 	}
 	defer ws.Close(websocket.StatusNormalClosure, "")
-	sessID, err := acpNewSession(ctx, ws, "loft")
+	sessID, err := acpNewStubSession(ctx, ws, "loft")
 	if err != nil {
 		return err
 	}
@@ -2233,6 +2242,47 @@ func acpNewSession(ctx context.Context, ws *websocket.Conn, agentName string) (s
 			}
 			return msg.Session.ID, nil
 		}
+	}
+}
+
+func acpNewStubSession(ctx context.Context, ws *websocket.Conn, agentName string) (string, error) {
+	id, err := acpNewSession(ctx, ws, agentName)
+	if err != nil {
+		return "", err
+	}
+	const model = "stub-openai-completions"
+	const requestID = "check-host-stub-model"
+	if err := wsWriteJSON(ctx, ws, map[string]string{"type": "config", "id": id, "configId": "model", "value": model, "requestId": requestID}); err != nil {
+		return "", err
+	}
+	for {
+		var msg struct {
+			Type          string `json:"type"`
+			RequestID     string `json:"requestId"`
+			Message       string `json:"message"`
+			ConfigOptions []struct {
+				ID           string `json:"id"`
+				CurrentValue string `json:"currentValue"`
+			} `json:"configOptions"`
+		}
+		if err := wsReadJSON(ctx, ws, &msg); err != nil {
+			return "", err
+		}
+		if msg.RequestID != requestID {
+			continue
+		}
+		if msg.Type == "error" {
+			return "", errors.New(msg.Message)
+		}
+		if msg.Type != "config.result" {
+			continue
+		}
+		for _, opt := range msg.ConfigOptions {
+			if opt.ID == "model" && opt.CurrentValue == model {
+				return id, nil
+			}
+		}
+		return "", errors.New("scripted host checks require the stub model")
 	}
 }
 

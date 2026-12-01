@@ -44,10 +44,10 @@ for (const { what, server } of broken) {
         await ctx.request("initialize", initializeParams);
         const created = await ctx.request<NewSessionResponse>("session/new", { cwd: h.workspaceDir, mcpServers: [server, working] });
         assert.equal(updates.length, 0, "nothing is sent before the client knows the session");
-        h.faux.setResponses([fauxAssistantMessage([fauxToolCall("lookup", {})], { stopReason: "toolUse" }), fauxAssistantMessage("done"), fauxAssistantMessage("again")]);
+        h.faux.setResponses([fauxAssistantMessage([fauxToolCall("mcp_list_tools", { server: "records", tool: "lookup" })], { stopReason: "toolUse" }), fauxAssistantMessage([fauxToolCall("mcp_call_tool", { server: "records", tool: "lookup", arguments: {} })], { stopReason: "toolUse" }), fauxAssistantMessage("done"), fauxAssistantMessage("again")]);
         const prompt = { sessionId: created.sessionId, prompt: [{ type: "text" as const, text: "look it up" }] };
         assert.equal((await ctx.request<PromptResponse>("session/prompt", prompt)).stopReason, "end_turn");
-        const result = h.store.messages(created.sessionId).find((m) => m.message.role === "toolResult")?.message;
+        const result = h.store.messages(created.sessionId).find((m) => m.message.role === "toolResult" && m.message.toolName === "mcp_call_tool")?.message;
         assert.equal(result?.role === "toolResult" && result.content[0]?.type === "text" ? result.content[0].text : "", "found it");
 
         await ctx.request("session/prompt", prompt);

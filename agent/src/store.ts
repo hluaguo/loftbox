@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { DatabaseSync } from "node:sqlite";
 
+import type { ToolKind } from "@agentclientprotocol/sdk";
 import type { Message } from "@earendil-works/pi-ai";
 
 export type Mode = "ask" | "auto";
@@ -40,12 +41,20 @@ create table if not exists messages (
   hidden integer not null default 0,
   primary key (session_id, seq)
 );
+create table if not exists mcp_disclosures (
+  session_id text not null references sessions(id) on delete cascade,
+  server text not null,
+  tool text not null,
+  fingerprint text not null,
+  primary key (session_id, server, tool)
+);
 create table if not exists tool_calls (
   session_id text not null references sessions(id) on delete cascade,
   call_id text not null,
   name text not null,
   args text not null,
   status text not null,
+  kind text,
   created integer not null,
   primary key (session_id, call_id)
 );
@@ -64,6 +73,8 @@ export class Store {
     this.now = now;
     this.db.exec("pragma journal_mode = wal; pragma foreign_keys = on;");
     this.db.exec(schema);
+    const toolColumns = this.db.prepare("pragma table_info(tool_calls)").all() as { name: string }[];
+    if (!toolColumns.some((column) => column.name === "kind")) this.db.exec("alter table tool_calls add column kind text");
   }
 
   close(): void {
@@ -118,18 +129,27 @@ export class Store {
     this.db.prepare("update messages set hidden = 1 where session_id = ? and seq <= ?").run(id, seq);
   }
 
-  recordToolCall(id: string, callId: string, name: string, args: unknown, status: ToolCallStatus): void {
+  recordToolCall(id: string, callId: string, name: string, args: unknown, status: ToolCallStatus, kind?: ToolKind): void {
     this.db
-      .prepare("insert into tool_calls (session_id, call_id, name, args, status, created) values (?, ?, ?, ?, ?, ?) on conflict (session_id, call_id) do update set status = excluded.status")
-      .run(id, callId, name, JSON.stringify(args), status, this.now());
+      .prepare("insert into tool_calls (session_id, call_id, name, args, status, kind, created) values (?, ?, ?, ?, ?, ?, ?) on conflict (session_id, call_id) do update set status = excluded.status, kind = excluded.kind")
+      .run(id, callId, name, JSON.stringify(args), status, kind ?? null, this.now());
   }
 
-  toolCalls(id: string): { callId: string; name: string; status: ToolCallStatus }[] {
-    return (this.db.prepare("select call_id, name, status from tool_calls where session_id = ? order by created").all(id) as { call_id: string; name: string; status: ToolCallStatus }[]).map((r) => ({
+  toolCalls(id: string): { callId: string; name: string; status: ToolCallStatus; kind?: ToolKind }[] {
+    return (this.db.prepare("select call_id, name, status, kind from tool_calls where session_id = ? order by created").all(id) as { call_id: string; name: string; status: ToolCallStatus; kind: ToolKind | null }[]).map((r) => ({
       callId: r.call_id,
       name: r.name,
       status: r.status,
+      kind: r.kind ?? undefined,
     }));
+  }
+
+  discloseMcpTool(id: string, server: string, tool: string, fingerprint: string): void {
+    this.db.prepare("insert into mcp_disclosures (session_id, server, tool, fingerprint) values (?, ?, ?, ?) on conflict (session_id, server, tool) do update set fingerprint = excluded.fingerprint").run(id, server, tool, fingerprint);
+  }
+
+  hasMcpDisclosure(id: string, server: string, tool: string, fingerprint: string): boolean {
+    return this.db.prepare("select 1 from mcp_disclosures where session_id = ? and server = ? and tool = ? and fingerprint = ?").get(id, server, tool, fingerprint) !== undefined;
   }
 
   usage(id: string): Usage {

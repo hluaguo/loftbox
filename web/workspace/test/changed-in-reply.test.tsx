@@ -21,9 +21,9 @@ function tool(key: string, kind: "read" | "edit" | "execute" | "move", status: T
   }
 }
 
-function reply(items: readonly TimelineItem[]) {
+function reply(items: readonly TimelineItem[], loftd = createTestLoftd({ delayScale: 0 })) {
   return render(() => (
-    <LoftdContext value={createTestLoftd({ delayScale: 0 })}>
+    <LoftdContext value={loftd}>
       <Conversation
         view={{ ...emptyView(), items: [{ kind: "user", key: "user-1", at: 0, text: "Write the report", attachments: [] }, ...items] }}
         agent="Loft"
@@ -79,4 +79,22 @@ test("a failed write is not a changed file and raises no caveat on its own", asy
   reply([tool("Saving the report", "edit", "failed", ["q3-sales-summary.md"])])
   expect(await screen.findByRole("button", { name: /Updated 1 file/ })).toBeTruthy()
   expect(screen.queryByRole("region", { name: /from this reply|Changed in this reply/ })).toBeNull()
+})
+
+
+test("Office outputs use the same named deliverables and original-file downloads", async () => {
+  const loftd = createTestLoftd({ delayScale: 0 })
+  for (const path of ["reports/brief.docx", "reports/results.xlsx", "reports/slides.pptx"]) await loftd.files.put(path, "Office contents")
+  reply([
+    tool("Find available tools", "read", "completed"),
+    tool("Save Word document", "edit", "completed", ["reports/brief.docx"]),
+    tool("Save Excel workbook", "edit", "completed", ["reports/results.xlsx"]),
+    tool("Save PowerPoint presentation", "edit", "completed", ["reports/slides.pptx"]),
+  ], loftd)
+  expect(await screen.findByRole("region", { name: "3 files from this reply" })).toBeTruthy()
+  expect(screen.getByRole("button", { name: "Open reports/brief.docx" })).toBeTruthy()
+  expect(screen.getByRole("button", { name: "Open reports/results.xlsx" })).toBeTruthy()
+  expect(screen.getByRole("button", { name: "Open reports/slides.pptx" })).toBeTruthy()
+  expect(screen.getByRole("link", { name: "Download reports/results.xlsx" }).getAttribute("download")).toBe("results.xlsx")
+  expect(screen.queryByText(CAVEAT)).toBeNull()
 })

@@ -25,10 +25,11 @@ import (
 func browserFiles(t *testing.T, root string) {
 	t.Helper()
 	for path, content := range map[string]string{
-		"notes.md":         "# Quarterly notes\n\nRevenue is **42** units.\n",
-		"sales.csv":        "Region,Sales\nNorth,42\nSouth,21\n",
-		"reports/draft.md": "# Draft report\n\nThis is a nested file.\n",
-		"summary.html":     "<!doctype html><html lang=\"en\"><title>Summary</title><h1>Quarterly chart</h1><p>North: 42</p></html>",
+		"notes.md":           "# Quarterly notes\n\nRevenue is **42** units.\n",
+		"sales.csv":          "Region,Sales\nNorth,42\nSouth,21\n",
+		"reports/draft.md":   "# Draft report\n\nThis is a nested file.\n",
+		"reports/brief.docx": officePackage(t, map[string]string{"word/document.xml": `<w:document xmlns:w="urn:word"><w:body><w:p><w:r><w:t>Quarterly office brief</w:t></w:r></w:p></w:body></w:document>`}),
+		"summary.html":       "<!doctype html><html lang=\"en\"><title>Summary</title><h1>Quarterly chart</h1><p>North: 42</p></html>",
 	} {
 		file := filepath.Join(root, path)
 		if err := os.MkdirAll(filepath.Dir(file), 0o700); err != nil {

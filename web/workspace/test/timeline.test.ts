@@ -142,7 +142,10 @@ test("previews pick a viewer by file type and parse quoted CSV cells", () => {
   expect(previewKind("report.md")).toBe("markdown")
   expect(previewKind("sales.csv")).toBe("table")
   expect(previewKind("chart.html")).toBe("page")
-  expect(previewKind("deck.pptx")).toBe("none")
+  expect(previewKind("deck.pptx")).toBe("office")
+  expect(previewKind("report.docx")).toBe("office")
+  expect(previewKind("numbers.xlsx")).toBe("office")
+  expect(previewKind("archive.zip")).toBe("none")
   expect(parseTable('name,note\nAcme,"big, ""key"" account"\n')).toEqual([
     ["name", "note"],
     ["Acme", 'big, "key" account'],

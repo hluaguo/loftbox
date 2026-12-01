@@ -1,6 +1,8 @@
 package loftd
 
 import (
+	"bytes"
+	"errors"
 	"io"
 	"mime"
 	"net/http"
@@ -34,11 +36,15 @@ var previewFormats = map[string]previewFormat{
 	".gif":  {"image/gif", previewCSP, maxMediaPreview},
 	".webp": {"image/webp", previewCSP, maxMediaPreview},
 	".pdf":  {"application/pdf", previewCSP, maxMediaPreview},
+	".docx": {"text/html; charset=utf-8", vectorPreviewCSP, maxMediaPreview},
+	".xlsx": {"text/html; charset=utf-8", vectorPreviewCSP, maxMediaPreview},
+	".pptx": {"text/html; charset=utf-8", vectorPreviewCSP, maxMediaPreview},
 }
 
 func (s *Server) previewFile(w http.ResponseWriter, r *http.Request) {
 	name := r.PathValue("path")
-	format, ok := previewFormats[strings.ToLower(path.Ext(name))]
+	extension := strings.ToLower(path.Ext(name))
+	format, ok := previewFormats[extension]
 	if !ok {
 		httpx.Error(w, http.StatusUnsupportedMediaType, "this type of file cannot be previewed")
 		return
@@ -67,11 +73,24 @@ func (s *Server) previewFile(w http.ResponseWriter, r *http.Request) {
 		httpx.Error(w, http.StatusRequestEntityTooLarge, "that file is too large to preview")
 		return
 	}
+	var reader io.ReadSeeker = io.NewSectionReader(f, 0, info.Size())
+	if extension == ".docx" || extension == ".xlsx" || extension == ".pptx" {
+		preview, err := officePreview(f, info.Size(), extension)
+		if err != nil {
+			if errors.Is(err, errOfficeLimit) {
+				httpx.Error(w, http.StatusRequestEntityTooLarge, "that Office file is too large to preview")
+			} else {
+				httpx.Error(w, http.StatusUnprocessableEntity, "that Office file could not be read")
+			}
+			return
+		}
+		reader = bytes.NewReader(preview)
+	}
 	w.Header().Set("Content-Type", format.mime)
 	w.Header().Set("Content-Disposition", mime.FormatMediaType("inline", map[string]string{"filename": path.Base(name)}))
 	w.Header().Set("X-Content-Type-Options", "nosniff")
 	w.Header().Set("Content-Security-Policy", format.csp)
 	w.Header().Set("Referrer-Policy", "no-referrer")
 	w.Header().Set("Cache-Control", "no-store")
-	http.ServeContent(w, r, "", info.ModTime(), io.NewSectionReader(f, 0, info.Size()))
+	http.ServeContent(w, r, "", info.ModTime(), reader)
 }

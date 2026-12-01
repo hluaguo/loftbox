@@ -112,12 +112,26 @@ func (e *env) output(ctx context.Context, dir string, name string, args ...strin
 	return out.Bytes(), nil
 }
 
-func (e *env) nixRun(ctx context.Context, args ...string) error {
+func (e *env) nixCommand(ctx context.Context, args ...string) *exec.Cmd {
 	full := append(append([]string{}, e.nix[1:]...), args...)
-	return e.run(ctx, e.root, e.nix[0], full...)
+	c := e.cmd(ctx, e.root, e.nix[0], full...)
+	c.Env = withoutDeepSeekKey(os.Environ())
+	return c
+}
+
+func (e *env) nixRun(ctx context.Context, args ...string) error {
+	if err := e.nixCommand(ctx, args...).Run(); err != nil {
+		return fmt.Errorf("nix %s: %w", strings.Join(args, " "), err)
+	}
+	return nil
 }
 
 func (e *env) nixOutput(ctx context.Context, args ...string) ([]byte, error) {
-	full := append(append([]string{}, e.nix[1:]...), args...)
-	return e.output(ctx, e.root, e.nix[0], full...)
+	var out bytes.Buffer
+	c := e.nixCommand(ctx, args...)
+	c.Stdout = &out
+	if err := c.Run(); err != nil {
+		return nil, fmt.Errorf("nix %s: %w", strings.Join(args, " "), err)
+	}
+	return out.Bytes(), nil
 }

@@ -1,4 +1,5 @@
 import type { ToolOutcome } from "./index.ts";
+import { isOfficeFile, readOffice } from "./office/read.ts";
 import { runFilter } from "./shell/index.ts";
 
 const maxImage = 4 * 1024 * 1024;
@@ -43,6 +44,15 @@ export async function readFileContent(target: string, data: Buffer, maxRead: num
     };
   }
   if (data.subarray(0, 5).toString("latin1") === "%PDF-") return readPdf(target, data, maxRead, signal);
+  if (isOfficeFile(target)) {
+    try {
+      const body = await readOffice(target, data, signal);
+      const bytes = Buffer.from(body);
+      return { content: [{ type: "text", text: bytes.length > maxRead ? `${bytes.subarray(0, maxRead).toString("utf8")}\n[Office text truncated; use read_sheet for spreadsheet pages.]` : body }], isError: false };
+    } catch (err) {
+      return refuse(`${target} could not be read as an Office document: ${err instanceof Error ? err.message : String(err)}`);
+    }
+  }
   if (data.subarray(0, sniffed).includes(0)) return refuse(`${target} is a binary file of ${data.length} bytes. Use the shell to inspect or convert it.`);
   const body = data.subarray(0, maxRead).toString("utf8");
   return { content: [{ type: "text", text: data.length > maxRead ? `${body}\n[truncated at ${maxRead} bytes of ${data.length}]` : body }], isError: false };
