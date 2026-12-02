@@ -12,7 +12,6 @@ type ServerAccount = {
   readonly tenant?: string
   readonly email?: string
   readonly name?: string
-  readonly role?: string
   readonly portal?: string
   readonly slot?: number
 }
@@ -39,7 +38,6 @@ function accountOf(account: ServerAccount | undefined): Account | undefined {
     tenant: account.tenant ?? "",
     email: account.email ?? "",
     name: account.name ?? "",
-    role: account.role ?? "user",
     portal: account.portal ?? "",
     slot: account.slot ?? 0,
   }

@@ -64,7 +64,6 @@ type Identity struct {
 	Tenant tenant.ID `json:"tenant"`
 	Email  string    `json:"email"`
 	Name   string    `json:"name"`
-	Role   string    `json:"role"`
 	Portal string    `json:"portal"`
 	Slot   int       `json:"slot"`
 }

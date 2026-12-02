@@ -30,9 +30,6 @@ type ProviderConfig struct {
 	AllowDomains     []string `json:"allowDomains,omitempty"`
 	AllowGroups      []string `json:"allowGroups,omitempty"`
 	GroupsClaim      string   `json:"groupsClaim,omitempty"`
-	Admins           []string `json:"admins,omitempty"`
-	AdminGroups      []string `json:"adminGroups,omitempty"`
-	AdminRole        string   `json:"adminRole,omitempty"`
 }
 
 type Duration struct{ time.Duration }
@@ -59,7 +56,6 @@ type Config struct {
 	GatewayControl        string                    `json:"gatewayControl"`
 	GatewayAdminTokenFile string                    `json:"gatewayAdminTokenFile"`
 	EgressIdentityKeyFile string                    `json:"egressIdentityKeyFile"`
-	EgressAudit           string                    `json:"egressAudit"`
 	Capacity              int                       `json:"capacity"`
 	StateMiB              int                       `json:"stateMiB"`
 	MemMiB                int                       `json:"memMiB"`
@@ -141,8 +137,8 @@ func (c *Config) Validate() error {
 			if a.Label == "" {
 				errs = append(errs, fmt.Errorf("agent %q: label is required", name))
 			}
-			if err := a.Policy.Validate(); err != nil {
-				errs = append(errs, fmt.Errorf("agent %q: %w", name, err))
+			if a.SignIn != "" && !a.SignIn.Valid() {
+				errs = append(errs, fmt.Errorf("agent %q: signIn %q must be gateway or user", name, a.SignIn))
 			}
 		}
 	}

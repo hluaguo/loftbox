@@ -5,7 +5,7 @@ import (
 	"errors"
 	"io"
 	"net/http"
-	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -14,9 +14,17 @@ type fakeDeployRunner struct {
 	remoteFn func(command []string) ([]byte, error)
 	nixCalls [][]string
 	steps    []string
+	stdins   map[string]string
 }
 
-func (f *fakeDeployRunner) remote(_ context.Context, _ string, _ []byte, command ...string) ([]byte, error) {
+func (f *fakeDeployRunner) remote(_ context.Context, _ string, stdin []byte, command ...string) ([]byte, error) {
+	if stdin != nil {
+		if f.stdins == nil {
+			f.stdins = map[string]string{}
+		}
+		f.stdins[strings.Join(command, " ")] = string(stdin)
+		return nil, nil
+	}
 	return f.remoteFn(command)
 }
 
@@ -38,11 +46,19 @@ func TestDeployHostRebuildExisting(t *testing.T) {
 			return nil, errors.New("unexpected remote call: " + strings.Join(cmd, " "))
 		},
 	}
-	if err := deployHost(t.Context(), f, "/repo", "/repo/deploy/prod#host", "root@host", ""); err != nil {
+	if err := deployHost(t.Context(), f, "/work/.loftbox/prod", "root@host", "", map[string]string{"provider-anthropic": "sk-test"}); err != nil {
 		t.Fatal(err)
 	}
-	if len(f.nixCalls) != 1 || f.nixCalls[0][3] != "nixpkgs#nixos-rebuild" {
+	if len(f.nixCalls) != 1 || f.nixCalls[0][3] != "nixpkgs#nixos-rebuild" || !slices.Contains(f.nixCalls[0], "path:/work/.loftbox/prod#host") {
 		t.Fatalf("expected nixos-rebuild switch, got %v", f.nixCalls)
+	}
+	if len(f.stdins) != 1 {
+		t.Fatalf("secrets were not uploaded once each: %v", f.stdins)
+	}
+	for cmd, value := range f.stdins {
+		if !strings.Contains(cmd, "/etc/loftbox/secrets/provider-anthropic") || strings.Contains(cmd, "sk-test") || value != "sk-test" {
+			t.Fatalf("secret upload %q carried %q; the value belongs on stdin only", cmd, value)
+		}
 	}
 }
 
@@ -59,11 +75,11 @@ func TestDeployHostFreshInstalls(t *testing.T) {
 			}
 		},
 	}
-	if err := deployHost(t.Context(), f, "/repo", "/repo/deploy/prod#host", "root@host", ""); err != nil {
+	if err := deployHost(t.Context(), f, "/work/.loftbox/prod", "root@host", "", nil); err != nil {
 		t.Fatal(err)
 	}
-	if len(f.nixCalls) != 1 || f.nixCalls[0][1] != nixosAnywhere {
-		t.Fatalf("expected nixos-anywhere call, got %v", f.nixCalls)
+	if len(f.nixCalls) != 1 || f.nixCalls[0][1] != nixosAnywhere || !slices.Contains(f.nixCalls[0], "--extra-files") {
+		t.Fatalf("expected nixos-anywhere call with the staged secrets, got %v", f.nixCalls)
 	}
 }
 
@@ -80,7 +96,7 @@ func TestDeployHostRefusesExistingDataDisk(t *testing.T) {
 			}
 		},
 	}
-	err := deployHost(t.Context(), f, "/repo", "/repo/deploy/prod#host", "root@host", "")
+	err := deployHost(t.Context(), f, "/work/.loftbox/prod", "root@host", "", nil)
 	if err == nil || !strings.Contains(err.Error(), dataDiskLabel) {
 		t.Fatalf("expected error mentioning %q, got %v", dataDiskLabel, err)
 	}
@@ -95,7 +111,7 @@ func TestDeployHostFailsClosedOnProbeError(t *testing.T) {
 			return nil, errors.New("ssh unreachable")
 		},
 	}
-	err := deployHost(t.Context(), f, "/repo", "/repo/deploy/prod#host", "root@host", "")
+	err := deployHost(t.Context(), f, "/work/.loftbox/prod", "root@host", "", nil)
 	if err == nil || !strings.Contains(err.Error(), "probe disk labels") {
 		t.Fatalf("expected probe failure, got %v", err)
 	}
@@ -135,7 +151,7 @@ func TestOriginReadyRequiresHealthz(t *testing.T) {
 }
 
 func TestRunDeployRefusesForceWithoutReason(t *testing.T) {
-	e := &env{root: filepath.Join(t.TempDir(), "absent"), stdout: io.Discard, stderr: io.Discard}
+	e := &env{root: "", stdout: io.Discard, stderr: io.Discard}
 	err := runDeploy(t.Context(), e, []string{"-force"})
 	if err == nil || !strings.Contains(err.Error(), "-reason") {
 		t.Fatalf("runDeploy(-force) = %v, want a refusal naming -reason before the deployment is read", err)
@@ -163,11 +179,11 @@ func TestPlanDeployRejectsReasonWithoutForce(t *testing.T) {
 }
 
 func TestPlanDeployCarriesTheReason(t *testing.T) {
-	plan, err := planDeploy([]string{"-name", "prod", "-force", "-reason", "half-finished first install, no tenant data"})
+	plan, err := planDeploy([]string{"-f", "site.yaml", "-force", "-reason", "half-finished first install, no tenant data"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if plan.name != "prod" || plan.reason != "half-finished first install, no tenant data" {
+	if plan.file != "site.yaml" || plan.reason != "half-finished first install, no tenant data" {
 		t.Fatalf("planDeploy = %+v", plan)
 	}
 }
@@ -185,7 +201,7 @@ func TestDeployHostForcePrintsTheReasonAndInstalls(t *testing.T) {
 			}
 		},
 	}
-	if err := deployHost(t.Context(), f, "/repo", "/repo/deploy/prod#host", "root@host", "half-finished first install"); err != nil {
+	if err := deployHost(t.Context(), f, "/work/.loftbox/prod", "root@host", "half-finished first install", nil); err != nil {
 		t.Fatal(err)
 	}
 	if len(f.nixCalls) != 1 || f.nixCalls[0][1] != nixosAnywhere {

@@ -3,7 +3,6 @@ package portal
 import (
 	"context"
 	"database/sql"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"time"
@@ -23,8 +22,6 @@ CREATE TABLE IF NOT EXISTS tenants (
 	provider TEXT NOT NULL,
 	email TEXT NOT NULL,
 	name TEXT NOT NULL,
-	role TEXT NOT NULL,
-	suspended INTEGER NOT NULL DEFAULT 0,
 	created INTEGER NOT NULL,
 	last_seen INTEGER NOT NULL,
 	UNIQUE (issuer, subject)
@@ -33,7 +30,6 @@ CREATE TABLE IF NOT EXISTS sessions (
 	hash TEXT PRIMARY KEY,
 	kind TEXT NOT NULL,
 	tenant TEXT NOT NULL REFERENCES tenants (id) ON DELETE CASCADE,
-	role TEXT NOT NULL,
 	expires INTEGER NOT NULL
 );
 CREATE INDEX IF NOT EXISTS sessions_tenant ON sessions (tenant);
@@ -48,60 +44,23 @@ CREATE TABLE IF NOT EXISTS enter_codes (
 	session_expires INTEGER NOT NULL,
 	expires INTEGER NOT NULL
 );
-CREATE TABLE IF NOT EXISTS events (
-	ts INTEGER NOT NULL,
-	tenant TEXT NOT NULL,
-	kind TEXT NOT NULL,
-	detail TEXT NOT NULL
-);
-CREATE INDEX IF NOT EXISTS events_ts ON events (ts);
-CREATE INDEX IF NOT EXISTS events_tenant_ts ON events (tenant, ts);
-CREATE TABLE IF NOT EXISTS agent_policies (
-	agent TEXT PRIMARY KEY,
-	tenants TEXT NOT NULL,
-	sign_in TEXT NOT NULL CHECK (sign_in IN ('gateway', 'user'))
-);
-CREATE TABLE IF NOT EXISTS agent_overrides (
-	agent TEXT NOT NULL,
-	tenant TEXT NOT NULL REFERENCES tenants (id) ON DELETE CASCADE,
-	enabled INTEGER,
-	sign_in TEXT CHECK (sign_in IS NULL OR sign_in IN ('gateway', 'user')),
-	PRIMARY KEY (agent, tenant)
-);
 `
 
-type Role string
-
-const (
-	RoleUser  Role = "user"
-	RoleAdmin Role = "admin"
-)
-
 type Tenant struct {
-	ID        tenant.ID `json:"id"`
-	Issuer    string    `json:"issuer"`
-	Subject   string    `json:"-"`
-	Provider  string    `json:"provider"`
-	Email     string    `json:"email"`
-	Name      string    `json:"name"`
-	Role      Role      `json:"role"`
-	Suspended bool      `json:"suspended"`
-	Created   time.Time `json:"created"`
-	LastSeen  time.Time `json:"lastSeen"`
+	ID       tenant.ID `json:"id"`
+	Issuer   string    `json:"issuer"`
+	Subject  string    `json:"-"`
+	Provider string    `json:"provider"`
+	Email    string    `json:"email"`
+	Name     string    `json:"name"`
+	Created  time.Time `json:"created"`
+	LastSeen time.Time `json:"lastSeen"`
 }
 
 type Session struct {
 	Kind    string
 	Tenant  tenant.ID
-	Role    Role
 	Expires time.Time
-}
-
-type Event struct {
-	TS     time.Time `json:"ts"`
-	Tenant tenant.ID `json:"tenant"`
-	Kind   string    `json:"kind"`
-	Detail string    `json:"detail"`
 }
 
 var errNotFound = errors.New("not found")
@@ -132,10 +91,10 @@ func (s *store) upsertTenant(ctx context.Context, t Tenant) (Tenant, bool, error
 		return Tenant{}, false, fmt.Errorf("lookup tenant: %w", err)
 	}
 	_, err = s.db.ExecContext(ctx, `
-		INSERT INTO tenants (id, issuer, subject, provider, email, name, role, created, last_seen)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
-		ON CONFLICT (id) DO UPDATE SET email = excluded.email, name = excluded.name, role = excluded.role, last_seen = excluded.last_seen`,
-		t.ID, t.Issuer, t.Subject, t.Provider, t.Email, t.Name, t.Role, t.Created.Unix(), t.LastSeen.Unix())
+		INSERT INTO tenants (id, issuer, subject, provider, email, name, created, last_seen)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+		ON CONFLICT (id) DO UPDATE SET email = excluded.email, name = excluded.name, last_seen = excluded.last_seen`,
+		t.ID, t.Issuer, t.Subject, t.Provider, t.Email, t.Name, t.Created.Unix(), t.LastSeen.Unix())
 	if err != nil {
 		return Tenant{}, false, fmt.Errorf("upsert tenant: %w", err)
 	}
@@ -143,12 +102,12 @@ func (s *store) upsertTenant(ctx context.Context, t Tenant) (Tenant, bool, error
 	return got, created, err
 }
 
-const tenantColumns = `id, issuer, subject, provider, email, name, role, suspended, created, last_seen`
+const tenantColumns = `id, issuer, subject, provider, email, name, created, last_seen`
 
 func scanTenant(row interface{ Scan(...any) error }) (Tenant, error) {
 	var t Tenant
 	var created, seen int64
-	if err := row.Scan(&t.ID, &t.Issuer, &t.Subject, &t.Provider, &t.Email, &t.Name, &t.Role, &t.Suspended, &created, &seen); err != nil {
+	if err := row.Scan(&t.ID, &t.Issuer, &t.Subject, &t.Provider, &t.Email, &t.Name, &created, &seen); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return Tenant{}, errNotFound
 		}
@@ -162,44 +121,6 @@ func (s *store) tenant(ctx context.Context, id tenant.ID) (Tenant, error) {
 	return scanTenant(s.db.QueryRowContext(ctx, `SELECT `+tenantColumns+` FROM tenants WHERE id = ?`, id))
 }
 
-func (s *store) tenants(ctx context.Context) ([]Tenant, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT `+tenantColumns+` FROM tenants ORDER BY last_seen DESC`)
-	if err != nil {
-		return nil, fmt.Errorf("list tenants: %w", err)
-	}
-	defer rows.Close()
-	out := []Tenant{}
-	for rows.Next() {
-		t, err := scanTenant(rows)
-		if err != nil {
-			return nil, err
-		}
-		out = append(out, t)
-	}
-	return out, rows.Err()
-}
-
-func (s *store) setSuspended(ctx context.Context, id tenant.ID, suspended bool) error {
-	res, err := s.db.ExecContext(ctx, `UPDATE tenants SET suspended = ? WHERE id = ?`, suspended, id)
-	if err != nil {
-		return fmt.Errorf("suspend %s: %w", id, err)
-	}
-	if n, _ := res.RowsAffected(); n == 0 {
-		return errNotFound
-	}
-	if suspended {
-		return s.deleteSessions(ctx, id)
-	}
-	return nil
-}
-
-func (s *store) deleteTenant(ctx context.Context, id tenant.ID) error {
-	if _, err := s.db.ExecContext(ctx, `DELETE FROM tenants WHERE id = ?`, id); err != nil {
-		return fmt.Errorf("delete tenant %s: %w", id, err)
-	}
-	return nil
-}
-
 func (s *store) touch(ctx context.Context, id tenant.ID, now time.Time) error {
 	if _, err := s.db.ExecContext(ctx, `UPDATE tenants SET last_seen = MAX(last_seen, ?) WHERE id = ?`, now.Unix(), id); err != nil {
 		return fmt.Errorf("touch %s: %w", id, err)
@@ -208,8 +129,8 @@ func (s *store) touch(ctx context.Context, id tenant.ID, now time.Time) error {
 }
 
 func (s *store) putSession(ctx context.Context, hash string, sess Session) error {
-	if _, err := s.db.ExecContext(ctx, `INSERT INTO sessions (hash, kind, tenant, role, expires) VALUES (?, ?, ?, ?, ?)`,
-		hash, sess.Kind, sess.Tenant, sess.Role, sess.Expires.Unix()); err != nil {
+	if _, err := s.db.ExecContext(ctx, `INSERT INTO sessions (hash, kind, tenant, expires) VALUES (?, ?, ?, ?)`,
+		hash, sess.Kind, sess.Tenant, sess.Expires.Unix()); err != nil {
 		return fmt.Errorf("put session: %w", err)
 	}
 	return nil
@@ -219,9 +140,9 @@ func (s *store) session(ctx context.Context, hash, kind string, now time.Time) (
 	var sess Session
 	var expires int64
 	err := s.db.QueryRowContext(ctx, `
-		SELECT s.kind, s.tenant, s.role, s.expires FROM sessions s JOIN tenants t ON t.id = s.tenant
-		WHERE s.hash = ? AND s.kind = ? AND s.expires > ? AND t.suspended = 0`, hash, kind, now.Unix()).
-		Scan(&sess.Kind, &sess.Tenant, &sess.Role, &expires)
+		SELECT kind, tenant, expires FROM sessions
+		WHERE hash = ? AND kind = ? AND expires > ?`, hash, kind, now.Unix()).
+		Scan(&sess.Kind, &sess.Tenant, &expires)
 	if errors.Is(err, sql.ErrNoRows) {
 		return Session{}, errNotFound
 	}
@@ -230,16 +151,6 @@ func (s *store) session(ctx context.Context, hash, kind string, now time.Time) (
 	}
 	sess.Expires = time.Unix(expires, 0).UTC()
 	return sess, nil
-}
-
-func (s *store) deleteSessions(ctx context.Context, id tenant.ID) error {
-	if _, err := s.db.ExecContext(ctx, `DELETE FROM sessions WHERE tenant = ?`, id); err != nil {
-		return fmt.Errorf("delete sessions: %w", err)
-	}
-	if _, err := s.db.ExecContext(ctx, `DELETE FROM enter_codes WHERE tenant = ?`, id); err != nil {
-		return fmt.Errorf("delete enter codes: %w", err)
-	}
-	return nil
 }
 
 func (s *store) endBrowserSessions(ctx context.Context, hash string) error {
@@ -306,8 +217,8 @@ func (s *store) redeemEnterCode(ctx context.Context, hash, workspaceHash string,
 	if err != nil {
 		return time.Time{}, fmt.Errorf("consume enter code: %w", err)
 	}
-	if _, err := tx.ExecContext(ctx, `INSERT INTO sessions (hash, kind, tenant, role, expires) VALUES (?, ?, ?, ?, ?)`,
-		workspaceHash, kindWorkspace, id, RoleUser, expires); err != nil {
+	if _, err := tx.ExecContext(ctx, `INSERT INTO sessions (hash, kind, tenant, expires) VALUES (?, ?, ?, ?)`,
+		workspaceHash, kindWorkspace, id, expires); err != nil {
 		return time.Time{}, fmt.Errorf("create workspace session: %w", err)
 	}
 	if _, err := tx.ExecContext(ctx, `UPDATE session_links SET child = ? WHERE child = ?`, workspaceHash, hash); err != nil {
@@ -328,169 +239,6 @@ func (s *store) prune(ctx context.Context, now time.Time) error {
 		if _, err := s.db.ExecContext(ctx, q, now.Unix()); err != nil {
 			return fmt.Errorf("prune: %w", err)
 		}
-	}
-	return nil
-}
-
-func (s *store) event(ctx context.Context, e Event) error {
-	if _, err := s.db.ExecContext(ctx, `INSERT INTO events (ts, tenant, kind, detail) VALUES (?, ?, ?, ?)`, e.TS.UnixMilli(), e.Tenant, e.Kind, e.Detail); err != nil {
-		return fmt.Errorf("event: %w", err)
-	}
-	return nil
-}
-
-func (s *store) events(ctx context.Context, id tenant.ID, since time.Time, limit int) ([]Event, error) {
-	query := `SELECT ts, tenant, kind, detail FROM events`
-	args := []any{}
-	switch {
-	case id != "" && !since.IsZero():
-		query += ` WHERE tenant = ? AND ts >= ?`
-		args = append(args, id, since.UnixMilli())
-	case id != "":
-		query += ` WHERE tenant = ?`
-		args = append(args, id)
-	case !since.IsZero():
-		query += ` WHERE ts >= ?`
-		args = append(args, since.UnixMilli())
-	}
-	query += ` ORDER BY ts DESC LIMIT ?`
-	args = append(args, limit)
-	rows, err := s.db.QueryContext(ctx, query, args...)
-	if err != nil {
-		return nil, fmt.Errorf("list events: %w", err)
-	}
-	defer rows.Close()
-	out := []Event{}
-	for rows.Next() {
-		var e Event
-		var ts int64
-		if err := rows.Scan(&ts, &e.Tenant, &e.Kind, &e.Detail); err != nil {
-			return nil, fmt.Errorf("scan event: %w", err)
-		}
-		e.TS = time.UnixMilli(ts).UTC()
-		out = append(out, e)
-	}
-	return out, rows.Err()
-}
-
-func (s *store) seedAgentPolicy(ctx context.Context, name string, p AgentPolicy) error {
-	raw, err := json.Marshal(p.Tenants)
-	if err != nil {
-		return fmt.Errorf("encode agent policy %s: %w", name, err)
-	}
-	if _, err := s.db.ExecContext(ctx, `INSERT INTO agent_policies (agent, tenants, sign_in) VALUES (?, ?, ?) ON CONFLICT (agent) DO NOTHING`,
-		name, string(raw), p.SignIn); err != nil {
-		return fmt.Errorf("seed agent policy %s: %w", name, err)
-	}
-	return nil
-}
-
-func (s *store) putAgentPolicy(ctx context.Context, name string, p AgentPolicy) error {
-	raw, err := json.Marshal(p.Tenants)
-	if err != nil {
-		return fmt.Errorf("encode agent policy %s: %w", name, err)
-	}
-	if _, err := s.db.ExecContext(ctx, `INSERT INTO agent_policies (agent, tenants, sign_in) VALUES (?, ?, ?) ON CONFLICT (agent) DO UPDATE SET tenants = excluded.tenants, sign_in = excluded.sign_in`,
-		name, string(raw), p.SignIn); err != nil {
-		return fmt.Errorf("put agent policy %s: %w", name, err)
-	}
-	return nil
-}
-
-func (s *store) agentPolicies(ctx context.Context) (map[string]AgentPolicy, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT agent, tenants, sign_in FROM agent_policies`)
-	if err != nil {
-		return nil, fmt.Errorf("list agent policies: %w", err)
-	}
-	defer rows.Close()
-	out := map[string]AgentPolicy{}
-	for rows.Next() {
-		var name, scopeJSON string
-		var signIn SignInMode
-		if err := rows.Scan(&name, &scopeJSON, &signIn); err != nil {
-			return nil, fmt.Errorf("scan agent policy: %w", err)
-		}
-		var scope TenantScope
-		if err := json.Unmarshal([]byte(scopeJSON), &scope); err != nil {
-			return nil, fmt.Errorf("agent policy %s scope: %w", name, err)
-		}
-		out[name] = AgentPolicy{Tenants: scope, SignIn: signIn}
-	}
-	return out, rows.Err()
-}
-
-func (s *store) agentOverrides(ctx context.Context, agentName string) ([]AgentOverride, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT tenant, enabled, sign_in FROM agent_overrides WHERE agent = ? ORDER BY tenant`, agentName)
-	if err != nil {
-		return nil, fmt.Errorf("list agent overrides %s: %w", agentName, err)
-	}
-	defer rows.Close()
-	out := []AgentOverride{}
-	for rows.Next() {
-		var o AgentOverride
-		var enabled sql.NullBool
-		var signIn sql.NullString
-		if err := rows.Scan(&o.Tenant, &enabled, &signIn); err != nil {
-			return nil, fmt.Errorf("scan agent override: %w", err)
-		}
-		if enabled.Valid {
-			v := enabled.Bool
-			o.Enabled = &v
-		}
-		if signIn.Valid {
-			o.SignIn = SignInMode(signIn.String)
-		}
-		out = append(out, o)
-	}
-	return out, rows.Err()
-}
-
-func (s *store) agentOverridesForTenant(ctx context.Context, id tenant.ID) (map[string]AgentOverride, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT agent, enabled, sign_in FROM agent_overrides WHERE tenant = ?`, id)
-	if err != nil {
-		return nil, fmt.Errorf("tenant agent overrides: %w", err)
-	}
-	defer rows.Close()
-	out := map[string]AgentOverride{}
-	for rows.Next() {
-		var agentName string
-		var enabled sql.NullBool
-		var signIn sql.NullString
-		if err := rows.Scan(&agentName, &enabled, &signIn); err != nil {
-			return nil, fmt.Errorf("scan agent override: %w", err)
-		}
-		o := AgentOverride{Tenant: id}
-		if enabled.Valid {
-			v := enabled.Bool
-			o.Enabled = &v
-		}
-		if signIn.Valid {
-			o.SignIn = SignInMode(signIn.String)
-		}
-		out[agentName] = o
-	}
-	return out, rows.Err()
-}
-
-func (s *store) putAgentOverride(ctx context.Context, agentName string, o AgentOverride) error {
-	var enabled sql.NullBool
-	if o.Enabled != nil {
-		enabled = sql.NullBool{Bool: *o.Enabled, Valid: true}
-	}
-	var signIn sql.NullString
-	if o.SignIn != "" {
-		signIn = sql.NullString{String: string(o.SignIn), Valid: true}
-	}
-	if _, err := s.db.ExecContext(ctx, `INSERT INTO agent_overrides (agent, tenant, enabled, sign_in) VALUES (?, ?, ?, ?) ON CONFLICT (agent, tenant) DO UPDATE SET enabled = excluded.enabled, sign_in = excluded.sign_in`,
-		agentName, o.Tenant, enabled, signIn); err != nil {
-		return fmt.Errorf("put agent override %s: %w", agentName, err)
-	}
-	return nil
-}
-
-func (s *store) deleteAgentOverride(ctx context.Context, agentName string, id tenant.ID) error {
-	if _, err := s.db.ExecContext(ctx, `DELETE FROM agent_overrides WHERE agent = ? AND tenant = ?`, agentName, id); err != nil {
-		return fmt.Errorf("delete agent override %s: %w", agentName, err)
 	}
 	return nil
 }

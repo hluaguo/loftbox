@@ -12,11 +12,9 @@ var appTestDirs = map[string]string{
 	"claude":        "claude",
 	"codex":         "codex",
 	"portal":        "web/portal",
-	"admin":         "web/admin",
 	"workspace":     "web/workspace",
 	"desktop":       "web/desktop",
 	"web/portal":    "web/portal",
-	"web/admin":     "web/admin",
 	"web/workspace": "web/workspace",
 	"web/desktop":   "web/desktop",
 }
@@ -64,7 +62,7 @@ func runTest(ctx context.Context, e *env, args []string) error {
 		}
 		pkg := goPackageArg(arg)
 		if err := e.timed("go test "+pkg, func() error {
-			return e.run(ctx, e.root, "go", "test", "-p", "1", pkg)
+			return e.run(ctx, e.root, "go", "test", pkg)
 		}); err != nil {
 			return err
 		}

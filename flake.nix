@@ -26,15 +26,13 @@
       packagesFor =
         pkgs:
         let
-          loftbox-vet = pkgs.callPackage ./nix/packages/loftbox-vet.nix { };
-          goPackage = args: pkgs.callPackage ./nix/packages/go.nix ({ inherit loftbox-vet; } // args);
+          goPackage = args: pkgs.callPackage ./nix/packages/go.nix args;
           web-workspace = pkgs.callPackage ./nix/packages/web-workspace.nix { };
           web-portal = pkgs.callPackage ./nix/packages/web-portal.nix { };
-          web-admin = pkgs.callPackage ./nix/packages/web-admin.nix { };
           web-desktop = pkgs.callPackage ./nix/packages/web-desktop.nix { };
         in
         {
-          inherit loftbox-vet web-workspace web-portal web-admin web-desktop;
+          inherit web-workspace web-portal web-desktop;
           loftbox = goPackage {
             pname = "loftbox";
             dirs = [
@@ -43,12 +41,11 @@
               "gateway"
               "cmd/loftbox"
             ];
-            vendorHash = "sha256-zXmGrpZ416h0kaMYhDFe0Ff/xOEgtep2O5FC44n+WKE=";
+            vendorHash = lib.fakeHash;
             subPackages = [ "cmd/loftbox" ];
             testPackages = [ "./..." ];
             webDist = {
               "internal/host/portal/webdist/portal" = web-portal;
-              "internal/host/portal/webdist/admin" = web-admin;
             };
           };
           loftdev = goPackage {
@@ -59,7 +56,7 @@
               "gateway"
               "cmd/loftdev"
             ];
-            vendorHash = "sha256-QN7RLA+X8sQPEBIFIoyWxQ3aDmkgL8NFaSr17j/pzyw=";
+            vendorHash = lib.fakeHash;
             subPackages = [ "cmd/loftdev" ];
             testPackages = [ "./cmd/loftdev" ];
           };
@@ -70,7 +67,7 @@
               "internal/shared"
               "cmd/loftd"
             ];
-            vendorHash = "sha256-MiRPZTv/2t2uHkCqhOYL9gsMC/LUdPvQQK/fICKBHMM=";
+            vendorHash = lib.fakeHash;
             subPackages = [ "cmd/loftd" ];
             testPackages = [
               "./cmd/loftd"
@@ -87,7 +84,6 @@
           loft-codex = pkgs.callPackage ./nix/packages/loft-codex.nix {
             codex-cli = pkgs.callPackage ./nix/packages/codex-cli.nix { };
           };
-          loft-oxlint = pkgs.callPackage ./nix/packages/loft-oxlint.nix { };
         };
     in
     {
@@ -115,6 +111,10 @@
         targets = {
           ssh = import ./nix/modules/targets/ssh.nix { inherit disko; };
         };
+        agents = {
+          claude = ./nix/modules/agents/claude.nix;
+          codex = ./nix/modules/agents/codex.nix;
+        };
       };
 
       nixosConfigurations =
@@ -138,14 +138,11 @@
         in
         {
           inherit dev;
-          dev-deepseek = dev.extendModules {
-            modules = [ (import ./cmd/loftdev/deepseek.nix { inherit self; }) ];
-          };
           example-google = host [
             self.nixosModules.targets.ssh
+            self.nixosModules.agents.claude
+            self.nixosModules.agents.codex
             ./examples/google.nix
-            ./examples/agents/claude.nix
-            ./examples/agents/codex.nix
           ];
           example-entra = host [
             self.nixosModules.targets.ssh
@@ -160,44 +157,18 @@
         in
         {
           inherit (p)
-            loftbox-vet
             loftbox
             loftd
             loftdev
             web-workspace
             web-portal
-            web-admin
             web-desktop
             loft-agent
             loft-codex
-            loft-oxlint
             ;
           host-source-boundary =
             assert lib.all (pkg: !(builtins.pathExists (pkg.src + "/internal/guest"))) [ p.loftbox p.loftdev ];
             pkgs.runCommand "host-source-boundary" { } "touch $out";
-          oxlint =
-            let
-              src = pkgs.lib.fileset.toSource {
-                root = ./.;
-                fileset = pkgs.lib.fileset.unions (
-                  [
-                    ./lint/exemptions.json
-                    ./agent/src
-                    ./agent/test
-                    ./agent/e2e
-                    ./claude/src
-                    ./claude/test
-                    ./codex/src
-                    ./codex/test
-                  ]
-                  ++ pkgs.lib.optional (builtins.pathExists ./web) ./web
-                );
-              };
-            in
-            pkgs.runCommand "loft-oxlint-check" { } ''
-              ${pkgs.lib.getExe p.loft-oxlint} ${src}
-              touch $out
-            '';
           prices = pkgs.runCommand "loftbox-prices-check" { nativeBuildInputs = [ p.loftdev ]; } ''
             loftdev gen prices -check \
               -from ${p.loft-agent}/lib/loft-agent/node_modules/@earendil-works/pi-ai \

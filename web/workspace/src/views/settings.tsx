@@ -68,14 +68,6 @@ export function Settings(props: {
                   <Show when={account().email}><span class="truncate text-xs text-ink-muted">{account().email}</span></Show>
                 </div>
                 <div class="flex items-center gap-2">
-                  <Show when={account().role === "admin" && account().portal.length > 0}>
-                    <a
-                      href={`${account().portal}/admin/`}
-                      class="ui-button-frame ui-btn-secondary inline-flex h-7 items-center rounded-lg px-3 text-[13px] font-medium"
-                    >
-                      Open admin
-                    </a>
-                  </Show>
                   <form method="post" action="/_loftbox/logout">
                     <BaseButton
                       type="submit"

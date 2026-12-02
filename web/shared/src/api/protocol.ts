@@ -229,7 +229,6 @@ export type Account = {
   readonly tenant: string
   readonly email: string
   readonly name: string
-  readonly role: string
   readonly portal: string
   readonly slot: number
 }

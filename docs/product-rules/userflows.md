@@ -13,7 +13,6 @@ Tenant content never loads on the portal origin.
 | Origin | App | Role |
 | --- | --- | --- |
 | Portal (`publicUrl`) | `web/portal` | OIDC sign-in, signed-out, and admission-denied states |
-| Portal (`publicUrl/admin/*`) | `web/admin` | Operator/admin console (Tenants, Agents, Sessions, Models & budgets, Egress, Activity) |
 | Workspace (`workspaceUrl`) | `web/workspace` | Main knowledge-work desk (Task rail, Conversation, Deliverable Preview, Files, Desktop, Terminal) |
 | Workspace (`workspaceUrl/desktop/`) | `web/desktop` | Embedded and full-window noVNC desktop viewer |
 
@@ -127,30 +126,15 @@ Tenant content never loads on the portal origin.
 2. **On-demand Workspace Context popover:** Clicking the sidebar footer opens VM status, storage consumption and disk use, plus the continuity line *"Your work runs in your workspace — you can close this tab and it keeps going."*, and offers **Reconnect** while the connection is offline.
 3. **Evidence-based error recovery:**
    - **Budget / hourly spend limit (`429 loftbox_budget` + `Retry-After`):** Inline notice states the exact limit hit and reset timestamp; conversation history stays intact and unlocks automatically once the window resets.
-   - **Hosted-tool refusal (`400`) or egress denial:** Names the refused tool type or blocked host and the admin policy remediation.
+   - **Hosted-tool refusal (`400`) or egress denial:** Names the refused tool type or blocked host and the configuration change that allows it.
    - **Transient connection loss:** Reconnects automatically on visibility/focus with capped backoff, and the calm banner names it instead of flashing (*Reconnecting… Your draft is safe.* / *You're offline. Your draft is safe and work will resume once you're back.* + **Reconnect**). A resync runs `sessions.list` before the active `session.attach`, so missed updates and recorded turn outcomes reappear without a reload. It does not resend unacknowledged mutations.
 
 ---
 
-## Flow 8 — Admin Governance
-
-**Surface:** `web/admin` on Portal origin (`publicUrl/admin/*`)
-
-| Page | Capabilities |
-| --- | --- |
-| **Tenants** | Search and filter identities, refresh VM state and spend vs. budget, distinguish missing or unavailable key data, and inspect slot and queue details; `Suspend` (VM stop, key disable, session delete), `Resume`, `Stop VM`, and `Delete` (explicit confirmation) |
-| **Models & budgets** | Set limits for new and existing tenants independently of model selection, choose the global reset period, inspect the catalog, override base, cache and tier pricing (including tier thresholds), set entitled models, and enable individual hosted-tool types for defaults or individual tenants once priced ([PRODUCT.md](../../PRODUCT.md) §1 P10) |
-| **Agents** | Configure default and per-tenant access and `gateway` vs. `user` sign-in policy independently for each installed ACP agent, explicitly choosing which fields to override and which to inherit |
-| **Sessions** | Inspect each tenant's session inventory, live task status and history capture coverage; confirm cancellation of a running turn, create backups on running workspaces, and download dated backups. Inspect sleeping workspaces without waking them. |
-| **Egress** | Switch `denylist` / `allowlist` mode, see automatically protected provider hosts, and add, edit or remove global or per-agent domain rules |
-| **Activity** | Inspect gateway request logs, egress audit decisions, and VM lifecycle events for all tenants or one tenant and a chosen time range; refresh or load older retained rows within stated limits |
-
----
-
-## Flow 9 — Routines, Marketplace, and Settings
+## Flow 8 — Routines, Marketplace, and Settings
 
 **Surface:** `web/workspace` (center-pane tabs; [PRODUCT.md](../../PRODUCT.md) §7.5)
 
 1. **Routines:** Save an instruction with a reminder (once, daily or weekly). A due reminder stays visible until it is marked handled. **Prepare task** fills a new draft for the user to review and send; nothing runs by itself and no approval changes. Edit, pause, resume and delete live in the row menu.
 2. **Marketplace:** Browse the active agent's skills, the web app catalog and the admin's connectors. **Add** offers an app in the composer's **Skills and apps** menu and grants nothing: the user signs in to a web app on the desktop, or through a connector's own sign-in page. **Use in a task** fills the composer and never sends.
-3. **Settings:** **Account** shows who is signed in, **Open admin** for an admin, and **Sign out**, which ends this browser's workspace and portal sessions. **Agent accounts** holds sign-in for agents on the user's own subscription. Codex shows the connected ChatGPT account and plan, actual usage windows and next resets. Refresh usage, manage the subscription at ChatGPT, or disconnect that account without losing saved tasks. The action is separate from signing out of Loftbox. The default agent for new tasks is saved for this browser. If this browser does not hold an agent's vault key, **Sign in again** asks before it resets that agent's encrypted home.
+3. **Settings:** **Account** shows who is signed in and **Sign out**, which ends this browser's workspace and portal sessions. **Agent accounts** holds sign-in for agents on the user's own subscription. Codex shows the connected ChatGPT account and plan, actual usage windows and next resets. Refresh usage, manage the subscription at ChatGPT, or disconnect that account without losing saved tasks. The action is separate from signing out of Loftbox. The default agent for new tasks is saved for this browser. If this browser does not hold an agent's vault key, **Sign in again** asks before it resets that agent's encrypted home.

@@ -25,10 +25,7 @@ func operatorCommand(run func(context.Context, *env, []string) error) func(conte
 		if err != nil {
 			return fmt.Errorf("working directory: %w", err)
 		}
-		root, err := reporoot.Find(wd)
-		if err != nil {
-			return err
-		}
+		root, _ := reporoot.Find(wd)
 		return run(ctx, &env{root, os.Stdout, os.Stderr}, args)
 	}
 }

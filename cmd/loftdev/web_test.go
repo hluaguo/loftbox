@@ -16,7 +16,6 @@ func TestWebAppFor(t *testing.T) {
 	}{
 		{[]string{"workspace"}, "web/workspace", ""},
 		{[]string{"portal"}, "web/portal", ""},
-		{[]string{"admin"}, "web/admin", ""},
 		{[]string{"desktop"}, "web/desktop", ""},
 		{[]string{"web/workspace"}, "web/workspace", ""},
 		{[]string{"web/desktop"}, "web/desktop", ""},
@@ -46,7 +45,6 @@ func TestWebURLUsesTheAppHostname(t *testing.T) {
 		{"workspace", "http://ws.loftbox.localhost:5173/"},
 		{"desktop", "http://ws.loftbox.localhost:5173/desktop/"},
 		{"portal", "http://portal.loftbox.localhost:5173/"},
-		{"admin", "http://portal.loftbox.localhost:5173/admin/"},
 	} {
 		app, err := webAppFor([]string{tc.app})
 		if err != nil {
@@ -64,7 +62,7 @@ func TestWebURLUsesTheAppHostname(t *testing.T) {
 
 func TestWebRefusesWhenTheDevVMIsDown(t *testing.T) {
 	refused := errors.New("portal: dial tcp 127.0.0.1:8080: connect: connection refused")
-	for _, app := range []string{"workspace", "portal", "admin", "desktop"} {
+	for _, app := range []string{"workspace", "portal", "desktop"} {
 		var out bytes.Buffer
 		e := &env{root: t.TempDir(), stdout: &out, stderr: &out}
 		probed := false

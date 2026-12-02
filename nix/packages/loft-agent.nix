@@ -26,7 +26,6 @@ stdenvNoCC.mkDerivation (finalAttrs: {
       (root + "/tsconfig.json")
       (root + "/src")
       (root + "/test")
-      (root + "/e2e")
     ];
   };
 

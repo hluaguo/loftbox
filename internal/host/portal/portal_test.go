@@ -259,20 +259,19 @@ func (p *fakeProber) setLastInput(id tenant.ID, ts int64) {
 }
 
 type env struct {
-	t              *testing.T
-	idp            *idp
-	gw             *gateway.Gateway
-	gwControl      *httptest.Server
-	gwInfer        *httptest.Server
-	cfg            portal.Config
-	srv            *portal.Server
-	portal         *httptest.Server
-	units          *fakeUnits
-	prober         *fakeProber
-	sessionControl portal.SessionControl
-	memory         slotvm.Memory
-	clock          *clock.Fake
-	stateDir       string
+	t         *testing.T
+	idp       *idp
+	gw        *gateway.Gateway
+	gwControl *httptest.Server
+	gwInfer   *httptest.Server
+	cfg       portal.Config
+	srv       *portal.Server
+	portal    *httptest.Server
+	units     *fakeUnits
+	prober    *fakeProber
+	memory    slotvm.Memory
+	clock     *clock.Fake
+	stateDir  string
 }
 
 func newEnv(t *testing.T, capacity int, mutate ...func(*portal.ProviderConfig)) *env {
@@ -314,7 +313,7 @@ func prepareEnv(t *testing.T, capacity int, mutate ...func(*portal.ProviderConfi
 	gwInfer := httptest.NewServer(gw.Inference())
 	t.Cleanup(gwInfer.Close)
 	p := newIDP(t)
-	pc := portal.ProviderConfig{Preset: portal.Generic, Issuer: p.srv.URL, ClientID: "portal-client", ClientSecretFile: write("oidc", "portal-secret"), AllowDomains: []string{"corp.test"}, AdminGroups: []string{"admins"}}
+	pc := portal.ProviderConfig{Preset: portal.Generic, Issuer: p.srv.URL, ClientID: "portal-client", ClientSecretFile: write("oidc", "portal-secret"), AllowDomains: []string{"corp.test"}}
 	for _, m := range mutate {
 		m(&pc)
 	}
@@ -334,12 +333,12 @@ func prepareEnv(t *testing.T, capacity int, mutate ...func(*portal.ProviderConfi
 	}
 	e.cfg = portal.Config{
 		PublicURL: "http://loft.test", WorkspaceURL: "http://ws.loft.test", DB: filepath.Join(dir, "portal.db"), StateDir: e.stateDir,
-		GatewayControl: gwControl.URL, GatewayAdminTokenFile: write("gw-admin2", "gw-admin-token"), EgressIdentityKeyFile: write("egress-id", "egress-identity-secret"), EgressAudit: filepath.Join(dir, "audit.jsonl"),
+		GatewayControl: gwControl.URL, GatewayAdminTokenFile: write("gw-admin2", "gw-admin-token"), EgressIdentityKeyFile: write("egress-id", "egress-identity-secret"),
 		Capacity: capacity, StateMiB: 2048, MemMiB: 6144, SlotOverheadMiB: 256,
 		DefaultAgent: "loft",
 		Agents: map[string]portal.AgentConfig{
-			"loft": {Label: "Loft", Policy: portal.AgentPolicy{Tenants: portal.TenantScope{All: true}, SignIn: portal.SignInGateway}},
-			"byok": {Label: "BYOK", SignInHosts: []string{"api.openai.com"}, Policy: portal.AgentPolicy{SignIn: portal.SignInUser}},
+			"loft": {Label: "Loft", SignIn: portal.SignInGateway},
+			"byok": {Label: "BYOK", SignInHosts: []string{"api.openai.com"}, SignIn: portal.SignInUser},
 		},
 		Providers: map[string]portal.ProviderConfig{"corp": pc},
 	}
@@ -357,8 +356,8 @@ func prepareEnv(t *testing.T, capacity int, mutate ...func(*portal.ProviderConfi
 
 func (e *env) start() {
 	e.t.Helper()
-	web := fstest.MapFS{"portal/index.html": {Data: []byte("<!doctype html>portal")}, "admin/index.html": {Data: []byte("<!doctype html>admin")}}
-	srv, err := portal.New(e.t.Context(), e.cfg, portal.Deps{Units: e.units, Imager: fakeImager{}, Prober: e.prober, SessionControl: e.sessionControl, Memory: e.memory, Clock: e.clock, Web: web, HTTP: e.idp.client(), SlotGIDs: fakeSlotGIDs{gid: os.Getegid()}})
+	web := fstest.MapFS{"portal/index.html": {Data: []byte("<!doctype html>portal")}}
+	srv, err := portal.New(e.t.Context(), e.cfg, portal.Deps{Units: e.units, Imager: fakeImager{}, Prober: e.prober, Memory: e.memory, Clock: e.clock, Web: web, HTTP: e.idp.client(), SlotGIDs: fakeSlotGIDs{gid: os.Getegid()}})
 	if err != nil {
 		e.t.Fatal(err)
 	}
@@ -504,29 +503,6 @@ func (e *env) running(b *browser, account string) {
 	eventually(e.t, account+" running", func() bool { return e.vmState(b).State == portal.Running })
 }
 
-func (e *env) labelModel(b *browser, id, name, description string) {
-	e.t.Helper()
-	_, body := b.get("http://loft.test/api/admin/gateway/models")
-	var listed []gateway.Model
-	if err := json.Unmarshal([]byte(body), &listed); err != nil {
-		e.t.Fatalf("models: %s", body)
-	}
-	i := slices.IndexFunc(listed, func(m gateway.Model) bool { return m.ID == id })
-	if i < 0 {
-		e.t.Fatalf("no model %s in the catalog: %s", id, body)
-	}
-	listed[i].Name = name
-	listed[i].Description = description
-	raw, err := json.Marshal(listed[i])
-	if err != nil {
-		e.t.Fatal(err)
-	}
-	resp, body := b.doBody(http.MethodPut, "http://loft.test/api/admin/gateway/prices/"+url.PathEscape(id), string(raw), "Origin", "http://loft.test", "Content-Type", "application/json")
-	if resp.StatusCode != http.StatusOK {
-		e.t.Fatalf("label %s: %d %s", id, resp.StatusCode, body)
-	}
-}
-
 func TestSignInProvisionsAndForwardAuthRoutes(t *testing.T) {
 	e := newEnv(t, 2)
 	b := e.browser()
@@ -538,7 +514,6 @@ func TestSignInProvisionsAndForwardAuthRoutes(t *testing.T) {
 	if resp := b.auth("GET"); resp.StatusCode != http.StatusServiceUnavailable {
 		t.Fatalf("auth before wake: %d", resp.StatusCode)
 	}
-	e.labelModel(b, "stub-completions", "Loft Everyday", "General work")
 	resp, _ := b.get("http://ws.loft.test/auth", "X-Loftbox-Auth-Request", "1", "X-Forwarded-Method", "GET", "Accept", "text/html")
 	if resp.StatusCode != http.StatusFound || resp.Header.Get("Location") != "http://loft.test/wake" {
 		t.Fatalf("navigation before wake: %d %s", resp.StatusCode, resp.Header.Get("Location"))
@@ -568,8 +543,8 @@ func TestSignInProvisionsAndForwardAuthRoutes(t *testing.T) {
 	var shared []struct {
 		ID, Name, Description string
 	}
-	if err := json.Unmarshal(models, &shared); err != nil || len(shared) != 1 || shared[0].Name != "Loft Everyday" || shared[0].Description != "General work" {
-		t.Fatalf("models.json lost the admin's model label: %s", models)
+	if err := json.Unmarshal(models, &shared); err != nil || len(shared) != 1 || shared[0].ID != "stub-completions" {
+		t.Fatalf("models.json: %s", models)
 	}
 	agentsRaw, err := os.ReadFile(filepath.Join(cfgDir, "agents.json"))
 	if err != nil {
@@ -587,11 +562,11 @@ func TestSignInProvisionsAndForwardAuthRoutes(t *testing.T) {
 			EgressToken string   `json:"egressToken"`
 		} `json:"agents"`
 	}
-	if json.Unmarshal(agentsRaw, &agentsDoc) != nil || agentsDoc.DefaultAgent != "loft" || len(agentsDoc.Agents) != 1 || agentsDoc.Agents[0].Name != "loft" {
+	if json.Unmarshal(agentsRaw, &agentsDoc) != nil || agentsDoc.DefaultAgent != "loft" || len(agentsDoc.Agents) != 2 || agentsDoc.Agents[1].Name != "loft" || agentsDoc.Agents[0].SignIn != "user" {
 		t.Fatalf("agents.json %s", agentsRaw)
 	}
 	idKey := secret.New([]byte("egress-identity-secret"))
-	if !idKey.HMAC(string(alice), "loft").EqualString(agentsDoc.Agents[0].EgressToken) {
+	if !idKey.HMAC(string(alice), "loft").EqualString(agentsDoc.Agents[1].EgressToken) {
 		t.Fatalf("loft HMAC mismatch in agents.json")
 	}
 	if !idKey.HMAC(string(alice), "terminal").EqualString(agentsDoc.Terminal.EgressToken) {
@@ -741,7 +716,6 @@ func TestSlotConfigTellsTheGuestItsAccount(t *testing.T) {
 	bob.enterWorkspace("bob")
 	e.running(alice, "alice")
 	e.running(bob, "bob")
-	roles := map[string]string{}
 	for slot := range 2 {
 		data, err := os.ReadFile(filepath.Join(e.stateDir, "slots", fmt.Sprint(slot), "config", "identity.json"))
 		if err != nil {
@@ -751,7 +725,6 @@ func TestSlotConfigTellsTheGuestItsAccount(t *testing.T) {
 			Tenant tenant.ID `json:"tenant"`
 			Email  string    `json:"email"`
 			Name   string    `json:"name"`
-			Role   string    `json:"role"`
 			Portal string    `json:"portal"`
 			Slot   int       `json:"slot"`
 		}
@@ -761,10 +734,6 @@ func TestSlotConfigTellsTheGuestItsAccount(t *testing.T) {
 		if id.Email == "" || id.Name == "" || id.Tenant == tenant.ID("") || id.Portal != "http://loft.test" || id.Slot != slot {
 			t.Fatalf("slot %d identity %+v", slot, id)
 		}
-		roles[id.Email] = id.Role
-	}
-	if roles["alice@corp.test"] != "admin" || roles["bob@corp.test"] != "user" {
-		t.Fatalf("roles %v", roles)
 	}
 }
 
@@ -788,75 +757,6 @@ func TestReadyTimeoutFailsAndReleases(t *testing.T) {
 	}
 	if entries, err := os.ReadDir(filepath.Join(e.stateDir, "slots", "0", "config")); err != nil || len(entries) != 0 {
 		t.Fatalf("failed VM's slot still holds %v: %v", entries, err)
-	}
-}
-
-func TestSuspendAndAdminAPI(t *testing.T) {
-	e := newEnv(t, 2)
-	admin, user := e.browser(), e.browser()
-	admin.enterWorkspace("alice")
-	user.enterWorkspace("bob")
-	e.running(user, "bob")
-	bob := e.tenantID("bob")
-	if resp, _ := user.get("http://loft.test/api/admin/tenants"); resp.StatusCode != http.StatusForbidden {
-		t.Fatalf("non-admin listed tenants: %d", resp.StatusCode)
-	}
-	resp, body := admin.get("http://loft.test/api/admin/tenants")
-	if resp.StatusCode != 200 || !strings.Contains(body, string(bob)) || !strings.Contains(body, `"budgetUsd":5`) {
-		t.Fatalf("tenants: %d %s", resp.StatusCode, body)
-	}
-	if resp, _ := admin.do(http.MethodPost, "http://loft.test/api/admin/tenants/"+string(bob)+"/suspend"); resp.StatusCode != http.StatusForbidden {
-		t.Fatalf("cross-origin admin POST: %d", resp.StatusCode)
-	}
-	if resp, body := admin.post("/api/admin/tenants/" + string(bob) + "/suspend"); resp.StatusCode != 200 {
-		t.Fatalf("suspend: %d %s", resp.StatusCode, body)
-	}
-	if active, _ := e.units.Active(t.Context(), "microvm@slot-0"); active {
-		t.Fatal("suspend left the VM running")
-	}
-	if resp := user.auth("GET"); resp.StatusCode != 401 {
-		t.Fatalf("suspended tenant still has a workspace session: %d", resp.StatusCode)
-	}
-	resp, _ = e.browser().signIn("bob")
-	expectSignInError(t, resp, "suspended")
-	_, body = admin.get("http://loft.test/api/admin/gateway/keys/" + string(bob))
-	if !strings.Contains(body, `"disabled":true`) {
-		t.Fatalf("gateway key not disabled: %s", body)
-	}
-	if resp, _ := admin.post("/api/admin/tenants/" + string(bob) + "/resume"); resp.StatusCode != 200 {
-		t.Fatalf("resume: %d", resp.StatusCode)
-	}
-	user = e.browser()
-	if resp, _ := user.signIn("bob"); resp.StatusCode != http.StatusFound {
-		t.Fatalf("resumed tenant cannot sign in: %d", resp.StatusCode)
-	}
-	if resp, _ := admin.get("http://loft.test/api/admin/gateway/models"); resp.StatusCode != 200 {
-		t.Fatalf("gateway models via admin: %d", resp.StatusCode)
-	}
-	if resp, body := admin.get("http://loft.test/api/admin/gateway/keys/" + string(bob) + "/models"); resp.StatusCode != 200 {
-		t.Fatalf("tenant models via admin: %d %s", resp.StatusCode, body)
-	}
-	if resp, _ := admin.get("http://loft.test/api/admin/gateway/keys/" + string(bob) + "/nested/models"); resp.StatusCode != http.StatusNotFound {
-		t.Fatalf("nested tenant models path: %d", resp.StatusCode)
-	}
-	if resp, _ := admin.post("/api/admin/gateway/keys/../defaults"); resp.StatusCode == 200 {
-		t.Fatal("gateway path traversal accepted")
-	}
-	if resp, _ := admin.get("http://loft.test/admin/"); resp.StatusCode != 200 {
-		t.Fatalf("admin page: %d", resp.StatusCode)
-	}
-	resp, _ = user.get("http://loft.test/admin/")
-	if resp.StatusCode != http.StatusFound || resp.Header.Get("Location") != "/admin/denied" {
-		t.Fatalf("admin page for a user: %d %q, want a redirect to /admin/denied", resp.StatusCode, resp.Header.Get("Location"))
-	}
-	if resp, body := user.get("http://loft.test/admin/denied"); resp.StatusCode != 200 || !strings.Contains(body, "portal") {
-		t.Fatalf("the denial page for a user: %d %s", resp.StatusCode, body)
-	}
-	if resp, body := admin.do(http.MethodDelete, "http://loft.test/api/admin/tenants/"+string(bob), "Origin", "http://loft.test"); resp.StatusCode != http.StatusNoContent {
-		t.Fatalf("delete: %d %s", resp.StatusCode, body)
-	}
-	if _, err := os.Stat(filepath.Join(e.stateDir, "tenants", string(bob))); !os.IsNotExist(err) {
-		t.Fatal("deleted tenant's data remains")
 	}
 }
 
@@ -929,41 +829,6 @@ func TestWorkspaceLogoutIsPostOnlyAndSameOrigin(t *testing.T) {
 	}
 	if resp, body := b.get("http://loft.test/?signedout=1"); resp.StatusCode != http.StatusOK || !strings.Contains(body, "portal") {
 		t.Fatalf("signed-out page: %d %s", resp.StatusCode, body)
-	}
-}
-
-func TestAdminGatewayRefusesDotSegments(t *testing.T) {
-	e := newEnv(t, 1)
-	b := e.browser()
-	b.enterWorkspace("alice")
-	for _, path := range []string{
-		"/api/admin/gateway/prices/%2e%2e",
-		"/api/admin/gateway/hosted-tools/%2e%2e%2fkeys",
-		"/api/admin/gateway/keys/%2e/models",
-	} {
-		resp, body := b.doBody(http.MethodPut, "http://loft.test"+path, "", "Origin", "http://loft.test")
-		if resp.StatusCode != http.StatusNotFound {
-			t.Fatalf("%s: %d %s", path, resp.StatusCode, body)
-		}
-	}
-}
-
-func TestSuspendDisablesTheKeyBeforeItStopsTheVM(t *testing.T) {
-	e := newEnv(t, 1)
-	admin, user := e.browser(), e.browser()
-	admin.enterWorkspace("alice")
-	user.enterWorkspace("bob")
-	e.running(user, "bob")
-	bob := e.tenantID("bob")
-	e.units.mu.Lock()
-	e.units.failStop = true
-	e.units.mu.Unlock()
-	if resp, body := admin.post("/api/admin/tenants/" + string(bob) + "/suspend"); resp.StatusCode != http.StatusInternalServerError {
-		t.Fatalf("suspend with a stuck VM: %d %s", resp.StatusCode, body)
-	}
-	_, body := admin.get("http://loft.test/api/admin/gateway/keys/" + string(bob))
-	if !strings.Contains(body, `"disabled":true`) {
-		t.Fatalf("a stuck VM kept the suspended tenant's gateway key live: %s", body)
 	}
 }
 
@@ -1055,62 +920,6 @@ func TestMetricsOnlyOffProxy(t *testing.T) {
 	}
 }
 
-func TestAgentPolicyAdminAndPersistence(t *testing.T) {
-	e := newEnv(t, 2)
-	admin, user := e.browser(), e.browser()
-	admin.enterWorkspace("alice")
-	user.enterWorkspace("bob")
-	aliceID := e.tenantID("alice")
-
-	if resp, _ := user.get("http://loft.test/api/admin/agents"); resp.StatusCode != http.StatusForbidden {
-		t.Fatalf("non-admin listed agents: %d", resp.StatusCode)
-	}
-	if resp, body := admin.get("http://loft.test/api/admin/agents"); resp.StatusCode != 200 || !strings.Contains(body, `"defaultAgent":"loft"`) || !strings.Contains(body, `"byok"`) {
-		t.Fatalf("list agents: %d %s", resp.StatusCode, body)
-	}
-	if resp, body := admin.doBody(http.MethodPut, "http://loft.test/api/admin/agents/loft", `{"tenants":["`+string(aliceID)+`"],"signIn":"gateway"}`, "Origin", "http://loft.test", "Content-Type", "application/json"); resp.StatusCode != 200 {
-		t.Fatalf("put agent policy: %d %s", resp.StatusCode, body)
-	}
-	if resp, body := admin.doBody(http.MethodPut, "http://loft.test/api/admin/agents/byok/tenants/"+string(aliceID), `{"enabled":true,"signIn":"user"}`, "Origin", "http://loft.test", "Content-Type", "application/json"); resp.StatusCode != 200 {
-		t.Fatalf("put agent override: %d %s", resp.StatusCode, body)
-	}
-	if resp, body := admin.doBody(http.MethodPut, "http://loft.test/api/admin/gateway/hosted-tools/web_search", `{"priceUsd":0.02}`, "Origin", "http://loft.test", "Content-Type", "application/json"); resp.StatusCode != 200 {
-		t.Fatalf("put hosted tool price via admin: %d %s", resp.StatusCode, body)
-	}
-	if resp, body := admin.get("http://loft.test/api/admin/gateway/hosted-tools"); resp.StatusCode != 200 || !strings.Contains(body, `"web_search":0.02`) {
-		t.Fatalf("get hosted tools via admin: %d %s", resp.StatusCode, body)
-	}
-
-	e.portal.Close()
-	e.srv.Close()
-	e.start()
-
-	admin2 := e.browser()
-	admin2.enterWorkspace("alice")
-	user2 := e.browser()
-	user2.enterWorkspace("bob")
-	e.running(admin2, "alice")
-	e.running(user2, "bob")
-
-	aliceAgents, err := os.ReadFile(filepath.Join(e.stateDir, "slots", "0", "config", "agents.json"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !strings.Contains(string(aliceAgents), `"name":"loft"`) || !strings.Contains(string(aliceAgents), `"name":"byok"`) || !strings.Contains(string(aliceAgents), `"signIn":"user"`) {
-		t.Fatalf("alice agents.json after restart: %s", aliceAgents)
-	}
-	bobAgents, err := os.ReadFile(filepath.Join(e.stateDir, "slots", "1", "config", "agents.json"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !strings.Contains(string(bobAgents), `"defaultAgent":""`) || !strings.Contains(string(bobAgents), `"agents":[]`) {
-		t.Fatalf("bob agents.json after policy edit: %s", bobAgents)
-	}
-	if resp, _ := admin2.do(http.MethodDelete, "http://loft.test/api/admin/agents/byok/tenants/"+string(aliceID), "Origin", "http://loft.test"); resp.StatusCode != http.StatusNoContent {
-		t.Fatalf("delete agent override: %d", resp.StatusCode)
-	}
-}
-
 func TestTenantDirectoryHoldsNoCredential(t *testing.T) {
 	e := newEnv(t, 1)
 	b := e.browser()
@@ -1175,9 +984,9 @@ func TestStoppedTenantClearsTheSlotShare(t *testing.T) {
 	if data, err := os.ReadFile(policy); err != nil || !strings.Contains(string(data), string(id)) {
 		t.Fatalf("slot policy: %v %s", err, data)
 	}
-	if resp, body := b.post("/api/admin/tenants/" + string(id) + "/stop"); resp.StatusCode != http.StatusOK {
-		t.Fatalf("stop: %d %s", resp.StatusCode, body)
-	}
+	e.clock.Advance(31 * time.Minute)
+	e.srv.Sweep(t.Context())
+	eventually(t, "alice stopped after idling", func() bool { return e.vmState(b).State == portal.Stopped })
 	if entries, err := os.ReadDir(share); err != nil || len(entries) != 0 {
 		t.Fatalf("slot share after the stop holds %v: %v", entries, err)
 	}
@@ -1232,71 +1041,5 @@ func TestIdleTracksLastInputFromStatus(t *testing.T) {
 	e.srv.Sweep(t.Context())
 	if v := e.vmState(b); v.State != portal.Stopped {
 		t.Fatalf("VM did not stop after idle timeout: %+v", v)
-	}
-}
-
-func TestAdminGatewayPricesAcceptASlashedModelID(t *testing.T) {
-	e := newEnv(t, 1)
-	b := e.browser()
-	b.enterWorkspace("alice")
-	price := `{"provider":"stub","api":"openai-completions","baseUrl":"http://127.0.0.1:1/v1","cost":{"input":1,"output":2,"cacheRead":0.1,"cacheWrite":1.25},"contextWindow":100,"maxTokens":10,"name":"Sonnet Everyday","description":"General work"}`
-	resp, body := b.doBody(http.MethodPut, "http://loft.test/api/admin/gateway/prices/anthropic%2Fclaude-sonnet-4-5", price, "Origin", "http://loft.test", "Content-Type", "application/json")
-	if resp.StatusCode != http.StatusOK {
-		t.Fatalf("price a model id with a slash: %d %s", resp.StatusCode, body)
-	}
-	resp, body = b.get("http://loft.test/api/admin/gateway/models")
-	if resp.StatusCode != http.StatusOK || !strings.Contains(body, `"id":"anthropic/claude-sonnet-4-5"`) || !strings.Contains(body, `"name":"Sonnet Everyday"`) || !strings.Contains(body, `"description":"General work"`) {
-		t.Fatalf("the catalog did not keep the slashed model's label: %d %s", resp.StatusCode, body)
-	}
-	long, err := json.Marshal(map[string]any{
-		"provider": "stub", "api": "openai-completions", "baseUrl": "http://127.0.0.1:1/v1",
-		"cost":          map[string]any{"input": 1, "output": 2, "cacheRead": 0.1, "cacheWrite": 1.25},
-		"contextWindow": 100, "maxTokens": 10, "name": strings.Repeat("n", 61),
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	resp, body = b.doBody(http.MethodPut, "http://loft.test/api/admin/gateway/prices/anthropic%2Fclaude-sonnet-4-5", string(long), "Origin", "http://loft.test", "Content-Type", "application/json")
-	if resp.StatusCode != http.StatusBadRequest {
-		t.Fatalf("an overlong model name through the proxy: %d %s", resp.StatusCode, body)
-	}
-	resp, body = b.doBody(http.MethodDelete, "http://loft.test/api/admin/gateway/prices/anthropic%2Fclaude-sonnet-4-5", "", "Origin", "http://loft.test")
-	if resp.StatusCode != http.StatusNoContent {
-		t.Fatalf("unprice a model id with a slash: %d %s", resp.StatusCode, body)
-	}
-	resp, body = b.get("http://loft.test/api/admin/gateway/models")
-	if strings.Contains(body, "anthropic/claude-sonnet-4-5") {
-		t.Fatalf("deleted price is still in the catalog: %d %s", resp.StatusCode, body)
-	}
-}
-
-func TestAdminGatewayRefusesExtraSegmentsOutsidePrices(t *testing.T) {
-	e := newEnv(t, 1)
-	b := e.browser()
-	b.enterWorkspace("alice")
-	alice := string(e.tenantID("alice"))
-	for _, c := range []struct {
-		method     string
-		path       string
-		body, want string
-	}{
-		{http.MethodPut, "/api/admin/gateway/prices/", `{}`, ""},
-		{http.MethodPut, "/api/admin/gateway/prices/a%2F%2Fb", `{}`, ""},
-		{http.MethodPut, "/api/admin/gateway/prices/a/b/", `{}`, ""},
-		{http.MethodPut, "/api/admin/gateway/models/extra", `{}`, ""},
-		{http.MethodPut, "/api/admin/gateway/hosted-tools/web_search/extra", `{"priceUsd":0.02}`, ""},
-		{http.MethodPut, "/api/admin/gateway/hosted-tools/web%2Fsearch", `{"priceUsd":0.02}`, ""},
-		{http.MethodPut, "/api/admin/gateway/keys/" + alice + "/extra", `{}`, ""},
-		{http.MethodGet, "/api/admin/gateway/keys/" + alice + "/extra", "", ""},
-		{http.MethodPut, "/api/admin/gateway/defaults/extra", `{}`, ""},
-	} {
-		resp, body := b.doBody(c.method, "http://loft.test"+c.path, c.body, "Origin", "http://loft.test", "Content-Type", "application/json")
-		if resp.StatusCode != http.StatusNotFound {
-			t.Fatalf("%s %s: %d %s", c.method, c.path, resp.StatusCode, body)
-		}
-	}
-	resp, body := b.doBody(http.MethodPut, "http://loft.test/api/admin/gateway/hosted-tools/web_search", `{"priceUsd":0.02}`, "Origin", "http://loft.test", "Content-Type", "application/json")
-	if resp.StatusCode != http.StatusOK {
-		t.Fatalf("a single-segment hosted tool price: %d %s", resp.StatusCode, body)
 	}
 }

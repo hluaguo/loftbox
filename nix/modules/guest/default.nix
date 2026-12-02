@@ -218,10 +218,7 @@ in
         "acp"
       ];
       env = lib.mkDefault { };
-      policy = {
-        tenants = lib.mkDefault "all";
-        signIn = lib.mkDefault "gateway";
-      };
+      signIn = lib.mkDefault "gateway";
       signInHosts = lib.mkDefault [ ];
     };
 

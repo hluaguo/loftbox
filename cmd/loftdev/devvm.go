@@ -1,7 +1,6 @@
 package main
 
 import (
-	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -16,43 +15,13 @@ import (
 
 	"loftbox/internal/shared/clock"
 	"loftbox/internal/shared/httpx"
-	"loftbox/internal/shared/secret"
 )
 
 const (
-	devSSHPort            = "2222"
-	devPortal             = "http://127.0.0.1:8080"
-	devUpUsage            = "up [--deepseek]"
-	devDeepSeekCredential = "/run/loftdev/provider-deepseek"
+	devSSHPort = "2222"
+	devPortal  = "http://127.0.0.1:8080"
+	devVMAttr  = ".#nixosConfigurations.dev.config.system.build.vm"
 )
-
-type devProfile string
-
-const (
-	devOffline  devProfile = "dev"
-	devDeepSeek devProfile = "dev-deepseek"
-)
-
-func devUpProfile(args []string) (devProfile, error) {
-	if len(args) == 0 {
-		return devOffline, nil
-	}
-	if len(args) == 1 && (args[0] == "--deepseek" || args[0] == "-deepseek") {
-		return devDeepSeek, nil
-	}
-	return "", errors.New("usage: loftdev " + devUpUsage)
-}
-
-func (p devProfile) vmAttr() string {
-	return ".#nixosConfigurations." + string(p) + ".config.system.build.vm"
-}
-
-func (p devProfile) providerKey(root string) (secret.Value, error) {
-	if p == devDeepSeek {
-		return readDeepSeekKey(root)
-	}
-	return secret.Value{}, nil
-}
 
 func (e *env) dev(parts ...string) string { return e.lab(append([]string{"dev"}, parts...)...) }
 
@@ -77,15 +46,10 @@ func (e *env) devPID() (int, bool) {
 }
 
 func runUp(ctx context.Context, e *env, args []string) error {
-	profile, err := devUpProfile(args)
-	if err != nil {
-		return err
+	if len(args) != 0 {
+		return errors.New("usage: loftdev up")
 	}
 	if err := e.needRoot(); err != nil {
-		return err
-	}
-	key, err := profile.providerKey(e.root)
-	if err != nil {
 		return err
 	}
 	if _, err := os.Stat("/dev/kvm"); err != nil {
@@ -112,8 +76,8 @@ func runUp(ctx context.Context, e *env, args []string) error {
 	if _, err := os.Stat(e.dev("disk.qcow2")); errors.Is(err, os.ErrNotExist) {
 		_ = os.Remove(e.dev("known_hosts"))
 	}
-	e.step("build the dev host VM (" + string(profile) + ")")
-	if err := e.nixRun(ctx, "build", "--out-link", e.dev("vm"), profile.vmAttr()); err != nil {
+	e.step("build the dev host VM")
+	if err := e.nixRun(ctx, "build", "--out-link", e.dev("vm"), devVMAttr); err != nil {
 		return err
 	}
 	runners, err := filepath.Glob(e.dev("vm", "bin", "run-*-vm"))
@@ -127,7 +91,7 @@ func runUp(ctx context.Context, e *env, args []string) error {
 	defer log.Close()
 	vm := exec.Command(runners[0], "-display", "none")
 	vm.Dir = e.dev()
-	vm.Env = append(withoutDeepSeekKey(os.Environ()), "NIX_DISK_IMAGE="+e.dev("disk.qcow2"), "LOFTDEV_SHARE="+e.dev("share"))
+	vm.Env = append(os.Environ(), "NIX_DISK_IMAGE="+e.dev("disk.qcow2"), "LOFTDEV_SHARE="+e.dev("share"))
 	vm.Stdout, vm.Stderr = log, log
 	vm.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	if err := vm.Start(); err != nil {
@@ -143,12 +107,6 @@ func runUp(ctx context.Context, e *env, args []string) error {
 	}); err != nil {
 		return fmt.Errorf("dev VM did not come up (see %s): %w", e.dev("vm.log"), err)
 	}
-	if profile == devDeepSeek {
-		e.step("start the live DeepSeek gateway and enable " + deepSeekModel + " for demo tenants")
-		if err := e.startDevDeepSeek(ctx, key); err != nil {
-			return err
-		}
-	}
 	e.step("wait for the gateway and portal")
 	if err := e.waitFor(ctx, 5*time.Minute, func(ctx context.Context) bool {
 		return exec.CommandContext(ctx, "ssh", e.sshArgs("systemctl is-active --quiet loftbox-gateway && systemctl is-active --quiet loftbox-portal")...).Run() == nil
@@ -159,40 +117,8 @@ func runUp(ctx context.Context, e *env, args []string) error {
 		return fmt.Errorf("portal did not answer /healthz: %w", err)
 	}
 	printLines(e.stdout, devUpLines(pid))
-	if profile == devDeepSeek {
-		fmt.Fprintln(e.stdout, "model:     "+deepSeekModel+" (live DeepSeek; requests are billed)")
-	}
 	printLines(e.stdout, devHostsAdvice(ctx))
 	return nil
-}
-
-func (e *env) startDevDeepSeek(ctx context.Context, key secret.Value) error {
-	ctx, cancel := context.WithTimeout(ctx, 2*time.Minute)
-	defer cancel()
-	c, err := e.devDeepSeekSSH(ctx, key)
-	if err != nil {
-		return err
-	}
-	if err := c.Run(); err != nil {
-		return fmt.Errorf("bootstrap DeepSeek in the dev host: %w (inspect loftdev-deepseek-models.service and loftbox-gateway.service with loftdev ssh)", err)
-	}
-	return nil
-}
-
-func (e *env) devDeepSeekSSH(ctx context.Context, key secret.Value) (*exec.Cmd, error) {
-	if key.IsZero() {
-		return nil, errors.New("missing DeepSeek credential")
-	}
-	var body bytes.Buffer
-	if _, err := key.WriteTo(&body); err != nil {
-		return nil, err
-	}
-	command := "umask 077 && install -d -m 0700 /run/loftdev && cat > " + devDeepSeekCredential + ".tmp && test -s " + devDeepSeekCredential + ".tmp && chmod 0600 " + devDeepSeekCredential + ".tmp && mv " + devDeepSeekCredential + ".tmp " + devDeepSeekCredential + " && systemctl start loftbox-portal.service"
-	args := append([]string{"-T"}, e.sshArgs(command)...)
-	c := e.cmd(ctx, e.root, "ssh", args...)
-	c.Stdin = &body
-	c.Env = withoutDeepSeekKey(os.Environ())
-	return c, nil
 }
 
 func (e *env) waitFor(ctx context.Context, within time.Duration, ok func(context.Context) bool) error {

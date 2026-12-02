@@ -8,8 +8,6 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
-	"slices"
-	"strings"
 	"sync"
 	"time"
 
@@ -71,9 +69,11 @@ type Gateway struct {
 	limiter     *limiter
 	metrics     gatewayMetrics
 
-	mu       sync.Mutex
-	catalog  map[string]Model
-	policyMu sync.Mutex
+	settings  Defaults
+	toolPrice map[HostedTool]float64
+	egress    EgressPolicy
+	mu        sync.Mutex
+	catalog   map[string]Model
 }
 
 type gatewayMetrics struct {
@@ -162,19 +162,15 @@ func New(ctx context.Context, cfg Config, opts Options) (*Gateway, error) {
 	}
 	g.prune(ctx, g.clock.Now())
 	g.limiter = newLimiter(g.clock)
-	if err := store.PutSetting(ctx, settingDefaults, cfg.Defaults, true); err != nil {
-		return nil, err
+	g.settings = cfg.Defaults
+	if g.settings.Models == nil {
+		g.settings.Models = []string{}
 	}
-	toolPrices := cfg.ToolPrices
-	if toolPrices == nil {
-		toolPrices = map[HostedTool]float64{}
+	g.toolPrice = cfg.ToolPrices
+	if g.toolPrice == nil {
+		g.toolPrice = map[HostedTool]float64{}
 	}
-	if err := store.PutSetting(ctx, settingToolPrices, toolPrices, true); err != nil {
-		return nil, err
-	}
-	if err := store.PutSetting(ctx, settingEgress, cfg.Egress, true); err != nil {
-		return nil, err
-	}
+	g.egress = cfg.Egress.unique()
 	if _, err := g.Catalog(ctx); err != nil {
 		return nil, err
 	}
@@ -236,39 +232,15 @@ func (g *Gateway) loadSecrets(cfg Config) error {
 	return nil
 }
 
-const (
-	settingDefaults   = "defaults"
-	settingEgress     = "egress"
-	settingToolPrices = "tool_prices"
-)
-
-func (g *Gateway) Catalog(ctx context.Context) (map[string]Model, error) {
+func (g *Gateway) Catalog(_ context.Context) (map[string]Model, error) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	if g.catalog != nil {
 		return g.catalog, nil
 	}
-	overrides, err := g.store.PriceOverrides(ctx)
-	if err != nil {
-		return nil, err
-	}
 	catalog, err := g.baseCatalog()
 	if err != nil {
 		return nil, err
-	}
-	for _, m := range overrides {
-		if !g.providerConfigured(m.Provider) {
-			continue
-		}
-		if err := m.validate(); err != nil {
-			g.log.Warn("ignoring invalid price override", "model", m.ID, "err", err)
-			continue
-		}
-		if m.Cost == nil {
-			g.log.Warn("ignoring invalid price override", "model", m.ID, "reason", "no cost")
-			continue
-		}
-		catalog[m.ID] = m.inherit(catalog[m.ID])
 	}
 	g.catalog = catalog
 	return catalog, nil
@@ -295,68 +267,20 @@ func (g *Gateway) baseCatalog() (map[string]Model, error) {
 	return catalog, nil
 }
 
-func (g *Gateway) invalidate() {
-	g.mu.Lock()
-	defer g.mu.Unlock()
-	g.catalog = nil
+func (g *Gateway) defaults(_ context.Context) (Defaults, error) {
+	return g.settings, nil
 }
 
-func (g *Gateway) providerConfigured(name string) bool {
-	return slices.ContainsFunc(g.providers, func(p Provider) bool { return p.Name == name })
+func (g *Gateway) toolPrices(_ context.Context) (map[HostedTool]float64, error) {
+	out := make(map[HostedTool]float64, len(g.toolPrice))
+	for k, v := range g.toolPrice {
+		out[k] = v
+	}
+	return out, nil
 }
 
-func (g *Gateway) operatorBaseURLs() map[string]map[string]bool {
-	out := map[string]map[string]bool{}
-	add := func(provider, baseURL string) {
-		if out[provider] == nil {
-			out[provider] = map[string]bool{}
-		}
-		out[provider][strings.TrimRight(baseURL, "/")] = true
-	}
-	for _, m := range g.prices.Models {
-		add(m.Provider, m.BaseURL)
-	}
-	for _, p := range g.providers {
-		for _, m := range p.Models {
-			add(p.Name, m.BaseURL)
-		}
-	}
-	return out
-}
-
-func (g *Gateway) carriesOperatorKey(provider string) bool {
-	up, ok := g.keys[provider]
-	return ok && !up.keyless
-}
-
-func (g *Gateway) defaults(ctx context.Context) (Defaults, error) {
-	var d Defaults
-	if _, err := g.store.Setting(ctx, settingDefaults, &d); err != nil {
-		return Defaults{}, err
-	}
-	if d.Models == nil {
-		d.Models = []string{}
-	}
-	return d, nil
-}
-
-func (g *Gateway) toolPrices(ctx context.Context) (map[HostedTool]float64, error) {
-	prices := map[HostedTool]float64{}
-	if _, err := g.store.Setting(ctx, settingToolPrices, &prices); err != nil {
-		return nil, err
-	}
-	if prices == nil {
-		prices = map[HostedTool]float64{}
-	}
-	return prices, nil
-}
-
-func (g *Gateway) Egress(ctx context.Context) (EgressPolicy, error) {
-	var p EgressPolicy
-	if _, err := g.store.Setting(ctx, settingEgress, &p); err != nil {
-		return EgressPolicy{}, err
-	}
-	return p.unique(), nil
+func (g *Gateway) Egress(_ context.Context) (EgressPolicy, error) {
+	return g.egress, nil
 }
 
 func (g *Gateway) effective(k Key, reset Period, now time.Time) Key {

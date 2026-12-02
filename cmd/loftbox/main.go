@@ -23,7 +23,15 @@ import (
 	"loftbox/internal/shared/secret"
 )
 
-const usage = "usage: loftbox portal|gateway|egress-proxy|init|deploy|rollback|secrets|qemu-args [flags]"
+const usage = `usage: loftbox <command> [flags]
+
+operator commands:
+  init      [-f loftbox.yaml]   write a starter deployment config
+  deploy    [-f loftbox.yaml]   install or update the host described by the config
+  rollback  [-f loftbox.yaml]   switch the host back to its previous generation
+
+host services (run by systemd on the host):
+  portal | gateway | egress-proxy | secrets | qemu-args`
 
 func main() {
 	if len(os.Args) == 2 && (os.Args[1] == "--help" || os.Args[1] == "help" || os.Args[1] == "-h") {
@@ -100,8 +108,7 @@ func runPortal(ctx context.Context, log *slog.Logger, args []string) error {
 	}
 	srv, err := portal.New(ctx, cfg, portal.Deps{
 		Units: portal.Systemctl{}, Imager: portal.Mkfs{}, Prober: portal.HTTPProber{Client: httpx.Client(3 * time.Second)},
-		SessionControl: portal.HTTPSessionControl{Client: httpx.Streaming(3 * time.Minute)},
-		Log:            log, Web: portal.Web(),
+		Log: log, Web: portal.Web(),
 	})
 	if err != nil {
 		return err
@@ -207,9 +214,6 @@ func runEgress(ctx context.Context, log *slog.Logger, args []string) error {
 }
 
 func runSecrets(ctx context.Context, log *slog.Logger, args []string) error {
-	if len(args) > 0 && args[0] == "set" {
-		return operatorCommand(runSetSecret)(ctx, log, args)
-	}
 	fs := flag.NewFlagSet("secrets", flag.ContinueOnError)
 	dir := fs.String("dir", "/etc/loftbox/secrets", "secrets directory")
 	if err := fs.Parse(args); err != nil {

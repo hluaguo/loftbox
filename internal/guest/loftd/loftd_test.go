@@ -373,7 +373,6 @@ func newEnvWithVNC(t *testing.T, ui, viewer fs.FS, deskClock clock.Clock, vnc *f
 			Tenant: alice,
 			Email:  "alice@corp.test",
 			Name:   "Alice",
-			Role:   "admin",
 			Portal: "http://loft.test",
 			Slot:   0,
 		},
@@ -462,7 +461,7 @@ func TestStatusAndInputs(t *testing.T) {
 	if string(st["ready"]) != "true" || string(st["busy"]) != "false" || !strings.Contains(string(st["agents"]), `"name":"loft"`) || !strings.Contains(string(st["desktop"]), `"running":true`) || string(st["disk"]) != `{"usedBytes":10,"totalBytes":100}` || string(st["cua"]) != `{"ok":true}` {
 		t.Fatalf("status %s", body)
 	}
-	if string(st["account"]) != `{"tenant":"`+string(alice)+`","email":"alice@corp.test","name":"Alice","role":"admin","portal":"http://loft.test","slot":0}` {
+	if string(st["account"]) != `{"tenant":"`+string(alice)+`","email":"alice@corp.test","name":"Alice","portal":"http://loft.test","slot":0}` {
 		t.Fatalf("account %s", st["account"])
 	}
 

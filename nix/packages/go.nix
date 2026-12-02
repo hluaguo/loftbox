@@ -2,7 +2,6 @@
   lib,
   buildGoModule,
   go_1_27,
-  loftbox-vet,
   pname,
   subPackages,
   testPackages,
@@ -24,7 +23,6 @@ in
       [
         (root + "/go.mod")
         (root + "/go.sum")
-        (root + "/lint/exemptions.json")
       ]
       ++ map (dir: root + "/${dir}") dirs
     );
@@ -37,8 +35,6 @@ in
     "-w"
   ];
 
-  nativeCheckInputs = [ loftbox-vet ];
-
   preBuild = lib.concatStrings (
     lib.mapAttrsToList (dest: dist: ''
       rm -rf ${dest}
@@ -49,8 +45,8 @@ in
 
   checkPhase = ''
     runHook preCheck
-    loftbox-vet -sandbox -C .
-    go test -p 1 ${lib.concatStringsSep " " testPackages}
+    go vet ${lib.concatStringsSep " " testPackages}
+    go test ${lib.concatStringsSep " " testPackages}
     runHook postCheck
   '';
 

@@ -9,69 +9,26 @@ import (
 	"fmt"
 	"net/http"
 	"os"
-	"os/exec"
 	"path/filepath"
-	"regexp"
+	"sort"
 	"strconv"
 	"strings"
 	"text/template"
 	"time"
 
 	"loftbox/internal/shared/httpx"
-	"loftbox/internal/shared/secret"
 )
 
-const nixosAnywhere = "github:nix-community/nixos-anywhere/bad98b0685cf47eaeadcaf6787da8b51cf025693"
-
-type deployment struct {
-	Name       string   `json:"name"`
-	Target     string   `json:"target"`
-	Host       string   `json:"host"`
-	Domain     string   `json:"domain"`
-	Disk       string   `json:"disk"`
-	SSHAllow   []string `json:"sshAllowFrom"`
-	HostMemMiB int      `json:"hostMemMiB"`
-}
-
-var (
-	namePattern   = regexp.MustCompile(`^[a-z][a-z0-9-]{0,30}$`)
-	secretPattern = regexp.MustCompile(`^(oidc|provider)-[a-z0-9][a-z0-9-]{0,62}$`)
-	domainPattern = regexp.MustCompile(`^([a-z0-9]([a-z0-9-]*[a-z0-9])?\.)+[a-z]{2,}$`)
-	hostPattern   = regexp.MustCompile(`^[a-z_][a-z0-9_-]*@[A-Za-z0-9.:-]+$`)
+const (
+	nixosAnywhere   = "github:nix-community/nixos-anywhere/bad98b0685cf47eaeadcaf6787da8b51cf025693"
+	defaultSource   = "github:hluaguo/loftbox"
+	dataDiskLabel   = "loftbox-data"
+	remoteSecretDir = "/etc/loftbox/secrets"
 )
-
-func (e *env) deployDir(name string) string { return filepath.Join(e.root, "deploy", name) }
-
-func loadDeployment(e *env, name string) (deployment, error) {
-	raw, err := os.ReadFile(filepath.Join(e.deployDir(name), "deploy.json"))
-	if err != nil {
-		return deployment{}, fmt.Errorf("deployment %s: %w (run loftbox init first)", name, err)
-	}
-	var d deployment
-	if err := json.Unmarshal(raw, &d); err != nil {
-		return deployment{}, fmt.Errorf("deploy.json: %w", err)
-	}
-	if d.Target != "ssh" || !hostPattern.MatchString(d.Host) {
-		return deployment{}, fmt.Errorf("deploy.json: target %q host %q is not a supported SSH deployment", d.Target, d.Host)
-	}
-	return d, nil
-}
-
-func (e *env) remote(ctx context.Context, host string, stdin []byte, command ...string) ([]byte, error) {
-	var out bytes.Buffer
-	c := e.cmd(ctx, e.root, "ssh", append([]string{"-o", "BatchMode=yes", "-o", "ConnectTimeout=10", host, "--"}, command...)...)
-	c.Stdout = &out
-	if stdin != nil {
-		c.Stdin = bytes.NewReader(stdin)
-	}
-	if err := c.Run(); err != nil {
-		return nil, fmt.Errorf("ssh %s %s: %w", host, strings.Join(command, " "), err)
-	}
-	return out.Bytes(), nil
-}
 
 var flakeTemplate = template.Must(template.New("flake").Parse(`{
-  inputs.loftbox.url = "path:../..";
+  inputs.loftbox.url = {{.Source}};
+  inputs.nixpkgs.follows = "loftbox/nixpkgs";
 
   outputs =
     { loftbox, ... }:
@@ -81,154 +38,176 @@ var flakeTemplate = template.Must(template.New("flake").Parse(`{
         modules = [
           loftbox.nixosModules.host
           loftbox.nixosModules.targets.ssh
-          ./host.nix
+{{- range .Agents}}
+          loftbox.nixosModules.agents.{{.}}
+{{- end}}
+{{- range .Modules}}
+          ./{{.}}
+{{- end}}
+          {
+            networking.hostName = {{.HostName}};
+            services.loftbox = builtins.fromJSON (builtins.readFile ./loftbox.json);
+          }
         ];
       };
     };
 }
 `))
 
-var hostTemplate = template.Must(template.New("host").Parse(`{ ... }:
-{
-  networking.hostName = "loftbox-{{.Name}}";
+const initTemplate = `# Loftbox deployment. Run "loftbox deploy" next to this file.
+# ${VAR} reads from the environment, or from a .env file next to this file.
 
-  services.loftbox = {
-    enable = true;
-    publicUrl = "https://{{.Domain}}";
-    workspaceUrl = "https://ws.{{.Domain}}";
-    tls.acme.email = "{{.Email}}";
-    hostMemMiB = {{.HostMemMiB}};
+host: root@203.0.113.10          # an x86_64 machine with KVM, reachable over SSH
+domain: loft.example.com          # the portal; workspaces are served at ws.<domain>
+email: ops@example.com            # Let's Encrypt contact
+disk: /dev/disk/by-id/CHANGE-ME   # the first deploy wipes this disk; ssh <host> ls /dev/disk/by-id
 
-    oidc.providers.google = {
-      preset = "google";
-      clientId = "{{.ClientID}}";
-      allowDomains = [ "{{.Domain}}" ];
-      admins = [ "{{.Email}}" ];
-    };
+ssh:
+  keys: [~/.ssh/id_ed25519.pub]   # public keys, or paths to them
+  allow: [198.51.100.0/24]        # who may reach SSH after the install
 
-    deploy = {
-      disk = "{{.Disk}}";
-      sshKeys = [ {{.SSHKey}} ];
-      sshAllowFrom = [ {{range .SSHAllow}}"{{.}}" {{end}}];
-    };
-  };
-}
-`))
+sign_in:
+  google:
+    client_id: 1234.apps.googleusercontent.com
+    client_secret: ${GOOGLE_CLIENT_SECRET}
+    allow_domains: [example.com]
 
-func runInit(ctx context.Context, e *env, args []string) error {
+models:
+  providers:
+    anthropic: ${ANTHROPIC_API_KEY}
+  default: [claude-sonnet-4-5]
+  budget_usd: 10                  # per person, reset monthly
+
+agents:                            # loft is always available
+  claude: { sign_in: user }        # each person signs in with their own subscription
+  codex: { sign_in: user }
+
+workspaces:
+  max_running: 4
+  memory_mib: 6144
+  cpus: 2
+`
+
+func runInit(_ context.Context, e *env, args []string) error {
 	fs := flag.NewFlagSet("init", flag.ContinueOnError)
-	host := fs.String("ssh", "", "root@address of an x86_64 machine with KVM")
-	domain := fs.String("domain", "", "portal domain; the workspace origin is ws.<domain>")
-	name := fs.String("name", "prod", "deployment name")
-	disk := fs.String("disk", "", "/dev/disk/by-id/... to install onto (listed by init when omitted)")
-	email := fs.String("email", "", "ACME and first admin email")
-	clientID := fs.String("google-client-id", "", "Google OAuth client id")
-	key := fs.String("key", filepath.Join(os.Getenv("HOME"), ".ssh", "id_ed25519.pub"), "operator SSH public key")
-	var allow stringList
-	fs.Var(&allow, "ssh-allow", "CIDR allowed to reach SSH after install (repeatable)")
+	path := fs.String("f", defaultConfigFile, "config file to write")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
-	switch {
-	case !hostPattern.MatchString(*host):
-		return errors.New("-ssh root@address of the target machine is required")
-	case !domainPattern.MatchString(*domain):
-		return errors.New("-domain must be a DNS name such as loft.example.com")
-	case !namePattern.MatchString(*name):
-		return errors.New("-name must be lowercase letters, digits and dashes")
-	case *email == "" || *clientID == "":
-		return errors.New("-email and -google-client-id are required")
-	case len(allow) == 0:
-		return errors.New("-ssh-allow <your CIDR> is required, or later deploys lock you out")
+	if _, err := os.Stat(*path); err == nil {
+		return fmt.Errorf("%s already exists", *path)
 	}
-	pub, err := os.ReadFile(*key)
-	if err != nil {
-		return fmt.Errorf("ssh key: %w", err)
-	}
-	e.step("preflight " + *host)
-	if _, err := e.remote(ctx, *host, nil, "test", "-c", "/dev/kvm"); err != nil {
-		return fmt.Errorf("%s has no /dev/kvm: %w", *host, err)
-	}
-	mem, err := e.remote(ctx, *host, nil, "awk", "/MemTotal/ {print int($2/1024)}", "/proc/meminfo")
-	if err != nil {
-		return err
-	}
-	memMiB, err := strconv.Atoi(strings.TrimSpace(string(mem)))
-	if err != nil {
-		return fmt.Errorf("host memory %q: %w", mem, err)
-	}
-	if *disk == "" {
-		ids, err := e.remote(ctx, *host, nil, "ls", "/dev/disk/by-id")
-		if err != nil {
-			return err
-		}
-		return fmt.Errorf("choose the install disk with -disk; %s has:\n%s", *host, ids)
-	}
-	dir := e.deployDir(*name)
-	if _, err := os.Stat(dir); err == nil {
-		return fmt.Errorf("%s already exists", dir)
-	}
-	if err := os.MkdirAll(dir, 0o755); err != nil {
-		return fmt.Errorf("deploy dir: %w", err)
-	}
-	d := deployment{Name: *name, Target: "ssh", Host: *host, Domain: *domain, Disk: *disk, SSHAllow: allow, HostMemMiB: memMiB}
-	raw, err := json.MarshalIndent(d, "", "  ")
-	if err != nil {
-		return fmt.Errorf("deploy.json: %w", err)
-	}
-	files := map[string]func(*bytes.Buffer) error{
-		"deploy.json": func(b *bytes.Buffer) error { _, err := b.Write(append(raw, '\n')); return err },
-		"flake.nix":   func(b *bytes.Buffer) error { return flakeTemplate.Execute(b, nil) },
-		"host.nix": func(b *bytes.Buffer) error {
-			return hostTemplate.Execute(b, map[string]any{
-				"Name": *name, "Domain": *domain, "Email": *email, "ClientID": *clientID, "HostMemMiB": memMiB,
-				"Disk": *disk, "SSHKey": strconv.Quote(strings.TrimSpace(string(pub))), "SSHAllow": []string(allow),
-			})
-		},
-	}
-	for file, render := range files {
-		var b bytes.Buffer
-		if err := render(&b); err != nil {
-			return fmt.Errorf("%s: %w", file, err)
-		}
-		if err := os.WriteFile(filepath.Join(dir, file), b.Bytes(), 0o644); err != nil {
-			return fmt.Errorf("%s: %w", file, err)
-		}
+	if err := os.WriteFile(*path, []byte(initTemplate), 0o644); err != nil {
+		return fmt.Errorf("write %s: %w", *path, err)
 	}
 	fmt.Fprintf(e.stdout, `wrote %s
 next:
-  1. DNS: point %s and ws.%s at the host.
-  2. Google Cloud console > APIs & Services > Credentials > OAuth client (Web):
-     authorized redirect URI https://%s/callback
-  3. loftbox secrets set oidc-google -name %s   (client secret on stdin)
-     loftbox secrets set provider-<name> -name %s for each gateway provider
-  4. loftbox deploy -name %s
-`, dir, *domain, *domain, *domain, *name, *name, *name)
+  1. Edit it: host, domain, disk, sign-in and model providers.
+  2. Put the secrets it names in .env (keep that file out of git).
+  3. DNS: point <domain> and ws.<domain> at the host.
+  4. Your identity provider's redirect URI is https://<domain>/callback.
+  5. loftbox deploy
+`, *path)
 	return nil
 }
 
-type stringList []string
-
-func (s *stringList) String() string { return strings.Join(*s, ",") }
-
-func (s *stringList) Set(v string) error {
-	*s = append(*s, v)
-	return nil
+type deployPlan struct {
+	file   string
+	reason string
 }
 
-func nameFlag(cmd string, args []string) (string, []string, error) {
-	fs := flag.NewFlagSet(cmd, flag.ContinueOnError)
-	name := fs.String("name", "prod", "deployment name")
+func planDeploy(args []string) (deployPlan, error) {
+	fs := flag.NewFlagSet("deploy", flag.ContinueOnError)
+	file := fs.String("f", defaultConfigFile, "config file")
+	force := fs.Bool("force", false, "install over a disk already labelled "+dataDiskLabel)
+	reason := fs.String("reason", "", "why the existing "+dataDiskLabel+" disk may be reformatted; required with -force")
 	if err := fs.Parse(args); err != nil {
-		return "", nil, err
+		return deployPlan{}, err
 	}
-	if !namePattern.MatchString(*name) {
-		return "", nil, errors.New("-name must be lowercase letters, digits and dashes")
+	if len(fs.Args()) != 0 {
+		return deployPlan{}, errors.New("usage: loftbox deploy [-f loftbox.yaml] [-force -reason <why>]")
 	}
-	return *name, fs.Args(), nil
+	if !*force && *reason != "" {
+		return deployPlan{}, errors.New("-reason only says why -force may reformat a disk; drop it or add -force")
+	}
+	if *force && strings.TrimSpace(*reason) == "" {
+		return deployPlan{}, fmt.Errorf("deploy -force needs -reason: it reformats the disk labelled %s, which destroys every workspace on it. Nothing was done", dataDiskLabel)
+	}
+	return deployPlan{file: *file, reason: *reason}, nil
 }
 
-const dataDiskLabel = "loftbox-data"
+func fileFlag(cmd string, args []string) (string, error) {
+	fs := flag.NewFlagSet(cmd, flag.ContinueOnError)
+	file := fs.String("f", defaultConfigFile, "config file")
+	if err := fs.Parse(args); err != nil {
+		return "", err
+	}
+	if len(fs.Args()) != 0 {
+		return "", fmt.Errorf("usage: loftbox %s [-f loftbox.yaml]", cmd)
+	}
+	return *file, nil
+}
+
+func (e *env) source(c deployConfig) string {
+	switch {
+	case c.Source != "":
+		return c.Source
+	case e.root != "":
+		return "git+file://" + e.root
+	}
+	return defaultSource
+}
+
+func renderDeployment(e *env, c deployConfig, configDir string) (string, error) {
+	keys, err := resolveSSHKeys(c.SSH.Keys)
+	if err != nil {
+		return "", err
+	}
+	dir := filepath.Join(configDir, ".loftbox", c.Name)
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return "", fmt.Errorf("deploy dir: %w", err)
+	}
+	opts, err := json.MarshalIndent(c.nixOptions(keys), "", "  ")
+	if err != nil {
+		return "", fmt.Errorf("encode options: %w", err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "loftbox.json"), append(opts, '\n'), 0o644); err != nil {
+		return "", fmt.Errorf("write loftbox.json: %w", err)
+	}
+	var modules []string
+	for i, m := range c.NixModules {
+		src := m
+		if !filepath.IsAbs(src) {
+			src = filepath.Join(configDir, m)
+		}
+		raw, err := os.ReadFile(src)
+		if err != nil {
+			return "", fmt.Errorf("nix_modules: %w", err)
+		}
+		name := "extra-" + strconv.Itoa(i) + ".nix"
+		if err := os.WriteFile(filepath.Join(dir, name), raw, 0o644); err != nil {
+			return "", fmt.Errorf("write %s: %w", name, err)
+		}
+		modules = append(modules, name)
+	}
+	var flake bytes.Buffer
+	if err := flakeTemplate.Execute(&flake, map[string]any{
+		"Source":   strconv.Quote(e.source(c)),
+		"HostName": strconv.Quote("loftbox-" + c.Name),
+		"Agents":   c.extraAgents(),
+		"Modules":  modules,
+	}); err != nil {
+		return "", fmt.Errorf("render flake.nix: %w", err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "flake.nix"), flake.Bytes(), 0o644); err != nil {
+		return "", fmt.Errorf("write flake.nix: %w", err)
+	}
+	abs, err := filepath.Abs(dir)
+	if err != nil {
+		return "", fmt.Errorf("deploy dir: %w", err)
+	}
+	return abs, nil
+}
 
 type deployRunner interface {
 	remote(ctx context.Context, host string, stdin []byte, command ...string) ([]byte, error)
@@ -245,10 +224,54 @@ func hasDiskLabel(lsblkOut []byte, target string) bool {
 	return false
 }
 
-func deployHost(ctx context.Context, r deployRunner, root, flakeRef, host, forceReason string) error {
+func sortedSecrets(secrets map[string]string) []string {
+	names := make([]string, 0, len(secrets))
+	for name := range secrets {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+	return names
+}
+
+func uploadSecrets(ctx context.Context, r deployRunner, host string, secrets map[string]string) error {
+	for _, name := range sortedSecrets(secrets) {
+		path := remoteSecretDir + "/" + name
+		cmd := "umask 077 && mkdir -p " + remoteSecretDir + " && cat > " + path + ".tmp && mv " + path + ".tmp " + path
+		if _, err := r.remote(ctx, host, []byte(secrets[name]), cmd); err != nil {
+			return fmt.Errorf("upload %s: %w", name, err)
+		}
+	}
+	return nil
+}
+
+func stageSecrets(secrets map[string]string) (string, error) {
+	root, err := os.MkdirTemp("", "loftbox-secrets-")
+	if err != nil {
+		return "", fmt.Errorf("stage secrets: %w", err)
+	}
+	dir := filepath.Join(root, strings.TrimPrefix(remoteSecretDir, "/"))
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		os.RemoveAll(root)
+		return "", fmt.Errorf("stage secrets: %w", err)
+	}
+	for name, value := range secrets {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(value), 0o600); err != nil {
+			os.RemoveAll(root)
+			return "", fmt.Errorf("stage %s: %w", name, err)
+		}
+	}
+	return root, nil
+}
+
+func deployHost(ctx context.Context, r deployRunner, flakeDir, host, forceReason string, secrets map[string]string) error {
+	flakeRef := "path:" + flakeDir + "#host"
 	if _, err := r.remote(ctx, host, nil, "test", "-d", "/etc/loftbox"); err == nil {
+		r.step("upload secrets to " + host)
+		if err := uploadSecrets(ctx, r, host, secrets); err != nil {
+			return err
+		}
 		r.step("nixos-rebuild switch on " + host)
-		return r.nixRun(ctx, "run", "--inputs-from", root, "nixpkgs#nixos-rebuild", "--", "switch", "--flake", flakeRef, "--target-host", host, "--build-host", host)
+		return r.nixRun(ctx, "run", "--inputs-from", "path:"+flakeDir, "nixpkgs#nixos-rebuild", "--", "switch", "--flake", flakeRef, "--target-host", host, "--build-host", host)
 	}
 	labels, err := r.remote(ctx, host, nil, "lsblk", "-nr", "-o", "LABEL")
 	if err != nil {
@@ -260,8 +283,13 @@ func deployHost(ctx context.Context, r deployRunner, root, flakeRef, host, force
 		}
 		r.step("forcing first install over the disk labelled " + dataDiskLabel + " because " + forceReason)
 	}
+	staged, err := stageSecrets(secrets)
+	if err != nil {
+		return err
+	}
+	defer os.RemoveAll(staged)
 	r.step("first install: kexec into the NixOS installer, partition with disko, install")
-	return r.nixRun(ctx, "run", nixosAnywhere, "--", "--flake", flakeRef, "--target-host", host)
+	return r.nixRun(ctx, "run", nixosAnywhere, "--", "--flake", flakeRef, "--target-host", host, "--extra-files", staged)
 }
 
 type originProbe struct {
@@ -285,50 +313,26 @@ func originReady(want []int, status int) bool {
 	return false
 }
 
-type deployPlan struct {
-	name   string
-	reason string
-}
-
-func planDeploy(args []string) (deployPlan, error) {
-	fs := flag.NewFlagSet("deploy", flag.ContinueOnError)
-	name := fs.String("name", "prod", "deployment name")
-	force := fs.Bool("force", false, "install over a disk already labelled "+dataDiskLabel)
-	reason := fs.String("reason", "", "why the existing "+dataDiskLabel+" disk may be reformatted; required with -force and printed before the install")
-	if err := fs.Parse(args); err != nil {
-		return deployPlan{}, err
-	}
-	if len(fs.Args()) != 0 {
-		return deployPlan{}, errors.New("usage: loftbox deploy [-name prod] [-force -reason <why>]")
-	}
-	if !namePattern.MatchString(*name) {
-		return deployPlan{}, errors.New("-name must be lowercase letters, digits and dashes")
-	}
-	if !*force && *reason != "" {
-		return deployPlan{}, errors.New("-reason only says why -force may reformat a disk; drop it or add -force")
-	}
-	if *force && strings.TrimSpace(*reason) == "" {
-		return deployPlan{}, fmt.Errorf("deploy -force needs -reason: it reformats the disk labelled %s, which destroys every tenant volume on it, so the run has to print why. Nothing was done", dataDiskLabel)
-	}
-	return deployPlan{name: *name, reason: *reason}, nil
-}
-
 func runDeploy(ctx context.Context, e *env, args []string) error {
 	plan, err := planDeploy(args)
 	if err != nil {
 		return err
 	}
-	d, err := loadDeployment(e, plan.name)
+	c, err := loadDeployConfig(plan.file)
 	if err != nil {
 		return err
 	}
-	flakeRef := e.deployDir(plan.name) + "#host"
-	if err := deployHost(ctx, e, e.root, flakeRef, d.Host, plan.reason); err != nil {
+	dir, err := renderDeployment(e, c, filepath.Dir(plan.file))
+	if err != nil {
+		return err
+	}
+	e.step("rendered " + dir)
+	if err := deployHost(ctx, e, dir, c.Host, plan.reason, c.secrets()); err != nil {
 		return err
 	}
 	e.step("wait for TLS on both origins")
 	client := httpx.Client(10 * time.Second)
-	for _, probe := range deployProbes(d.Domain) {
+	for _, probe := range deployProbes(c.Domain) {
 		if err := e.waitFor(ctx, 10*time.Minute, func(ctx context.Context) bool {
 			req, err := http.NewRequestWithContext(ctx, http.MethodGet, probe.url, nil)
 			if err != nil {
@@ -345,66 +349,33 @@ func runDeploy(ctx context.Context, e *env, args []string) error {
 		}
 		fmt.Fprintf(e.stdout, "%s answers\n", probe.url)
 	}
+	fmt.Fprintf(e.stdout, "ready: https://%s\n", c.Domain)
 	return nil
 }
 
 func runRollback(ctx context.Context, e *env, args []string) error {
-	name, rest, err := nameFlag("rollback", args)
+	file, err := fileFlag("rollback", args)
 	if err != nil {
 		return err
 	}
-	if len(rest) != 0 {
-		return errors.New("usage: loftbox rollback [-name prod]")
-	}
-	d, err := loadDeployment(e, name)
+	c, err := loadDeployConfig(file)
 	if err != nil {
 		return err
 	}
-	out, err := e.remote(ctx, d.Host, nil, "/run/current-system/sw/bin/nixos-rebuild", "switch", "--rollback")
+	out, err := e.remote(ctx, c.Host, nil, "/run/current-system/sw/bin/nixos-rebuild", "switch", "--rollback")
 	fmt.Fprint(e.stdout, string(out))
 	return err
 }
 
-func runSetSecret(ctx context.Context, e *env, args []string) error {
-	if len(args) < 2 || args[0] != "set" {
-		return errors.New("usage: loftbox secrets set <oidc-NAME|provider-NAME> [-name prod]  (value on stdin)")
+func (e *env) remote(ctx context.Context, host string, stdin []byte, command ...string) ([]byte, error) {
+	var out bytes.Buffer
+	c := e.cmd(ctx, "", "ssh", append([]string{"-o", "BatchMode=yes", "-o", "ConnectTimeout=10", host, "--"}, command...)...)
+	c.Stdout = &out
+	if stdin != nil {
+		c.Stdin = bytes.NewReader(stdin)
 	}
-	secretName := args[1]
-	if !secretPattern.MatchString(secretName) {
-		return fmt.Errorf("secret %q must be oidc-<provider> or provider-<name>", secretName)
-	}
-	name, rest, err := nameFlag("secrets set", args[2:])
-	if err != nil {
-		return err
-	}
-	if len(rest) != 0 {
-		return errors.New("usage: loftbox secrets set <name> [-name prod]")
-	}
-	d, err := loadDeployment(e, name)
-	if err != nil {
-		return err
-	}
-	if info, err := os.Stdin.Stat(); err == nil && info.Mode()&os.ModeCharDevice != 0 {
-		fmt.Fprintf(e.stderr, "paste the value of %s, then press Ctrl-D:\n", secretName)
-	}
-	value, err := secret.Read(os.Stdin, 64<<10)
-	if err != nil {
-		return err
-	}
-	if value.IsZero() {
-		return errors.New("empty secret")
-	}
-	var body bytes.Buffer
-	if _, err := value.WriteTo(&body); err != nil {
-		return err
-	}
-	path := "/etc/loftbox/secrets/" + secretName
-	c := exec.CommandContext(ctx, "ssh", "-o", "BatchMode=yes", d.Host, "--", "umask 077 && mkdir -p /etc/loftbox/secrets && cat > "+path+".tmp && mv "+path+".tmp "+path)
-	c.Stdin = &body
-	c.Stdout, c.Stderr = e.stdout, e.stderr
 	if err := c.Run(); err != nil {
-		return fmt.Errorf("write %s on %s: %w", path, d.Host, err)
+		return nil, fmt.Errorf("ssh %s %s: %w", host, strings.Join(command, " "), err)
 	}
-	fmt.Fprintf(e.stdout, "stored %s on %s\n", secretName, d.Host)
-	return nil
+	return out.Bytes(), nil
 }

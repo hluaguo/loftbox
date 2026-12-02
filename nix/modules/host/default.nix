@@ -78,18 +78,6 @@ let
           type = types.nullOr types.str;
           default = null;
         };
-        admins = mkOption {
-          type = types.listOf types.str;
-          default = [ ];
-        };
-        adminGroups = mkOption {
-          type = types.listOf types.str;
-          default = [ ];
-        };
-        adminRole = mkOption {
-          type = types.nullOr types.str;
-          default = null;
-        };
       };
     };
 
@@ -112,9 +100,6 @@ let
         allowDomains
         allowGroups
         groupsClaim
-        admins
-        adminGroups
-        adminRole
         ;
       clientSecretFile = if fromSecretsDir p then "${creds "loftbox-portal"}/oidc-${name}" else p.clientSecretFile;
     };
@@ -141,7 +126,6 @@ let
     gatewayControl = "http://127.0.0.1:3000";
     gatewayAdminTokenFile = "${creds "loftbox-portal"}/gateway-admin.token";
     egressIdentityKeyFile = "${creds "loftbox-portal"}/egress-identity.key";
-    egressAudit = "${stateDir}/egress/audit.jsonl";
     inherit (cfg) capacity;
     stateMiB = cfg.guest.stateMiB;
     memMiB = cfg.guest.memMiB;
@@ -150,7 +134,7 @@ let
     sessionTtl = "8h";
     defaultAgent = cfg.guest.defaultAgent;
     agents = lib.mapAttrs (_: a: {
-      inherit (a) label signInHosts policy;
+      inherit (a) label signInHosts signIn;
     }) cfg.guest.agents;
     providers = lib.mapAttrs portalProvider providers;
   };
@@ -300,23 +284,10 @@ in
       default = { };
     };
 
-    hostMemMiB = mkOption {
-      type = types.ints.positive;
-      description = "Host RAM used to derive the default capacity.";
-    };
-    hostReserveMiB = mkOption {
-      type = types.ints.unsigned;
-      default = 8192;
-    };
-    hostServicesMiB = mkOption {
-      type = types.ints.unsigned;
-      default = 1024;
-      description = "RAM the host's own services need, taken out of hostReserveMiB.";
-    };
     capacity = mkOption {
       type = types.ints.between 1 slotLib.maxSlots;
-      default = (cfg.hostMemMiB - cfg.hostReserveMiB) / cfg.guest.memMiB;
-      defaultText = lib.literalExpression "(hostMemMiB - hostReserveMiB) / guest.memMiB";
+      default = 4;
+      description = "How many workspaces can run at once. Each running workspace takes guest.memMiB of host RAM; more sign-ins wait in a queue.";
     };
     idleTimeout = mkOption {
       type = types.str;
@@ -449,10 +420,7 @@ in
         "acp"
       ];
       env = lib.mkDefault { };
-      policy = {
-        tenants = lib.mkDefault "all";
-        signIn = lib.mkDefault "gateway";
-      };
+      signIn = lib.mkDefault "gateway";
       signInHosts = lib.mkDefault [ ];
     };
 
@@ -460,14 +428,6 @@ in
       {
         assertion = cfg.guest.memMiB != 2048;
         message = "services.loftbox.guest.memMiB must not be 2048: QEMU's microvm machine hangs (P9).";
-      }
-      {
-        assertion = cfg.capacity * cfg.guest.overheadMiB + cfg.hostServicesMiB <= cfg.hostReserveMiB;
-        message = "services.loftbox.hostReserveMiB (${toString cfg.hostReserveMiB}) cannot cover hostServicesMiB (${toString cfg.hostServicesMiB}) plus capacity (${toString cfg.capacity}) x guest.overheadMiB (${toString cfg.guest.overheadMiB}) = ${toString (cfg.capacity * cfg.guest.overheadMiB + cfg.hostServicesMiB)} MiB. Every slot costs host RAM outside its guest, and the unclaimed RAM on this host is hostMemMiB minus capacity x guest.memMiB; raise hostReserveMiB to at least that figure, or lower capacity.";
-      }
-      {
-        assertion = cfg.capacity * cfg.guest.memMiB + cfg.hostReserveMiB <= cfg.hostMemMiB;
-        message = "services.loftbox.capacity (${toString cfg.capacity}) x guest.memMiB (${toString cfg.guest.memMiB}) plus hostReserveMiB (${toString cfg.hostReserveMiB}) is ${toString (cfg.capacity * cfg.guest.memMiB + cfg.hostReserveMiB)} MiB, more than hostMemMiB (${toString cfg.hostMemMiB}); lower capacity or raise hostMemMiB.";
       }
       {
         assertion = lib.all (n: builtins.stringLength (slotLib.tap n) <= 15) slots;
@@ -567,10 +527,7 @@ in
       loftbox-portal = {
         isSystemUser = true;
         group = "loftbox-portal";
-        extraGroups = [
-          "loftbox-vm"
-          "loftbox-egress"
-        ];
+        extraGroups = [ "loftbox-vm" ];
       };
       loftbox-gateway = {
         isSystemUser = true;
@@ -690,7 +647,6 @@ in
           Group = "loftbox-vm";
           UMask = "0027";
           ReadWritePaths = [ stateDir ];
-          ReadOnlyPaths = [ "${stateDir}/egress" ];
         };
       }
       // {

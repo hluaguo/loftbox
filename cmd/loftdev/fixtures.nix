@@ -27,9 +27,6 @@ in
       allowDomains = [ "loftbox.test" ];
       allowGroups = [ ];
       groupsClaim = null;
-      admins = [ "admin@loftbox.test" ];
-      adminGroups = [ ];
-      adminRole = null;
     };
   };
   providers = [
@@ -76,7 +73,6 @@ in
             userID = "dev-${user}";
           })
           [
-            "admin"
             "alice"
             "bob"
             "carol"

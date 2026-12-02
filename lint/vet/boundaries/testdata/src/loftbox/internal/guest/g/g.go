@@ -1,3 +1,0 @@
-package g
-
-func F() {}

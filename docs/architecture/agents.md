@@ -55,16 +55,16 @@ A connector message over 16 MiB closes that connector. A result from an MCP tool
 - **A resumed conversation that is missing** ends the query with `No conversation found with session ID`; it is opened again under a new id.
 - **A live model change is written to the transcript as `/model`**, and an interrupted turn as `No response requested.` Replay hides both.
 
-`claude/test` drives the real ACP server with a scripted SDK query, so it needs no binary. `loftdev smoke agents` runs the packaged agent with the real binary.
+`claude/test` drives the real ACP server with a scripted SDK query, so it needs no binary.
 
 
 ## Loft-codex
 
-The [Codex app-server adapter](codex.md) is the first-party replacement for the Codex ACP package. `codex/src/process.ts` owns the app-server process, `acp.ts` owns the ACP connection and native thread identity, `session.ts` owns turns and configuration, `updates.ts` projects item and usage events, `models.ts` handles model discovery, and `accounts.ts` handles the provider's own account operations. The package uses the pinned native CLI, preserves its home and thread IDs, and does not read credentials. `codex/test` drives the ACP adapter against a scripted native peer; `loftdev smoke agents` also exercises the packaged binary through the fixture gateway.
+The [Codex app-server adapter](codex.md) is the first-party replacement for the Codex ACP package. `codex/src/process.ts` owns the app-server process, `acp.ts` owns the ACP connection and native thread identity, `session.ts` owns turns and configuration, `updates.ts` projects item and usage events, `models.ts` handles model discovery, and `accounts.ts` handles the provider's own account operations. The package uses the pinned native CLI, preserves its home and thread IDs, and does not read credentials. `codex/test` drives the ACP adapter against a scripted native peer.
 
 ## Adding an agent
 
-Set `services.loftbox.guest.agents.<name>` with `package`, `command`, `env`, `policy` and `signInHosts`; the operator decides what is installed, the admin decides at runtime which tenants may use it and how it signs in. The portal computes that agent's egress identity token at bind and writes `agents.json` into the config share, and `loft-setup` renders the env file. Profiles for Claude Code and Codex live in `examples/agents/`.
+Set `services.loftbox.guest.agents.<name>` with `package`, `command`, `env`, `signIn` and `signInHosts`; the operator decides what is installed and how it signs in, and every tenant can use it. The portal computes that agent's egress identity token at bind and writes `agents.json` into the config share, and `loft-setup` renders the env file. Modules for Claude Code and Codex live in `nix/modules/agents/` (`nixosModules.agents.claude`, `.codex`).
 
 ## Traps
 

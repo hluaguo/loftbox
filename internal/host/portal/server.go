@@ -39,18 +39,17 @@ const (
 )
 
 type Deps struct {
-	Units          Units
-	Imager         Imager
-	Prober         StatusProber
-	SessionControl SessionControl
-	Memory         slotvm.Memory
-	SlotGIDs       SlotGIDs
-	Clock          clock.Clock
-	Log            *slog.Logger
-	HTTP           *http.Client
-	Web            fs.FS
-	PollEvery      time.Duration
-	SecretsDir     string
+	Units      Units
+	Imager     Imager
+	Prober     StatusProber
+	Memory     slotvm.Memory
+	SlotGIDs   SlotGIDs
+	Clock      clock.Clock
+	Log        *slog.Logger
+	HTTP       *http.Client
+	Web        fs.FS
+	PollEvery  time.Duration
+	SecretsDir string
 }
 
 type Server struct {
@@ -67,10 +66,8 @@ type Server struct {
 	wsHost    string
 	pubHost   string
 
-	pendingMu        sync.Mutex
-	pending          map[string]pendingEntry
-	backupDownloadMu sync.Mutex
-	backupDownloads  map[string]backupDownload
+	pendingMu sync.Mutex
+	pending   map[string]pendingEntry
 }
 
 type pendingEntry struct {
@@ -112,29 +109,22 @@ func New(ctx context.Context, cfg Config, deps Deps) (*Server, error) {
 	if err != nil {
 		return nil, err
 	}
-	for name, agent := range cfg.Agents {
-		if err := st.seedAgentPolicy(ctx, name, agent.Policy); err != nil {
-			st.close()
-			return nil, err
-		}
-	}
 	pub, _ := url.Parse(cfg.PublicURL)
 	ws, _ := url.Parse(cfg.WorkspaceURL)
 	reg := &metrics.Registry{}
 	s := &Server{
-		cfg:             cfg,
-		store:           st,
-		gateway:         &gatewayClient{base: strings.TrimRight(cfg.GatewayControl, "/"), token: token, client: deps.HTTP},
-		providers:       map[string]*oidcProvider{},
-		clock:           deps.Clock,
-		log:             deps.Log,
-		web:             deps.Web,
-		metrics:         reg,
-		secure:          pub.Scheme == "https",
-		pubHost:         pub.Host,
-		wsHost:          ws.Host,
-		pending:         map[string]pendingEntry{},
-		backupDownloads: map[string]backupDownload{},
+		cfg:       cfg,
+		store:     st,
+		gateway:   &gatewayClient{base: strings.TrimRight(cfg.GatewayControl, "/"), token: token, client: deps.HTTP},
+		providers: map[string]*oidcProvider{},
+		clock:     deps.Clock,
+		log:       deps.Log,
+		web:       deps.Web,
+		metrics:   reg,
+		secure:    pub.Scheme == "https",
+		pubHost:   pub.Host,
+		wsHost:    ws.Host,
+		pending:   map[string]pendingEntry{},
 	}
 	for name, pc := range cfg.Providers {
 		sec, err := secret.ReadFile(pc.ClientSecretFile)
@@ -153,7 +143,6 @@ func New(ctx context.Context, cfg Config, deps Deps) (*Server, error) {
 		units:           deps.Units,
 		imager:          deps.Imager,
 		prober:          deps.Prober,
-		sessionControl:  deps.SessionControl,
 		gateway:         s.gateway,
 		store:           st,
 		clock:           deps.Clock,
@@ -235,31 +224,13 @@ func (s *Server) Handler() http.Handler {
 	portal.HandleFunc("GET /api/me", s.withSession(s.me))
 	portal.HandleFunc("GET /api/workspace", s.withSession(s.workspaceState))
 	portal.HandleFunc("POST /api/wake", s.withSession(s.wake))
-	portal.HandleFunc("GET /api/admin/tenants", s.withAdmin(s.adminTenants))
-	portal.HandleFunc("POST /api/admin/tenants/{tenant}/{action}", s.withAdmin(s.adminTenantAction))
-	portal.HandleFunc("DELETE /api/admin/tenants/{tenant}", s.withAdmin(s.adminDeleteTenant))
-	portal.HandleFunc("GET /api/admin/agents", s.withAdmin(s.adminAgents))
-	portal.HandleFunc("PUT /api/admin/agents/{agent}", s.withAdmin(s.adminPutAgent))
-	portal.HandleFunc("PUT /api/admin/agents/{agent}/tenants/{tenant}", s.withAdmin(s.adminPutAgentOverride))
-	portal.HandleFunc("DELETE /api/admin/agents/{agent}/tenants/{tenant}", s.withAdmin(s.adminDeleteAgentOverride))
-	portal.HandleFunc("GET /api/admin/agent-sessions/{tenant}", s.withAdmin(s.adminSessionInventory))
-	portal.HandleFunc("POST /api/admin/agent-sessions/{tenant}/backup", s.withAdmin(s.adminSessionBackup))
-	portal.HandleFunc("POST /api/admin/agent-sessions/{tenant}/{id}/cancel", s.withAdmin(s.adminSessionCancel))
-	portal.HandleFunc("POST /api/admin/agent-sessions/{tenant}/backup/{id}/download", s.withAdmin(s.adminSessionBackupLink))
-	portal.HandleFunc("GET /api/admin/events", s.withAdmin(s.adminEvents))
-	portal.HandleFunc("GET /api/admin/egress-audit", s.withAdmin(s.adminEgressAudit))
-	portal.HandleFunc("/api/admin/gateway/{path...}", s.withAdmin(s.adminGateway))
-	portal.HandleFunc("GET /admin/", s.adminPage)
-	portal.HandleFunc("GET /admin", func(w http.ResponseWriter, r *http.Request) { http.Redirect(w, r, "/admin/", http.StatusFound) })
 	portal.HandleFunc("GET /wake", s.app("portal"))
-	portal.HandleFunc("GET /admin/denied", s.app("portal"))
 	portal.HandleFunc("GET /assets/", s.assets)
 	portal.HandleFunc("GET /{$}", s.home)
 
 	workspace := http.NewServeMux()
 	workspace.HandleFunc("GET /_loftbox/enter", s.enter)
 	workspace.HandleFunc("POST /_loftbox/logout", s.workspaceLogout)
-	workspace.HandleFunc("GET /_loftbox/session-backup", s.downloadSessionBackup)
 
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("X-Content-Type-Options", "nosniff")
@@ -323,16 +294,6 @@ func (s *Server) withSession(h sessionHandler) http.HandlerFunc {
 		}
 		h(w, r, sess)
 	}
-}
-
-func (s *Server) withAdmin(h sessionHandler) http.HandlerFunc {
-	return s.withSession(func(w http.ResponseWriter, r *http.Request, sess Session) {
-		if sess.Role != RoleAdmin {
-			httpx.Error(w, http.StatusForbidden, "admin only")
-			return
-		}
-		h(w, r, sess)
-	})
 }
 
 type providerView struct {
@@ -439,20 +400,15 @@ func (s *Server) callback(w http.ResponseWriter, r *http.Request) {
 		signInError(w, r, "exchange")
 		return
 	}
-	role, err := p.cfg.admit(id)
-	if err != nil {
+	if err := p.cfg.admit(id); err != nil {
 		s.log.Info("admission refused", "provider", login.provider, "err", err)
 		signInError(w, r, "refused")
 		return
 	}
-	t, err := s.provision(r.Context(), p, id, role)
+	t, err := s.provision(r.Context(), p, id)
 	if err != nil {
 		s.log.Error("provision", "err", err)
 		signInError(w, r, "setup")
-		return
-	}
-	if t.Suspended {
-		signInError(w, r, "suspended")
 		return
 	}
 	now := s.clock.Now()
@@ -463,15 +419,15 @@ func (s *Server) callback(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	expires := now.Add(s.cfg.SessionTTL.Duration)
-	if err := s.store.putSession(r.Context(), hashToken(tok), Session{Kind: kindPortal, Tenant: t.ID, Role: t.Role, Expires: expires}); err != nil {
+	if err := s.store.putSession(r.Context(), hashToken(tok), Session{Kind: kindPortal, Tenant: t.ID, Expires: expires}); err != nil {
 		signInError(w, r, "setup")
 		return
 	}
 	http.SetCookie(w, s.cookie(portalCookie, tok, expires, "/"))
-	s.redirectToWorkspace(w, r, Session{Tenant: t.ID, Role: t.Role, Expires: expires}, hashToken(tok))
+	s.redirectToWorkspace(w, r, Session{Tenant: t.ID, Expires: expires}, hashToken(tok))
 }
 
-func (s *Server) provision(ctx context.Context, p *oidcProvider, id identity, role Role) (Tenant, error) {
+func (s *Server) provision(ctx context.Context, p *oidcProvider, id identity) (Tenant, error) {
 	now := s.clock.Now()
 	name := id.Name
 	if name == "" {
@@ -479,7 +435,7 @@ func (s *Server) provision(ctx context.Context, p *oidcProvider, id identity, ro
 	}
 	t, created, err := s.store.upsertTenant(ctx, Tenant{
 		ID: tenant.Derive(p.cfg.issuer(), id.Subject), Issuer: p.cfg.issuer(), Subject: id.Subject, Provider: p.name,
-		Email: id.Email, Name: name, Role: role, Created: now, LastSeen: now,
+		Email: id.Email, Name: name, Created: now, LastSeen: now,
 	})
 	if err != nil {
 		return Tenant{}, err
@@ -491,7 +447,7 @@ func (s *Server) provision(ctx context.Context, p *oidcProvider, id identity, ro
 		if _, err := s.gateway.issueKey(ctx, t.ID); err != nil {
 			return Tenant{}, err
 		}
-		s.mgr.record(ctx, t.ID, "created", p.name)
+		s.log.Info("tenant created", "tenant", t.ID, "provider", p.name)
 	}
 	return t, nil
 }
@@ -616,7 +572,6 @@ type meView struct {
 	Tenant tenant.ID `json:"tenant"`
 	Email  string    `json:"email"`
 	Name   string    `json:"name"`
-	Role   Role      `json:"role"`
 }
 
 func (s *Server) me(w http.ResponseWriter, r *http.Request, sess Session) {
@@ -625,7 +580,7 @@ func (s *Server) me(w http.ResponseWriter, r *http.Request, sess Session) {
 		httpx.Error(w, http.StatusNotFound, "tenant not found")
 		return
 	}
-	httpx.WriteJSON(w, http.StatusOK, meView{Tenant: t.ID, Email: t.Email, Name: t.Name, Role: sess.Role})
+	httpx.WriteJSON(w, http.StatusOK, meView{Tenant: t.ID, Email: t.Email, Name: t.Name})
 }
 
 type workspaceView struct {
@@ -643,7 +598,7 @@ func (s *Server) workspaceState(w http.ResponseWriter, r *http.Request, sess Ses
 
 func (s *Server) wake(w http.ResponseWriter, r *http.Request, sess Session) {
 	t, err := s.store.tenant(r.Context(), sess.Tenant)
-	if err != nil || t.Suspended {
+	if err != nil {
 		httpx.Error(w, http.StatusForbidden, "workspace unavailable")
 		return
 	}
@@ -656,18 +611,6 @@ func (s *Server) home(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.app("portal")(w, r)
-}
-
-func (s *Server) adminPage(w http.ResponseWriter, r *http.Request) {
-	sess, _, ok := s.session(r, portalCookie, kindPortal)
-	switch {
-	case !ok:
-		http.Redirect(w, r, "/login", http.StatusFound)
-	case sess.Role != RoleAdmin:
-		http.Redirect(w, r, "/admin/denied", http.StatusFound)
-	default:
-		s.app("admin")(w, r)
-	}
 }
 
 func (s *Server) app(name string) http.HandlerFunc {
@@ -690,12 +633,10 @@ func (s *Server) assets(w http.ResponseWriter, r *http.Request) {
 		http.NotFound(w, r)
 		return
 	}
-	for _, app := range []string{"portal", "admin"} {
-		if f, err := fs.Stat(s.web, filepath.Join(app, rel)); err == nil && !f.IsDir() {
-			w.Header().Set("Cache-Control", "public, max-age=31536000, immutable")
-			http.ServeFileFS(w, r, s.web, filepath.Join(app, rel))
-			return
-		}
+	if f, err := fs.Stat(s.web, filepath.Join("portal", rel)); err == nil && !f.IsDir() {
+		w.Header().Set("Cache-Control", "public, max-age=31536000, immutable")
+		http.ServeFileFS(w, r, s.web, filepath.Join("portal", rel))
+		return
 	}
 	http.NotFound(w, r)
 }

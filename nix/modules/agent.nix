@@ -27,21 +27,13 @@ types.submodule {
       type = types.nullOr (types.attrsOf types.str);
       default = null;
     };
-    policy = {
-      tenants = mkOption {
-        type = types.either (types.enum [
-          "all"
-          "none"
-        ]) (types.listOf types.str);
-        default = "all";
-      };
-      signIn = mkOption {
-        type = types.enum [
-          "gateway"
-          "user"
-        ];
-        default = "gateway";
-      };
+    signIn = mkOption {
+      type = types.enum [
+        "gateway"
+        "user"
+      ];
+      default = "gateway";
+      description = "gateway: the agent uses the operator's models through the gateway. user: each person signs in with their own subscription.";
     };
     signInHosts = mkOption {
       type = types.listOf types.str;

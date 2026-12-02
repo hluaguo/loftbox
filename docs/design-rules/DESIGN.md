@@ -270,8 +270,8 @@ Do NOT invent intermediate arbitrary radii.
 
 ### Required Gates Before Merging UI Work
 
-1. **Static & boundary lint:** `node lint/oxlint/run.mjs .` and `pnpm --dir lint/oxlint test` pass with zero findings and `lint/exemptions.json` budget `0`.
+1. **Lint:** `loftdev lint --only web` passes.
 2. **Vite dependency rule:** Every app `vite.config.ts` keeps `optimizeDeps: { exclude: ["@ui-sdk/core"] }`.
 3. **Typecheck & tests:** `tsc --noEmit` and `vitest run` pass with `Reflect.set(globalThis, "__UI_SDK_STRICT__", true)` enabled, plus a `createAgent()` snapshot & action test covering all controls.
 4. **Real browser check:** Verify Light and Dark modes visually and confirm zero console errors or Solid reactivity warnings.
-5. **No prose-only fixes:** Any recurring UI bug becomes a `loftbox-guard` rule, test assertion, or shared primitive fix.
+5. **No prose-only fixes:** Any recurring UI bug becomes a test assertion or a shared primitive fix.

@@ -8,7 +8,7 @@ export function createFakeStatus(): StatusApi {
       ready: true,
       busy: false,
       lastInput: 0,
-      account: { tenant: TEST_TENANT, email: "loft@example.test", name: "Loft user", role: "user", portal: "https://portal.example.test", slot: 0 },
+      account: { tenant: TEST_TENANT, email: "loft@example.test", name: "Loft user", portal: "https://portal.example.test", slot: 0 },
       agents: [
         { name: "loft", label: "Loft", default: true, signIn: "gateway", ready: true, connected: true },
         { name: "claude", label: "Claude Code", default: false, signIn: "gateway", ready: true, connected: false },

@@ -198,7 +198,7 @@ func TestRunWritesGuestRuntime(t *testing.T) {
 		t.Fatalf("xauthority: %v %v", info, err)
 	}
 	l, err := setup.LoadLoftd(p.Run)
-	if err != nil || l.Identity.Tenant != alice || l.Identity.Role != "admin" || l.Identity.Portal != "http://loft.test" || !l.Key.EqualString("loftd-key-456") || l.Agents.DefaultAgent != "loft" || len(l.Agents.Agents) != 2 {
+	if err != nil || l.Identity.Tenant != alice || l.Identity.Portal != "http://loft.test" || !l.Key.EqualString("loftd-key-456") || l.Agents.DefaultAgent != "loft" || len(l.Agents.Agents) != 2 {
 		t.Fatalf("LoadLoftd: %+v %v", l.Identity, err)
 	}
 }

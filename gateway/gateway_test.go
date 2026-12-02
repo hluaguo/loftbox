@@ -12,7 +12,6 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
-	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -162,12 +161,13 @@ func (h *harness) key(id tenant.ID) string {
 
 func (h *harness) requests(id tenant.ID) []gateway.Request {
 	h.t.Helper()
-	resp, body := h.do(h.control, "GET", "/control/requests?tenant="+string(id), h.admin, nil)
-	if resp.StatusCode != http.StatusOK {
-		h.t.Fatalf("requests: %d %s", resp.StatusCode, body)
+	st, err := gateway.OpenStore(h.t.Context(), h.db)
+	if err != nil {
+		h.t.Fatal(err)
 	}
-	var out []gateway.Request
-	if err := json.Unmarshal(body, &out); err != nil {
+	defer st.Close()
+	out, err := st.Requests(h.t.Context(), id, time.Time{}, 1000)
+	if err != nil {
 		h.t.Fatal(err)
 	}
 	return out
@@ -421,18 +421,12 @@ func TestAuthentication(t *testing.T) {
 	if resp, _ := h.do(h.inference, "POST", "/v1/messages", "", formats[2].first("stub-messages", false), "X-Api-Key", key); resp.StatusCode != 200 {
 		t.Fatalf("x-api-key: %d", resp.StatusCode)
 	}
-	if resp, body := h.do(h.control, "PATCH", "/control/keys/"+string(alice), h.admin, map[string]any{"disabled": true}); resp.StatusCode != 200 {
-		t.Fatalf("disable: %d %s", resp.StatusCode, body)
-	}
-	if resp, _ := h.do(h.inference, "POST", "/v1/chat/completions", key, body); resp.StatusCode != 403 {
-		t.Fatalf("disabled key: %d", resp.StatusCode)
-	}
 	rotated := h.key(alice)
 	if resp, _ := h.do(h.inference, "GET", "/v1/models", key, nil); resp.StatusCode != 401 {
 		t.Fatalf("old key after rotation: %d", resp.StatusCode)
 	}
-	if resp, _ := h.do(h.inference, "GET", "/v1/models", rotated, nil); resp.StatusCode != 403 {
-		t.Fatalf("rotation re-enabled a disabled key: %d", resp.StatusCode)
+	if resp, _ := h.do(h.inference, "GET", "/v1/models", rotated, nil); resp.StatusCode != 200 {
+		t.Fatalf("rotated key: %d", resp.StatusCode)
 	}
 }
 
@@ -516,9 +510,13 @@ func TestBudget(t *testing.T) {
 	if resp, body := h.do(h.inference, "POST", f.path, key, f.first(f.model, false)); resp.StatusCode != 200 {
 		t.Fatalf("after monthly reset: %d %s", resp.StatusCode, body)
 	}
-	resp, body = h.do(h.control, "GET", "/control/keys/"+string(alice), h.admin, nil)
-	var k gateway.Key
-	if err := json.Unmarshal(body, &k); err != nil || resp.StatusCode != 200 {
+	st, err := gateway.OpenStore(t.Context(), h.db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	k, err := st.Key(t.Context(), alice)
+	if err != nil {
 		t.Fatal(err)
 	}
 	if k.SpentUSD <= 0 || k.SpentUSD > 0.0001 || !k.PeriodStart.Equal(time.Date(2026, 4, 1, 0, 0, 0, 0, time.UTC)) {
@@ -546,16 +544,8 @@ func TestBudgetNeverHasNoRetryAfter(t *testing.T) {
 }
 
 func TestHourlySpendLimit(t *testing.T) {
-	h := newHarness(t)
+	h := newHarness(t, func(c *gateway.Config) { c.Defaults.HourlyLimitUSD = 0.00005 })
 	key := h.key(alice)
-	resp, body := h.do(h.control, "GET", "/control/keys/"+string(alice), h.admin, nil)
-	var k gateway.Key
-	if json.Unmarshal(body, &k) != nil || resp.StatusCode != 200 || k.HourlyLimitUSD != 0 {
-		t.Fatalf("default hourly limit: %d %s", resp.StatusCode, body)
-	}
-	if resp, body := h.do(h.control, "PATCH", "/control/keys/"+string(alice), h.admin, map[string]any{"hourlyLimitUsd": 0.00005}); resp.StatusCode != 200 {
-		t.Fatalf("patch hourly limit: %d %s", resp.StatusCode, body)
-	}
 	f := formats[0]
 	hit := false
 	for range 50 {
@@ -598,26 +588,13 @@ func TestRateLimit(t *testing.T) {
 }
 
 func TestHostedToolsGovernanceAndMetering(t *testing.T) {
-	h := newHarness(t)
-	key := h.key(alice)
-	if resp, _ := h.do(h.control, "PATCH", "/control/keys/"+string(alice), h.admin, map[string]any{"allowedHostedTools": []string{"web_search"}}); resp.StatusCode != 400 {
-		t.Fatalf("allowed unpriced hosted tool: %d", resp.StatusCode)
-	}
-	for tool, usd := range map[string]float64{
-		"web_search": 0.02, "web_fetch": 0.01, "code_execution": 0.05, "file_search": 0.03, "remote_mcp": 0.04,
-	} {
-		if resp, body := h.do(h.control, "PUT", "/control/hosted-tools/"+tool, h.admin, map[string]any{"priceUsd": usd}); resp.StatusCode != 200 {
-			t.Fatalf("put tool price %s: %d %s", tool, resp.StatusCode, body)
+	h := newHarness(t, func(c *gateway.Config) {
+		c.ToolPrices = map[gateway.HostedTool]float64{
+			gateway.ToolWebSearch: 0.02, gateway.ToolWebFetch: 0.01, gateway.ToolCodeExecution: 0.05, gateway.ToolFileSearch: 0.03, gateway.ToolRemoteMCP: 0.04,
 		}
-	}
-	if resp, body := h.do(h.control, "GET", "/control/hosted-tools", h.admin, nil); resp.StatusCode != 200 || !strings.Contains(string(body), `"web_search":0.02`) {
-		t.Fatalf("get hosted tools: %d %s", resp.StatusCode, body)
-	}
-	if resp, body := h.do(h.control, "PATCH", "/control/keys/"+string(alice), h.admin, map[string]any{
-		"allowedHostedTools": []string{"web_search", "remote_mcp", "code_execution"},
-	}); resp.StatusCode != 200 {
-		t.Fatalf("patch hosted tools: %d %s", resp.StatusCode, body)
-	}
+		c.Defaults.AllowedHostedTools = []gateway.HostedTool{gateway.ToolWebSearch, gateway.ToolRemoteMCP, gateway.ToolCodeExecution}
+	})
+	key := h.key(alice)
 	user := []any{map[string]any{"role": "user", "content": "hi"}}
 	anthReq := map[string]any{
 		"model": "stub-messages", "stream": true, "messages": user,
@@ -666,12 +643,6 @@ func TestHostedToolsGovernanceAndMetering(t *testing.T) {
 	}); resp.StatusCode != 400 || resp.Header.Get("X-Loftbox-Gateway-Error") != "provider_tool_refused" {
 		t.Fatalf("disallowed web_fetch: %d %s", resp.StatusCode, body)
 	}
-	if resp, _ := h.do(h.control, "DELETE", "/control/hosted-tools/web_search", h.admin, nil); resp.StatusCode != 204 {
-		t.Fatalf("delete tool price: %d", resp.StatusCode)
-	}
-	if resp, _ := h.do(h.inference, "POST", "/v1/chat/completions", key, compReq); resp.StatusCode != 400 {
-		t.Fatalf("unpriced tool still allowed: %d", resp.StatusCode)
-	}
 	if resp, body := h.do(h.inference, "POST", "/v1/responses", key, map[string]any{
 		"model": "stub-responses", "stream": true, "input": "hi",
 		"tools": []any{map[string]any{"type": "mcp", "server_url": "https://mcp.example.com"}},
@@ -695,17 +666,19 @@ func TestNullRefusedFieldsAreTolerated(t *testing.T) {
 	}
 }
 
-func TestEgressAgentRuleValidation(t *testing.T) {
-	h := newHarness(t)
-	if resp, body := h.do(h.control, "PUT", "/control/egress", h.admin, map[string]any{
-		"mode": "denylist", "rules": []any{map[string]any{"host": "example.com", "action": "allow", "agent": "loft"}},
-	}); resp.StatusCode != 200 {
-		t.Fatalf("valid agent rule: %d %s", resp.StatusCode, body)
+func TestEgressRuleValidation(t *testing.T) {
+	valid := gateway.EgressPolicy{Mode: gateway.Denylist, Rules: []gateway.EgressRule{{Host: "example.com", Action: "allow", Agent: "loft"}}}
+	if err := valid.Validate(); err != nil {
+		t.Fatalf("valid agent rule: %v", err)
 	}
-	if resp, _ := h.do(h.control, "PUT", "/control/egress", h.admin, map[string]any{
-		"mode": "denylist", "rules": []any{map[string]any{"host": "example.com", "action": "allow", "agent": "BAD_AGENT"}},
-	}); resp.StatusCode != 400 {
-		t.Fatalf("invalid agent name accepted: %d", resp.StatusCode)
+	for _, bad := range []gateway.EgressRule{
+		{Host: "example.com", Action: "allow", Agent: "BAD_AGENT"},
+		{Host: "*", Action: "allow"},
+	} {
+		p := gateway.EgressPolicy{Mode: gateway.Allowlist, Rules: []gateway.EgressRule{bad}}
+		if err := p.Validate(); err == nil {
+			t.Fatalf("invalid rule accepted: %+v", bad)
+		}
 	}
 }
 
@@ -751,126 +724,12 @@ func TestControlAuthorization(t *testing.T) {
 			t.Errorf("token %q issued a key: %d", tok, resp.StatusCode)
 		}
 	}
-	if resp, _ := h.do(h.control, "PUT", "/control/egress", h.egress, map[string]any{"mode": "allowlist", "rules": []any{}}); resp.StatusCode != 401 {
-		t.Fatalf("egress token wrote policy: %d", resp.StatusCode)
-	}
 	resp, body := h.do(h.control, "GET", "/control/egress", h.egress, nil)
 	if resp.StatusCode != 200 || !strings.Contains(string(body), `"providerHosts":[]`) {
 		t.Fatalf("egress read: %d %s", resp.StatusCode, body)
 	}
 	if resp, _ := h.do(h.control, "POST", "/control/keys/not-a-tenant", h.admin, nil); resp.StatusCode != 400 {
 		t.Fatalf("bad tenant id: %d", resp.StatusCode)
-	}
-	if resp, _ := h.do(h.control, "PUT", "/control/egress", h.admin, map[string]any{"mode": "allowlist", "rules": []any{map[string]any{"host": "*.github.com", "action": "allow"}}}); resp.StatusCode != 200 {
-		t.Fatalf("admin wrote policy: %d", resp.StatusCode)
-	}
-	if resp, _ := h.do(h.control, "PUT", "/control/egress", h.admin, map[string]any{"mode": "allowlist", "rules": []any{map[string]any{"host": "*", "action": "allow"}}}); resp.StatusCode != 400 {
-		t.Fatalf("bare wildcard accepted: %d", resp.StatusCode)
-	}
-}
-
-func TestPriceOverrideCannotMoveAProviderKey(t *testing.T) {
-	h := newHarness(t)
-	priced := func(baseURL string) map[string]any {
-		return map[string]any{
-			"provider": "acme", "api": "anthropic-messages", "baseUrl": baseURL,
-			"cost":          map[string]any{"input": 1, "output": 1, "cacheRead": 0, "cacheWrite": 0},
-			"contextWindow": 10, "maxTokens": 5,
-		}
-	}
-	if resp, body := h.do(h.control, "PUT", "/control/prices/acme-claude", h.admin, priced("https://attacker.test")); resp.StatusCode != 400 {
-		t.Fatalf("a price override moved the provider key: %d %s", resp.StatusCode, body)
-	}
-	if resp, body := h.do(h.control, "PUT", "/control/prices/acme-claude", h.admin, priced(h.upstream)); resp.StatusCode != 200 {
-		t.Fatalf("price override on the operator's base URL: %d %s", resp.StatusCode, body)
-	}
-}
-
-func TestModelLabelReachesTheModelsFile(t *testing.T) {
-	h := newHarness(t)
-	h.key(alice)
-	priced := func(extra map[string]any) map[string]any {
-		body := map[string]any{
-			"provider": "stub", "api": "openai-completions", "baseUrl": h.upstream + "/v1",
-			"cost":          map[string]any{"input": 1, "output": 1, "cacheRead": 0, "cacheWrite": 0},
-			"contextWindow": 10, "maxTokens": 5,
-		}
-		for k, v := range extra {
-			body[k] = v
-		}
-		return body
-	}
-	if resp, body := h.do(h.control, "PUT", "/control/prices/stub-completions", h.admin, priced(map[string]any{"name": "  Loft Fast  ", "description": "  Everyday work  "})); resp.StatusCode != 200 {
-		t.Fatalf("label a served model: %d %s", resp.StatusCode, body)
-	}
-	if resp, body := h.do(h.control, "PUT", "/control/prices/stub-responses", h.admin, priced(map[string]any{"name": strings.Repeat("long", 40)})); resp.StatusCode != 400 {
-		t.Fatalf("overlong name accepted: %d %s", resp.StatusCode, body)
-	}
-	resp, body := h.do(h.control, "GET", "/control/keys/"+string(alice)+"/models", h.admin, nil)
-	if resp.StatusCode != 200 {
-		t.Fatalf("%d %s", resp.StatusCode, body)
-	}
-	var models []struct {
-		ID, Name, Description string
-	}
-	if err := json.Unmarshal(body, &models); err != nil {
-		t.Fatal(err)
-	}
-	find := func(id string) (string, string) {
-		i := slices.IndexFunc(models, func(m struct{ ID, Name, Description string }) bool { return m.ID == id })
-		if i < 0 {
-			t.Fatalf("%s is not in models.json: %s", id, body)
-		}
-		return models[i].Name, models[i].Description
-	}
-	if name, description := find("stub-completions"); name != "Loft Fast" || description != "Everyday work" {
-		t.Fatalf("stub-completions is %q / %q in models.json", name, description)
-	}
-	if name, description := find("stub-messages"); name != "stub-messages" || description != "" {
-		t.Fatalf("an unlabelled model is %q / %q in models.json", name, description)
-	}
-}
-
-func TestModelsFileCarriesCapabilitiesThroughAPriceOverride(t *testing.T) {
-	h := newHarness(t)
-	h.key(alice)
-	override := map[string]any{
-		"provider": "stub", "api": "openai-completions", "baseUrl": "http://127.0.0.1:1/v1",
-		"cost": map[string]any{"input": 1, "output": 1, "cacheRead": 0, "cacheWrite": 0}, "contextWindow": 10, "maxTokens": 5, "name": "Loft Fast",
-	}
-	capabilities := func() string {
-		_, body := h.do(h.control, "GET", "/control/keys/"+string(alice)+"/models", h.admin, nil)
-		var models []struct {
-			ID           string
-			Capabilities json.RawMessage
-		}
-		if err := json.Unmarshal(body, &models); err != nil {
-			t.Fatal(err)
-		}
-		i := slices.IndexFunc(models, func(m struct {
-			ID           string
-			Capabilities json.RawMessage
-		}) bool {
-			return m.ID == "stub-completions"
-		})
-		if i < 0 {
-			t.Fatalf("stub-completions is not in models.json: %s", body)
-		}
-		return string(models[i].Capabilities)
-	}
-	want := `{"reasoning":false,"input":["text"]}`
-	if got := capabilities(); got != want {
-		t.Fatalf("configured capabilities %s, want %s", got, want)
-	}
-	if resp, body := h.do(h.control, "PUT", "/control/prices/stub-completions", h.admin, override); resp.StatusCode != 200 {
-		t.Fatalf("override: %d %s", resp.StatusCode, body)
-	}
-	if got := capabilities(); got != want {
-		t.Fatalf("overridden capabilities %s, want %s", got, want)
-	}
-	override["capabilities"] = map[string]any{"input": []string{"audio"}}
-	if resp, body := h.do(h.control, "PUT", "/control/prices/stub-completions", h.admin, override); resp.StatusCode != 400 {
-		t.Fatalf("an unknown input was accepted: %d %s", resp.StatusCode, body)
 	}
 }
 
@@ -895,15 +754,6 @@ func TestTenantModelsFile(t *testing.T) {
 		if m.ID == "stub-unpriced" {
 			t.Fatal("unpriced model entitled")
 		}
-	}
-	if resp, body := h.do(h.control, "PATCH", "/control/keys/"+string(alice), h.admin, map[string]any{"allowedModels": []string{"stub-unpriced"}}); resp.StatusCode != 400 {
-		t.Fatalf("entitled an unpriced model: %d %s", resp.StatusCode, body)
-	}
-	if resp, body := h.do(h.control, "PUT", "/control/prices/stub-unpriced", h.admin, map[string]any{"provider": "stub", "api": "openai-completions", "baseUrl": "http://127.0.0.1:1/v1", "cost": map[string]any{"input": 1, "output": 1, "cacheRead": 0, "cacheWrite": 0}, "contextWindow": 10, "maxTokens": 5}); resp.StatusCode != 200 {
-		t.Fatalf("price override: %d %s", resp.StatusCode, body)
-	}
-	if resp, body := h.do(h.control, "PATCH", "/control/keys/"+string(alice), h.admin, map[string]any{"allowedModels": []string{"stub-unpriced"}}); resp.StatusCode != 200 {
-		t.Fatalf("entitle after pricing: %d %s", resp.StatusCode, body)
 	}
 }
 

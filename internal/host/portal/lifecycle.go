@@ -3,7 +3,6 @@ package portal
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"log/slog"
 	"net/http"
@@ -38,7 +37,6 @@ type vm struct {
 	key        secret.Value
 	reason     string
 	stopping   bool
-	backupMu   sync.Mutex
 }
 
 type VMView struct {
@@ -102,7 +100,6 @@ type manager struct {
 	units           Units
 	imager          Imager
 	prober          StatusProber
-	sessionControl  SessionControl
 	gateway         *gatewayClient
 	store           *store
 	clock           clock.Clock
@@ -165,10 +162,8 @@ func (m *manager) touch(id tenant.ID) {
 	}
 }
 
-func (m *manager) record(ctx context.Context, id tenant.ID, kind, detail string) {
-	if err := m.store.event(ctx, Event{TS: m.clock.Now(), Tenant: id, Kind: kind, Detail: detail}); err != nil {
-		m.log.Error("record event", "err", err)
-	}
+func (m *manager) record(_ context.Context, id tenant.ID, kind, detail string) {
+	m.log.Info("vm "+kind, "tenant", id, "detail", detail)
 }
 
 func (m *manager) rebuild(ctx context.Context) error {
@@ -286,9 +281,6 @@ func (m *manager) dispatchLocked(ctx context.Context) {
 			continue
 		}
 		t, err := m.store.tenant(ctx, id)
-		if err == nil && t.Suspended {
-			err = errors.New("tenant is suspended")
-		}
 		if err == nil {
 			err = m.bindLocked(ctx, t, s, v)
 		}
@@ -299,43 +291,18 @@ func (m *manager) dispatchLocked(ctx context.Context) {
 	}
 }
 
-func (m *manager) resolveAgents(ctx context.Context, id tenant.ID) (string, []resolvedAgent, error) {
-	policies, err := m.store.agentPolicies(ctx)
-	if err != nil {
-		return "", nil, err
-	}
-	overrides, err := m.store.agentOverridesForTenant(ctx, id)
-	if err != nil {
-		return "", nil, err
-	}
+func (m *manager) resolveAgents(id tenant.ID) (string, []resolvedAgent) {
 	names := make([]string, 0, len(m.agents))
 	for name := range m.agents {
 		names = append(names, name)
 	}
 	slices.Sort(names)
-	var out []resolvedAgent
-	hasDefault := false
+	out := make([]resolvedAgent, 0, len(names))
 	for _, name := range names {
 		cfg := m.agents[name]
-		policy, ok := policies[name]
-		if !ok {
-			policy = cfg.Policy
-		}
-		enabled := policy.Tenants.Allows(id)
-		signIn := policy.SignIn
-		if o, ok := overrides[name]; ok {
-			if o.Enabled != nil {
-				enabled = *o.Enabled
-			}
-			if o.SignIn != "" {
-				signIn = o.SignIn
-			}
-		}
-		if !enabled {
-			continue
-		}
-		if name == m.defaultAgent {
-			hasDefault = true
+		signIn := cfg.SignIn
+		if signIn == "" {
+			signIn = SignInGateway
 		}
 		out = append(out, resolvedAgent{
 			Name:        name,
@@ -345,13 +312,11 @@ func (m *manager) resolveAgents(ctx context.Context, id tenant.ID) (string, []re
 			Token:       m.egressIdentity.HMAC(string(id), name),
 		})
 	}
-	def := ""
-	if hasDefault {
-		def = m.defaultAgent
-	} else if len(out) > 0 {
+	def := m.defaultAgent
+	if _, ok := m.agents[def]; !ok && len(out) > 0 {
 		def = out[0].Name
 	}
-	return def, out, nil
+	return def, out
 }
 
 func (m *manager) bindLocked(ctx context.Context, t Tenant, s addr.Slot, v *vm) error {
@@ -376,10 +341,7 @@ func (m *manager) bindLocked(ctx context.Context, t Tenant, s addr.Slot, v *vm) 
 	if err != nil {
 		return err
 	}
-	defaultAgent, agents, err := m.resolveAgents(ctx, t.ID)
-	if err != nil {
-		return err
-	}
+	defaultAgent, agents := m.resolveAgents(t.ID)
 	terminalToken := m.egressIdentity.HMAC(string(t.ID), "terminal")
 	loftdKey, err := secret.Generate(32)
 	if err != nil {
@@ -537,20 +499,6 @@ func (m *manager) sweep(ctx context.Context) {
 		m.mu.Unlock()
 		if err != nil || st.Busy || st.Desktop.Control || !idle {
 			continue
-		}
-		if m.sessionControl != nil {
-			m.backupBeforeIdleStop(ctx, c.id, c.vm)
-			st, err = m.prober.Status(ctx, c.s, c.id, c.key)
-			m.mu.Lock()
-			last = max(st.LastInput, st.Desktop.LastInput)
-			if err == nil && last > c.vm.lastAction.Unix() {
-				c.vm.lastAction = time.Unix(last, 0)
-			}
-			idle = m.vms[c.id] == c.vm && !c.vm.stopping && m.clock.Now().Sub(c.vm.lastAction) >= m.idleTimeout
-			m.mu.Unlock()
-			if err != nil || st.Busy || st.Desktop.Control || !idle {
-				continue
-			}
 		}
 		if err := m.stop(ctx, c.id, "idle"); err != nil {
 			m.log.Error("idle stop", "tenant", c.id, "err", err)

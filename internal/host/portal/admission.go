@@ -79,49 +79,31 @@ func intersects(a, b []string) bool {
 	return slices.ContainsFunc(a, func(s string) bool { return slices.Contains(b, s) })
 }
 
-func (p ProviderConfig) admit(id identity) (Role, error) {
+func (p ProviderConfig) admit(id identity) error {
 	email, emailOK := id.verifiedEmail()
 	admitted := false
 	switch p.Preset {
 	case Microsoft:
 		if id.Directory != p.Directory {
-			return "", fmt.Errorf("%w: token tid %q is not directory %q", errNotAdmitted, id.Directory, p.Directory)
+			return fmt.Errorf("%w: token tid %q is not directory %q", errNotAdmitted, id.Directory, p.Directory)
 		}
 		admitted = intersects(p.AllowGroups, append(slices.Clone(id.Groups), id.Roles...))
 	case Google:
 		if emailOK && containsFold(p.DenyEmails, email) {
-			return "", fmt.Errorf("%w: %s is denied", errNotAdmitted, email)
+			return fmt.Errorf("%w: %s is denied", errNotAdmitted, email)
 		}
 		admitted = emailOK && containsFold(p.AllowEmails, email) ||
 			id.HostedDomain != "" && containsFold(p.AllowDomains, id.HostedDomain)
 	default:
 		if emailOK && containsFold(p.DenyEmails, email) {
-			return "", fmt.Errorf("%w: %s is denied", errNotAdmitted, email)
+			return fmt.Errorf("%w: %s is denied", errNotAdmitted, email)
 		}
 		_, domain, _ := strings.Cut(email, "@")
 		admitted = emailOK && (containsFold(p.AllowEmails, email) || containsFold(p.AllowDomains, domain)) ||
 			intersects(p.AllowGroups, id.Groups)
 	}
 	if !admitted {
-		return "", fmt.Errorf("%w: no allow rule matched", errNotAdmitted)
+		return fmt.Errorf("%w: no allow rule matched", errNotAdmitted)
 	}
-	if p.isAdmin(id) {
-		return RoleAdmin, nil
-	}
-	return RoleUser, nil
-}
-
-func (p ProviderConfig) isAdmin(id identity) bool {
-	email, emailOK := id.verifiedEmail()
-	switch p.Preset {
-	case Microsoft:
-		role := p.AdminRole
-		if role == "" {
-			role = "loftbox.admin"
-		}
-		return slices.Contains(id.Roles, role)
-	case Generic:
-		return intersects(p.AdminGroups, id.Groups)
-	}
-	return emailOK && containsFold(p.Admins, email)
+	return nil
 }

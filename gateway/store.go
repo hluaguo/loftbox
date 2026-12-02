@@ -30,14 +30,6 @@ CREATE TABLE IF NOT EXISTS keys (
 	disabled INTEGER NOT NULL DEFAULT 0,
 	created INTEGER NOT NULL
 );
-CREATE TABLE IF NOT EXISTS prices (
-	model TEXT PRIMARY KEY,
-	body TEXT NOT NULL
-);
-CREATE TABLE IF NOT EXISTS settings (
-	name TEXT PRIMARY KEY,
-	value TEXT NOT NULL
-);
 CREATE TABLE IF NOT EXISTS requests (
 	id TEXT PRIMARY KEY,
 	ts INTEGER NOT NULL,
@@ -233,44 +225,12 @@ func (s *Store) PutKey(ctx context.Context, k Key, hash string, now time.Time) e
 	_, err = s.db.ExecContext(ctx, `
 		INSERT INTO keys (tenant, hash, allowed_models, allowed_hosted_tools, budget_usd, hourly_limit_usd, spent_usd, period_start, rpm, disabled, created)
 		VALUES (?, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?)
-		ON CONFLICT (tenant) DO UPDATE SET hash = excluded.hash`,
+		ON CONFLICT (tenant) DO UPDATE SET hash = excluded.hash, allowed_models = excluded.allowed_models,
+			allowed_hosted_tools = excluded.allowed_hosted_tools, budget_usd = excluded.budget_usd,
+			hourly_limit_usd = excluded.hourly_limit_usd, rpm = excluded.rpm`,
 		k.Tenant, hash, string(models), string(tools), k.BudgetUSD, k.HourlyLimitUSD, k.PeriodStart.Unix(), k.RPM, k.Disabled, now.Unix())
 	if err != nil {
 		return fmt.Errorf("put key %s: %w", k.Tenant, err)
-	}
-	return nil
-}
-
-func (s *Store) UpdateKey(ctx context.Context, k Key, resetSpend bool) error {
-	models, err := json.Marshal(k.AllowedModels)
-	if err != nil {
-		return fmt.Errorf("encode models: %w", err)
-	}
-	hosted := k.AllowedHostedTools
-	if hosted == nil {
-		hosted = []HostedTool{}
-	}
-	tools, err := json.Marshal(hosted)
-	if err != nil {
-		return fmt.Errorf("encode hosted tools: %w", err)
-	}
-	res, err := s.db.ExecContext(ctx, `UPDATE keys SET allowed_models = ?, allowed_hosted_tools = ?, budget_usd = ?, hourly_limit_usd = ?,
-		spent_usd = CASE WHEN ? THEN 0 ELSE spent_usd END,
-		period_start = CASE WHEN ? THEN MAX(period_start, ?) ELSE period_start END,
-		rpm = ?, disabled = ? WHERE tenant = ?`,
-		string(models), string(tools), k.BudgetUSD, k.HourlyLimitUSD, resetSpend, resetSpend, k.PeriodStart.Unix(), k.RPM, k.Disabled, k.Tenant)
-	if err != nil {
-		return fmt.Errorf("update key %s: %w", k.Tenant, err)
-	}
-	if n, _ := res.RowsAffected(); n == 0 {
-		return ErrNotFound
-	}
-	return nil
-}
-
-func (s *Store) DeleteKey(ctx context.Context, id tenant.ID) error {
-	if _, err := s.db.ExecContext(ctx, `DELETE FROM keys WHERE tenant = ?`, id); err != nil {
-		return fmt.Errorf("delete key %s: %w", id, err)
 	}
 	return nil
 }
@@ -360,138 +320,4 @@ func (s *Store) Requests(ctx context.Context, id tenant.ID, since time.Time, lim
 		out = append(out, r)
 	}
 	return out, rows.Err()
-}
-
-func (s *Store) Setting(ctx context.Context, name string, v any) (bool, error) {
-	var raw string
-	err := s.db.QueryRowContext(ctx, `SELECT value FROM settings WHERE name = ?`, name).Scan(&raw)
-	if errors.Is(err, sql.ErrNoRows) {
-		return false, nil
-	}
-	if err != nil {
-		return false, fmt.Errorf("setting %s: %w", name, err)
-	}
-	if err := json.Unmarshal([]byte(raw), v); err != nil {
-		return false, fmt.Errorf("setting %s: %w", name, err)
-	}
-	return true, nil
-}
-
-func (s *Store) PutSetting(ctx context.Context, name string, v any, onlyIfMissing bool) error {
-	raw, err := json.Marshal(v)
-	if err != nil {
-		return fmt.Errorf("encode setting %s: %w", name, err)
-	}
-	stmt := `INSERT INTO settings (name, value) VALUES (?, ?) ON CONFLICT (name) DO UPDATE SET value = excluded.value`
-	if onlyIfMissing {
-		stmt = `INSERT INTO settings (name, value) VALUES (?, ?) ON CONFLICT (name) DO NOTHING`
-	}
-	if _, err := s.db.ExecContext(ctx, stmt, name, string(raw)); err != nil {
-		return fmt.Errorf("put setting %s: %w", name, err)
-	}
-	return nil
-}
-
-func (s *Store) PriceOverrides(ctx context.Context) ([]Model, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT body FROM prices ORDER BY model`)
-	if err != nil {
-		return nil, fmt.Errorf("list prices: %w", err)
-	}
-	defer rows.Close()
-	var out []Model
-	for rows.Next() {
-		var raw string
-		if err := rows.Scan(&raw); err != nil {
-			return nil, fmt.Errorf("scan price: %w", err)
-		}
-		var m Model
-		if err := json.Unmarshal([]byte(raw), &m); err != nil {
-			return nil, fmt.Errorf("decode price: %w", err)
-		}
-		out = append(out, m)
-	}
-	return out, rows.Err()
-}
-
-func (s *Store) PutPrice(ctx context.Context, m Model) error {
-	raw, err := json.Marshal(m)
-	if err != nil {
-		return fmt.Errorf("encode price: %w", err)
-	}
-	if _, err := s.db.ExecContext(ctx, `INSERT INTO prices (model, body) VALUES (?, ?) ON CONFLICT (model) DO UPDATE SET body = excluded.body`, m.ID, string(raw)); err != nil {
-		return fmt.Errorf("put price %s: %w", m.ID, err)
-	}
-	return nil
-}
-
-func (s *Store) DeletePrice(ctx context.Context, model string, retire bool) error {
-	tx, err := s.db.BeginTx(ctx, nil)
-	if err != nil {
-		return fmt.Errorf("begin price removal: %w", err)
-	}
-	defer tx.Rollback()
-	if _, err := tx.ExecContext(ctx, `DELETE FROM prices WHERE model = ?`, model); err != nil {
-		return fmt.Errorf("delete price %s: %w", model, err)
-	}
-	if retire {
-		if _, err := tx.ExecContext(ctx, `UPDATE keys SET allowed_models = (SELECT json_group_array(value) FROM json_each(allowed_models) WHERE value <> ?) WHERE ? IN (SELECT value FROM json_each(allowed_models))`, model, model); err != nil {
-			return fmt.Errorf("retire model %s: %w", model, err)
-		}
-		if err := updateDefaults(ctx, tx, func(d *Defaults) {
-			d.Models = slices.DeleteFunc(d.Models, func(id string) bool { return id == model })
-		}); err != nil {
-			return err
-		}
-	}
-	if err := tx.Commit(); err != nil {
-		return fmt.Errorf("commit price removal: %w", err)
-	}
-	return nil
-}
-
-func (s *Store) DeleteHostedToolPrice(ctx context.Context, tool HostedTool, prices map[HostedTool]float64) error {
-	tx, err := s.db.BeginTx(ctx, nil)
-	if err != nil {
-		return fmt.Errorf("begin hosted tool price removal: %w", err)
-	}
-	defer tx.Rollback()
-	if err := writeSetting(ctx, tx, settingToolPrices, prices); err != nil {
-		return err
-	}
-	if _, err := tx.ExecContext(ctx, `UPDATE keys SET allowed_hosted_tools = (SELECT json_group_array(value) FROM json_each(allowed_hosted_tools) WHERE value <> ?) WHERE ? IN (SELECT value FROM json_each(allowed_hosted_tools))`, tool, tool); err != nil {
-		return fmt.Errorf("retire hosted tool %s: %w", tool, err)
-	}
-	if err := updateDefaults(ctx, tx, func(d *Defaults) {
-		d.AllowedHostedTools = slices.DeleteFunc(d.AllowedHostedTools, func(t HostedTool) bool { return t == tool })
-	}); err != nil {
-		return err
-	}
-	if err := tx.Commit(); err != nil {
-		return fmt.Errorf("commit hosted tool price removal: %w", err)
-	}
-	return nil
-}
-
-func updateDefaults(ctx context.Context, tx *sql.Tx, change func(*Defaults)) error {
-	var raw string
-	if err := tx.QueryRowContext(ctx, `SELECT value FROM settings WHERE name = ?`, settingDefaults).Scan(&raw); err != nil {
-		return fmt.Errorf("read defaults: %w", err)
-	}
-	var d Defaults
-	if err := json.Unmarshal([]byte(raw), &d); err != nil {
-		return fmt.Errorf("decode defaults: %w", err)
-	}
-	change(&d)
-	return writeSetting(ctx, tx, settingDefaults, d)
-}
-
-func writeSetting(ctx context.Context, tx *sql.Tx, name string, value any) error {
-	raw, err := json.Marshal(value)
-	if err != nil {
-		return fmt.Errorf("encode setting %s: %w", name, err)
-	}
-	if _, err := tx.ExecContext(ctx, `INSERT INTO settings (name, value) VALUES (?, ?) ON CONFLICT (name) DO UPDATE SET value = excluded.value`, name, string(raw)); err != nil {
-		return fmt.Errorf("write setting %s: %w", name, err)
-	}
-	return nil
 }

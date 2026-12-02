@@ -5,16 +5,13 @@ import { App } from "../src/app.tsx"
 import { LoftdContext } from "../src/loftd-context.ts"
 import { createTestLoftd } from "./fixtures/test-loftd.ts"
 
-const admin: Account = {
+const ada: Account = {
   tenant: "t_aaaaaaaaaaaaaaaa",
-  email: "admin@corp.test",
-  name: "Ada Admin",
-  role: "admin",
+  email: "ada@corp.test",
+  name: "Ada Lovelace",
   portal: "http://portal.loft.test",
   slot: 0,
 }
-
-const user: Account = { ...admin, email: "bob@corp.test", name: "Bob", role: "user" }
 
 function statusWith(account?: Account): StatusApi {
   const base = createTestLoftd().status
@@ -34,24 +31,16 @@ async function renderSettings(account?: Account) {
   await screen.findByRole("heading", { name: "Settings" })
 }
 
-test("settings names the signed-in account and lets an admin open the admin pages", async () => {
-  await renderSettings(admin)
+test("settings names the signed-in account and offers sign out", async () => {
+  await renderSettings(ada)
   const section = await screen.findByRole("region", { name: "Account" })
-  expect(section.textContent).toContain("Ada Admin")
-  expect(section.textContent).toContain("admin@corp.test")
-  const open = screen.getByRole("link", { name: "Open admin" })
-  expect(open.getAttribute("href")).toBe("http://portal.loft.test/admin/")
-})
-
-test("a non-admin gets the account and sign out but no admin link", async () => {
-  await renderSettings(user)
-  await screen.findByRole("region", { name: "Account" })
-  expect(screen.queryByRole("link", { name: "Open admin" })).toBeNull()
+  expect(section.textContent).toContain("Ada Lovelace")
+  expect(section.textContent).toContain("ada@corp.test")
   expect(screen.getByRole("button", { name: "Sign out" }).closest("form")?.getAttribute("action")).toBe("/_loftbox/logout")
 })
 
 test("sign out is a post, because a link would be a sign-out any page could trigger", async () => {
-  await renderSettings(admin)
+  await renderSettings(ada)
   const form = screen.getByRole("button", { name: "Sign out" }).closest("form")
   expect(form?.getAttribute("method")).toBe("post")
 })

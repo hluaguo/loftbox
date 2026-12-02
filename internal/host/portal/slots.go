@@ -169,7 +169,6 @@ type identityFile struct {
 	Tenant tenant.ID `json:"tenant"`
 	Email  string    `json:"email"`
 	Name   string    `json:"name"`
-	Role   Role      `json:"role"`
 	Portal string    `json:"portal"`
 	Slot   int       `json:"slot"`
 }
@@ -274,7 +273,7 @@ func (l layout) writeConfig(t Tenant, s addr.Slot, portalURL string, gatewayKey,
 	if err := os.MkdirAll(l.slotDir(s), 0o750); err != nil {
 		return fmt.Errorf("slot dir: %w", err)
 	}
-	ident, err := json.Marshal(identityFile{Tenant: t.ID, Email: t.Email, Name: t.Name, Role: t.Role, Portal: portalURL, Slot: int(s)})
+	ident, err := json.Marshal(identityFile{Tenant: t.ID, Email: t.Email, Name: t.Name, Portal: portalURL, Slot: int(s)})
 	if err != nil {
 		return fmt.Errorf("encode identity: %w", err)
 	}

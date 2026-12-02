@@ -10,10 +10,12 @@ import (
 )
 
 const (
-	devAdminURL      = devPortalURL + "/admin/"
+	devPortalURL     = "http://portal.loftbox.localhost:8080"
+	devWSURL         = "http://ws.loftbox.localhost:8080"
+	devPassword      = "loftbox"
 	devPortalHost    = "portal.loftbox.localhost"
 	devWorkspaceHost = "ws.loftbox.localhost"
-	devSignInUsers   = "admin, alice, bob, carol @loftbox.test (password " + devPassword + ")"
+	devSignInUsers   = "alice, bob, carol @loftbox.test (password " + devPassword + ")"
 	devResolveWithin = 2 * time.Second
 )
 
@@ -31,7 +33,6 @@ func devHeader(pid int) []string {
 	return []string{
 		fmt.Sprintf("dev VM: running (pid %d)", pid),
 		"portal:    " + devPortalURL,
-		"admin:     " + devAdminURL,
 		"workspace: " + devWSURL,
 	}
 }

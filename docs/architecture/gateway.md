@@ -17,7 +17,7 @@
 | `gateway/store.go` | SQLite `gateway.db`: keys, requests, pricing overrides, hosted tools, egress policy |
 | `gateway/control.go` | the control API and its two roles |
 | `gateway/settings.go` | defaults: budget, reset period, RPM |
-| `gateway/stub/` | shared dev upstream encoders for all three formats, text-only and scripted DeepSeek fixtures |
+| `gateway/stub/` | shared dev upstream encoders for all three formats and a scripted DeepSeek fixture |
 
 ## Request path
 
@@ -38,7 +38,7 @@ Usage always comes from the provider's own report: the final chunk on `/v1/chat/
 
 ## Control API
 
-`gateway-admin.token` grants full control; `egress-policy.token` can read `/control/egress` only. Endpoints cover egress policy, keys, the catalog, prices, hosted tools, defaults and the request log. A price override may set a model's cost and add a model for a keyless provider, but not move a provider that holds an operator key to another base URL: `PUT /control/prices/{model}` refuses a `baseUrl` the operator did not configure for that provider (`providerConfigured` and `operatorBaseURLs` in `gateway/gateway.go`), because the next request would carry the operator's key there. The same override carries the model's optional display `name` and one-line `description`, trimmed on the way in and bounded to `MaxModelNameRunes` and `MaxModelDescriptionRunes` (`gateway/catalog.go`): `/control/models` and the price list return them, and `GET /control/keys/{tenant}/models` writes `name` for every entitled model (`label()`, the display name or the id) and `description` when one is set, so an unset name is the id rather than a missing field. The portal proxies `/api/admin/gateway/*` with a path and method allowlist (`internal/host/portal/admin.go`) and passes the body through unchanged, and escapes a model ID containing `/` so it still arrives as the single `{model}` segment the control API matches; the egress proxy polls `/control/egress`.
+`gateway-admin.token` is the portal's: it issues a tenant's key (`POST /control/keys/{tenant}`) and reads the tenant's `models.json` (`GET /control/keys/{tenant}/models`). `egress-policy.token` reads `/control/egress` only, which the egress proxy polls. There are no policy write endpoints: defaults, hosted-tool prices and egress rules come from the gateway's config file, and issuing a key applies the current defaults to it while keeping the spend recorded in the current period. Model names and descriptions come from the provider entries in the config (`name`, `description`), and `label()` falls back to the id.
 
 ## Traps
 
@@ -47,7 +47,5 @@ Usage always comes from the provider's own report: the final chunk on `/v1/chat/
 - The hourly limit's `Retry-After` is computed from the oldest charges inside the window, so it names the earliest moment the tenant drops under the limit.
 - Request and response bodies are never stored.
 - A model without a price cannot be entitled, and a hosted-tool type cannot be enabled without a price.
-- A price override is checked when the catalog is built, not only when it is written: a row with a negative rate, an unordered tier or no cost is logged, naming the model, and skipped, so the built-in price applies (or the model is not served when it had none) instead of one bad row billing at a bad rate or failing every request.
-- A price's tiers are checked on the way in: every rate is non-negative and each `inputTokensAbove` is above the one before it, so `Cost.USD` bills the tier the admin meant. `LoadPrices` and `PUT /control/prices/{model}` refuse a price that breaks either rule.
-- A model's display name is the admin's, not a property of the catalog: it lives in the same override row as the price, so a model with no override, or one written before names existed, is named by its id in `models.json` and in the agent's `model` config option.
-- `gateway/prices.json` must be regenerated (`loftdev gen prices`) when the pinned pi-ai version changes; `loftdev check` fails when the pin and the file disagree.
+- A price's tiers are checked on the way in: every rate is non-negative and each `inputTokensAbove` is above the one before it, so `Cost.USD` bills the tier the operator meant. `LoadPrices` and the config's provider models refuse a price that breaks either rule.
+- `gateway/prices.json` must be regenerated (`loftdev gen prices`) when the pinned pi-ai version changes; `loftdev gen prices -check` says when the pin and the file disagree.

@@ -19,14 +19,6 @@ type gatewayClient struct {
 	client *http.Client
 }
 
-type keyInfo struct {
-	Tenant        tenant.ID `json:"tenant"`
-	AllowedModels []string  `json:"allowedModels"`
-	BudgetUSD     float64   `json:"budgetUsd"`
-	SpentUSD      float64   `json:"spentUsd"`
-	Disabled      bool      `json:"disabled"`
-}
-
 func (g *gatewayClient) do(ctx context.Context, method, path string, body any) (*http.Response, error) {
 	var r io.Reader
 	if body != nil {
@@ -76,58 +68,4 @@ func (g *gatewayClient) models(ctx context.Context, id tenant.ID) ([]byte, error
 		return nil, fmt.Errorf("read models: %w", err)
 	}
 	return data, nil
-}
-
-func (g *gatewayClient) setDisabled(ctx context.Context, id tenant.ID, disabled bool) error {
-	resp, err := g.do(ctx, http.MethodPatch, "/control/keys/"+string(id), map[string]bool{"disabled": disabled})
-	if err != nil {
-		return err
-	}
-	return resp.Body.Close()
-}
-
-func (g *gatewayClient) deleteKey(ctx context.Context, id tenant.ID) error {
-	resp, err := g.do(ctx, http.MethodDelete, "/control/keys/"+string(id), nil)
-	if err != nil {
-		return err
-	}
-	return resp.Body.Close()
-}
-
-func (g *gatewayClient) keys(ctx context.Context) (map[tenant.ID]keyInfo, error) {
-	resp, err := g.do(ctx, http.MethodGet, "/control/keys", nil)
-	if err != nil {
-		return nil, err
-	}
-	defer resp.Body.Close()
-	var list []keyInfo
-	if err := json.NewDecoder(resp.Body).Decode(&list); err != nil {
-		return nil, fmt.Errorf("decode keys: %w", err)
-	}
-	out := make(map[tenant.ID]keyInfo, len(list))
-	for _, k := range list {
-		out[k.Tenant] = k
-	}
-	return out, nil
-}
-
-func (g *gatewayClient) proxy(w http.ResponseWriter, r *http.Request, path string) {
-	req, err := http.NewRequestWithContext(r.Context(), r.Method, g.base+path, http.MaxBytesReader(w, r.Body, 1<<20))
-	if err != nil {
-		http.Error(w, "bad request", http.StatusBadRequest)
-		return
-	}
-	req.URL.RawQuery = r.URL.RawQuery
-	req.Header.Set("Content-Type", r.Header.Get("Content-Type"))
-	g.token.SetHeader(req.Header, "Authorization", "Bearer ")
-	resp, err := g.client.Do(req)
-	if err != nil {
-		http.Error(w, "gateway unavailable", http.StatusBadGateway)
-		return
-	}
-	defer resp.Body.Close()
-	w.Header().Set("Content-Type", resp.Header.Get("Content-Type"))
-	w.Header().Set("Cache-Control", "no-store")
-	w.WriteHeader(resp.StatusCode)
-	_, _ = io.Copy(w, io.LimitReader(resp.Body, 16<<20))
 }

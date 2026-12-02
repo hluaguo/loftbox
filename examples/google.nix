@@ -6,13 +6,11 @@
     publicUrl = "https://loft.example.com";
     workspaceUrl = "https://ws.loft.example.com";
     tls.acme.email = "ops@example.com";
-    hostMemMiB = 65536;
 
     oidc.providers.google = {
       preset = "google";
       clientId = "1234.apps.googleusercontent.com";
       allowDomains = [ "example.com" ];
-      admins = [ "ops@example.com" ];
     };
 
     gateway = {

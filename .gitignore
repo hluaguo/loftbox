@@ -1,6 +1,5 @@
 /.lab/
 /.lab-ssh/
-/.dev.env
 /.pnpm-store/
 /result
 /result-*
@@ -10,3 +9,6 @@ web/*/dist/
 *.qcow2
 *.img
 /tools/
+.loftbox/
+/loftbox.yaml
+.env

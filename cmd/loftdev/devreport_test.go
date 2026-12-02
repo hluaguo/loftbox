@@ -13,9 +13,8 @@ func TestDevUpLinesDescribeEveryEndpoint(t *testing.T) {
 	for _, want := range []string{
 		"dev VM: running (pid 4242)",
 		devPortalURL,
-		devAdminURL,
 		devWSURL,
-		"sign in:   admin, alice, bob, carol @loftbox.test (password loftbox)",
+		"sign in:   alice, bob, carol @loftbox.test (password loftbox)",
 		"<name>.localhost:8080",
 		"loftdev ssh",
 	} {
@@ -34,7 +33,6 @@ func TestDevStatusLinesOrderAndContent(t *testing.T) {
 	wantOrder := []string{
 		"dev VM: running (pid 4242)",
 		devPortalURL,
-		devAdminURL,
 		devWSURL,
 		"  loftbox-portal: active",
 		"  loftbox-gateway: active",

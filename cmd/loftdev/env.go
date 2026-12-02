@@ -14,8 +14,6 @@ import (
 	"loftbox/internal/shared/reporoot"
 )
 
-const vetMemLimit = "2GiB"
-
 type env struct {
 	installed map[string]bool
 	root      string
@@ -60,33 +58,6 @@ func (e *env) total(name string, start time.Time) {
 	fmt.Fprintf(e.stdout, "== %s total: %s\n", name, time.Since(start).Round(time.Millisecond))
 }
 
-func (e *env) runVet(ctx context.Context, dir string, args ...string) error {
-	if batch := os.Getenv("LOFTDEV_VET_BATCH"); batch != "" {
-		args = append(args, "-batch", batch)
-	}
-	c := e.cmd(ctx, dir, "go", args...)
-	c.Env = memLimited(os.Environ())
-	if err := c.Run(); err != nil {
-		return fmt.Errorf("go %s: %w", strings.Join(args, " "), err)
-	}
-	return nil
-}
-
-func memLimited(environ []string) []string {
-	out := make([]string, 0, len(environ)+1)
-	for _, entry := range environ {
-		if strings.HasPrefix(entry, "GOMEMLIMIT=") {
-			continue
-		}
-		out = append(out, entry)
-	}
-	limit := os.Getenv("LOFTDEV_VET_MEMLIMIT")
-	if limit == "" {
-		limit = vetMemLimit
-	}
-	return append(out, "GOMEMLIMIT="+limit)
-}
-
 func (e *env) cmd(ctx context.Context, dir string, name string, args ...string) *exec.Cmd {
 	c := exec.CommandContext(ctx, name, args...)
 	c.Dir = dir
@@ -114,9 +85,7 @@ func (e *env) output(ctx context.Context, dir string, name string, args ...strin
 
 func (e *env) nixCommand(ctx context.Context, args ...string) *exec.Cmd {
 	full := append(append([]string{}, e.nix[1:]...), args...)
-	c := e.cmd(ctx, e.root, e.nix[0], full...)
-	c.Env = withoutDeepSeekKey(os.Environ())
-	return c
+	return e.cmd(ctx, e.root, e.nix[0], full...)
 }
 
 func (e *env) nixRun(ctx context.Context, args ...string) error {

@@ -21,12 +21,11 @@ var webApps = []webApp{
 	{name: "workspace", host: "ws.loftbox.localhost", dir: "web/workspace", path: "/"},
 	{name: "desktop", host: "ws.loftbox.localhost", dir: "web/desktop", path: "/desktop/"},
 	{name: "portal", host: "portal.loftbox.localhost", dir: "web/portal", path: "/"},
-	{name: "admin", host: "portal.loftbox.localhost", dir: "web/admin", path: "/admin/"},
 }
 
 func webAppFor(args []string) (webApp, error) {
 	if len(args) != 1 {
-		return webApp{}, errors.New("usage: loftdev web <workspace|portal|admin|desktop>")
+		return webApp{}, errors.New("usage: loftdev web <workspace|portal|desktop>")
 	}
 	name := strings.TrimPrefix(args[0], "web/")
 	for _, app := range webApps {
@@ -34,7 +33,7 @@ func webAppFor(args []string) (webApp, error) {
 			return app, nil
 		}
 	}
-	return webApp{}, fmt.Errorf("unknown app %q: choose workspace, portal, admin or desktop", args[0])
+	return webApp{}, fmt.Errorf("unknown app %q: choose workspace, portal or desktop", args[0])
 }
 
 func (a webApp) url() string {

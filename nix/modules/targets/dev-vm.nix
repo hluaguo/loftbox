@@ -9,7 +9,7 @@
   networking.hostName = "loftbox-dev";
 
   virtualisation = {
-    memorySize = 12288;
+    memorySize = 8192;
     cores = 4;
     diskSize = 40960;
     qemu.options = [

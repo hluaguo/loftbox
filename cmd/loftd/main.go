@@ -223,7 +223,6 @@ func serve(ctx context.Context, log *slog.Logger, args []string) error {
 			Tenant: cfg.Identity.Tenant,
 			Email:  cfg.Identity.Email,
 			Name:   cfg.Identity.Name,
-			Role:   cfg.Identity.Role,
 			Portal: cfg.Identity.Portal,
 			Slot:   cfg.Identity.Slot,
 		},

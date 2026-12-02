@@ -4,7 +4,7 @@ Where each part of Loftbox lives, how the parts talk to each other, and the trap
 
 | Page | Covers |
 |---|---|
-| [host.md](host.md) | The host binary `loftbox`: portal, identity, slot binding, VM lifecycle, admin API |
+| [host.md](host.md) | The host binary `loftbox`: portal, identity, slot binding, VM lifecycle |
 | [tenancy.md](tenancy.md) | What separates tenants on the host: the per-slot uid and share that keep a bound slot's credentials from every other slot, and what still does not |
 | [guest.md](guest.md) | `loftd`, `setup`, guest units and users, files, desktop, terminal, the Cua gate |
 | [gateway.md](gateway.md) | The pass-through gateway: served formats, request checks, metering, budgets, control API |
@@ -28,8 +28,7 @@ Where each part of Loftbox lives, how the parts talk to each other, and the trap
 | `agent/` | `loft-agent`: the default ACP agent, Node 24 type stripping, no build step, `tsc` for typecheck only |
 | `claude/` | `loft-claude`: Claude Code through Anthropic's Agent SDK, optional and unfree, same Node setup |
 | `codex/` | `loft-codex`: native Codex app-server to ACP, optional; [adapter design](codex.md) |
-| `web/` | pnpm workspace: `shared` (design system, API clients) and the apps `workspace`, `portal`, `admin`, `desktop`; `e2e` is its own workspace for Playwright |
-| `lint/` | own Go module: `loftbox-vet`, `exemptions.json`; `lint/oxlint`: `loft-oxlint` |
+| `web/` | pnpm workspace: `shared` (design system, API clients) and the apps `workspace`, `portal`, `desktop` |
 | `nix/modules/{host,guest,targets}`, `nix/packages` | NixOS modules and package derivations |
 | `examples/` | `dev`, `google` and `entra` host configs; `agents/` holds the Claude Code and Codex profiles |
 

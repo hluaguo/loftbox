@@ -6,14 +6,13 @@
     publicUrl = "https://loft.contoso.com";
     workspaceUrl = "https://ws.loft.contoso.com";
     tls.acme.email = "it@contoso.com";
-    hostMemMiB = 131072;
+    capacity = 16;
 
     oidc.providers.entra = {
       preset = "microsoft";
       tenantId = "00000000-0000-0000-0000-000000000000";
       clientId = "11111111-1111-1111-1111-111111111111";
       allowGroups = [ "22222222-2222-2222-2222-222222222222" ];
-      adminRole = "loftbox.admin";
     };
 
     gateway.providers = [ "anthropic" ];
