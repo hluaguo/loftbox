@@ -2,8 +2,10 @@ package acp_test
 
 import (
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -11,6 +13,65 @@ import (
 	"loftbox/internal/guest/acp"
 	"loftbox/internal/guest/setup"
 )
+
+func TestWorkspaceBatchedReplayMatchesIndividualFrames(t *testing.T) {
+	dir := t.TempDir()
+	mgr, store := newTestManagerAt(t, dir, []setup.RuntimeAgent{
+		{Name: "loft-agent", Label: "Loft", SignIn: "gateway", Socket: filepath.Join(dir, "agent.sock")},
+	}, nil, nil)
+	now := time.Now().UTC()
+	meta := acp.SessionMeta{ID: "batched", Agent: "loft-agent", AgentSessionID: "native", Title: "History", Created: now, Updated: now}
+	if err := store.Create(meta, nil, nil, nil); err != nil {
+		t.Fatal(err)
+	}
+	for i := range 140 {
+		content := fmt.Sprint(i)
+		if i == 65 {
+			content = strings.Repeat("x", 257<<10)
+		}
+		update := json.RawMessage(fmt.Sprintf(`{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":%q}}`, content))
+		if err := store.AppendUpdate(meta.ID, now, update); err != nil {
+			t.Fatal(err)
+		}
+	}
+	url := startWSServer(t, mgr)
+	readHistory := func(batched bool) []any {
+		t.Helper()
+		c := dialWS(t, url)
+		c.SetReadLimit(1 << 20)
+		_ = readWS(t, c)
+		writeWS(t, c, map[string]any{"type": "session.attach", "id": meta.ID, "batchReplay": batched})
+		if header := readWS(t, c); header["type"] != "session" {
+			t.Fatalf("missing session header: %v", header["type"])
+		}
+		var history []any
+		batches := 0
+		for {
+			msg := readWS(t, c)
+			switch msg["type"] {
+			case "replay.done":
+				if len(history) != 140 || (batches > 0) != batched {
+					t.Fatalf("batched=%v received %d events in %d batches", batched, len(history), batches)
+				}
+				return history
+			case "replay.batch":
+				events := msg["events"].([]any)
+				if len(events) < 2 || len(events) > 64 {
+					t.Fatalf("unexpected batch size %d", len(events))
+				}
+				batches++
+				history = append(history, events...)
+			case "update":
+				history = append(history, map[string]any(msg))
+			default:
+				t.Fatalf("unexpected replay frame %v", msg["type"])
+			}
+		}
+	}
+	if !reflect.DeepEqual(readHistory(false), readHistory(true)) {
+		t.Fatal("grouping a replay changed the events or their order")
+	}
+}
 
 func TestWorkspaceAttachRetainsTurnOutcome(t *testing.T) {
 	cases := []struct {
@@ -205,5 +266,47 @@ func TestWorkspaceReplaysResolvedPermission(t *testing.T) {
 	}
 	if !seenPrompt || !seenOutcome {
 		t.Fatalf("replay lost approval history: prompt=%t outcome=%t", seenPrompt, seenOutcome)
+	}
+}
+
+func TestWorkspaceAttachLargeHistoryDoesNotOverflowLiveQueue(t *testing.T) {
+	dir := t.TempDir()
+	mgr, store := newTestManagerAt(t, dir, []setup.RuntimeAgent{
+		{Name: "loft-agent", Label: "Loft", SignIn: "gateway", Socket: filepath.Join(dir, "agent.sock")},
+	}, nil, nil)
+	now := time.Now()
+	meta := acp.SessionMeta{ID: "long-history", Agent: "loft-agent", AgentSessionID: "long-agent", Title: "Long streaming conversation", Created: now, Updated: now}
+	if err := store.Create(meta, nil, nil, nil); err != nil {
+		t.Fatal(err)
+	}
+	const count = 12000
+	update := json.RawMessage(`{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"` + strings.Repeat("x", 512) + `"}}`)
+	for range count {
+		if err := store.AppendUpdate(meta.ID, now, update); err != nil {
+			t.Fatal(err)
+		}
+	}
+	c := dialWS(t, startWSServer(t, mgr))
+	readFrame(t, c, "agents")
+	writeWS(t, c, map[string]any{"type": "session.attach", "id": meta.ID})
+	// A browser can pause briefly while laying out a long conversation. Replay
+	// must apply backpressure instead of filling the bounded live-event queue.
+	time.Sleep(100 * time.Millisecond)
+	seen := 0
+	for {
+		frame := readWS(t, c)
+		if frame["type"] == "replay.done" {
+			break
+		}
+		if frame["type"] == "update" && frame["replay"] == true {
+			seen++
+		}
+	}
+	if seen != count {
+		t.Fatalf("replayed %d updates, want %d", seen, count)
+	}
+	writeWS(t, c, map[string]any{"type": "sessions.list", "requestId": "still-live"})
+	if frame := readFrame(t, c, "sessions"); frame["requestId"] != "still-live" {
+		t.Fatalf("connection did not remain usable: %v", frame)
 	}
 }

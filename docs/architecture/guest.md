@@ -67,11 +67,10 @@ A line that cannot be appended is not the turn's result, so the turn carries on:
 
 ## Surface
 
-Every request needs `X-Loftbox-Tenant` and a constant-time match on `X-Loftbox-Key`; Caddy adds both from `/auth`, so another host process that reaches the hostfwd port gets nothing. Routes are in `internal/guest/loftd/server.go`; `/status`, `/acp/ws`, `/_loftbox/control/sessions` (GET, plus POST `/backup` and `/{id}/cancel`, host-only with a derived control header), `/auth/{agent}/terminal`, `/terminal/ws`, `/desktop/`, `/desktop/ws`, `/desktop/wake` (POST), `/files/{path}` (GET, PUT, DELETE), `/preview/{path}` (GET, HEAD), `/routines` (GET, POST), `/routines/{id}` (PUT, PATCH, DELETE) and `/`.
+Every request needs `X-Loftbox-Tenant` and a constant-time match on `X-Loftbox-Key`; Caddy adds both from `/auth`, so another host process that reaches the hostfwd port gets nothing. Routes are in `internal/guest/loftd/server.go`; `/status`, `/acp/ws`, `/_loftbox/control/sessions` (GET, plus POST `/backup` and `/{id}/cancel`, host-only with a derived control header), `/auth/{agent}/terminal`, `/terminal/ws`, `/desktop/`, `/desktop/ws`, `/desktop/wake` (POST), `/files/{path}` (GET, PUT, DELETE), `/preview/{path}` (GET, HEAD) and `/`.
 
 File access runs through `internal/shared/confined`, which opens with `openat2` and `RESOLVE_BENEATH`, so symlinks cannot leave the workspace. Uploads land in unique, exclusively created temporary files and are renamed into place, and `PUT` creates any missing parent directories inside the workspace one segment at a time. `If-None-Match: *` uses an atomic no-replace rename and returns 412 on a collision. Downloads are always `Content-Disposition: attachment`; the separate preview route uses allowlisted inline content types, `nosniff` and a restrictive content security policy, including sandboxing for HTML and SVG.
 
-Routines use `internal/guest/loftd/routines.go` and store a bounded list of definitions and acknowledgement history in `sessions/routines.json`, separate from ACP JSONL. Writes are serialized and replace the file after syncing the temporary file. No scheduler or agent dispatch runs inside the guest.
 
 ## Setup
 

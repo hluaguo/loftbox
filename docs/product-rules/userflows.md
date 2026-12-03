@@ -131,10 +131,9 @@ Tenant content never loads on the portal origin.
 
 ---
 
-## Flow 8 — Routines, Marketplace, and Settings
+## Flow 8 — Available tools and Settings
 
 **Surface:** `web/workspace` (center-pane tabs; [PRODUCT.md](../../PRODUCT.md) §7.5)
 
-1. **Routines:** Save an instruction with a reminder (once, daily or weekly). A due reminder stays visible until it is marked handled. **Prepare task** fills a new draft for the user to review and send; nothing runs by itself and no approval changes. Edit, pause, resume and delete live in the row menu.
-2. **Marketplace:** Browse the active agent's skills, the web app catalog and the admin's connectors. **Add** offers an app in the composer's **Skills and apps** menu and grants nothing: the user signs in to a web app on the desktop, or through a connector's own sign-in page. **Use in a task** fills the composer and never sends.
-3. **Settings:** **Account** shows who is signed in and **Sign out**, which ends this browser's workspace and portal sessions. **Agent accounts** holds sign-in for agents on the user's own subscription. Codex shows the connected ChatGPT account and plan, actual usage windows and next resets. Refresh usage, manage the subscription at ChatGPT, or disconnect that account without losing saved tasks. The action is separate from signing out of Loftbox. The default agent for new tasks is saved for this browser. If this browser does not hold an agent's vault key, **Sign in again** asks before it resets that agent's encrypted home.
+1. **Available tools:** Browse configured connectors and the active agent's skills. Select **Use <name>** to prepare a draft without sending it. Optional connector sign-in links open the provider's sign-in page; listing a connector does not claim an authenticated connection. The composer's **Skills and connectors** menu offers the same capabilities. Use the desktop browser for ordinary websites.
+2. **Settings:** **Account** shows who is signed in and **Sign out**, which ends this browser's workspace and portal sessions. **Agent accounts** holds sign-in for agents on the user's own subscription. Codex shows the connected ChatGPT account and plan, actual usage windows and next resets. Refresh usage, manage the subscription at ChatGPT, or disconnect that account without losing saved tasks. The action is separate from signing out of Loftbox. The default agent for new tasks is saved for this browser. If this browser does not hold an agent's vault key, **Sign in again** asks before it resets that agent's encrypted home.

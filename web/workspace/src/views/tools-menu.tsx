@@ -3,8 +3,7 @@ import { Icon } from "@loftbox/shared/ui/icon"
 import { cls } from "@loftbox/shared/ui/cls"
 import { Button as BaseButton } from "@ui-sdk/solid/button"
 import { Popover, PopoverContent, PopoverTitle, PopoverTrigger } from "@ui-sdk/solid/popover"
-import type { CatalogApp } from "../state/apps.ts"
-import { AppMark } from "./app-mark.tsx"
+import type { Connector } from "../state/connectors.ts"
 import { createSignal, For, Show } from "solid-js"
 
 export function skillTitle(name: string): string {
@@ -32,17 +31,17 @@ export function skillIn(text: string, commands: readonly AvailableCommand[]): Av
   return (name && commands.find((c) => c.name === name)) || null
 }
 
-export type ToolApps = {
-  readonly added: readonly CatalogApp[]
+export type ConnectorMenu = {
+  readonly connectors: readonly Connector[]
   readonly onBrowse: (opener: HTMLElement | undefined) => void
 }
 
 export function ToolsMenu(props: {
   commands: readonly AvailableCommand[]
   showLabel?: boolean
-  apps?: ToolApps
+  tools?: ConnectorMenu
   onSkill: (command: AvailableCommand) => void
-  onApp?: (app: CatalogApp) => void
+  onConnector?: (connector: Connector) => void
 }) {
   let trigger: HTMLButtonElement | undefined
   const [open, setOpen] = createSignal(false)
@@ -52,12 +51,12 @@ export function ToolsMenu(props: {
         ref={(element: HTMLButtonElement) => {
           trigger = element
         }}
-        aria-label="Skills and apps"
-        title="Skills and apps"
+        aria-label="Skills and connectors"
+        title="Skills and connectors"
         class={cls("ui-button-frame ui-btn-ghost inline-flex size-7 shrink-0 items-center justify-center rounded-lg select-none", props.showLabel && "@min-[640px]/composer:w-auto @min-[640px]/composer:gap-2 @min-[640px]/composer:px-2")}
       >
         <Icon name="book" />
-        <Show when={props.showLabel}><span class="hidden text-[13px] @min-[640px]/composer:inline">Skills & apps</span></Show>
+        <Show when={props.showLabel}><span class="hidden text-[13px] @min-[640px]/composer:inline">Skills & connectors</span></Show>
       </PopoverTrigger>
       <PopoverContent
         side="top"
@@ -65,7 +64,7 @@ export function ToolsMenu(props: {
         sideOffset={8}
         class="ui-popover-motion flex max-h-[min(30rem,var(--available-height))] w-80 flex-col overflow-y-auto rounded-xl border border-edge bg-raised p-1 text-ink shadow-pop"
       >
-        <PopoverTitle class="sr-only">Skills and apps</PopoverTitle>
+        <PopoverTitle class="sr-only">Skills and connectors</PopoverTitle>
         <Show
           when={props.commands.length > 0}
           fallback={
@@ -105,25 +104,25 @@ export function ToolsMenu(props: {
             </ul>
           </section>
         </Show>
-        <Show when={props.apps}>
-          {(apps) => (
+        <Show when={props.tools}>
+          {(menu) => (
             <>
-              <Show when={apps().added.length > 0}>
-                <section aria-label="Apps" class="mt-1 flex flex-col border-t border-line pt-1">
-                  <h3 class="px-2.5 pt-1.5 pb-1 text-xs font-medium text-ink-subtle">Apps</h3>
+              <Show when={menu().connectors.length > 0}>
+                <section aria-label="Connectors" class="mt-1 flex flex-col border-t border-line pt-1">
+                  <h3 class="px-2.5 pt-1.5 pb-1 text-xs font-medium text-ink-subtle">Connectors</h3>
                   <ul class="flex flex-col">
-                    <For each={apps().added}>
-                      {(app) => (
+                    <For each={menu().connectors}>
+                      {(connector) => (
                         <li>
                           <BaseButton
                             class="flex w-full items-center gap-2.5 rounded-lg px-2.5 py-1.5 text-start text-[13px] font-medium transition-colors hover:bg-hover motion-reduce:transition-none"
                             onClick={() => {
-                              props.onApp?.(app)
+                              props.onConnector?.(connector)
                               setOpen(false)
                             }}
                           >
-                            <AppMark app={app} class="size-4 text-ink-muted" />
-                            {app.name}
+                            <Icon name="plug" class="text-ink-muted" />
+                            {connector.name}
                           </BaseButton>
                         </li>
                       )}
@@ -136,11 +135,11 @@ export function ToolsMenu(props: {
                   class="flex w-full items-center gap-2.5 rounded-lg px-2.5 py-1.5 text-start text-[13px] text-ink-muted transition-colors hover:bg-hover hover:text-ink motion-reduce:transition-none"
                   onClick={() => {
                     setOpen(false)
-                    apps().onBrowse(trigger)
+                    menu().onBrowse(trigger)
                   }}
                 >
                   <Icon name="plug" />
-                  Browse the marketplace
+                  Browse available tools
                 </BaseButton>
               </div>
             </>

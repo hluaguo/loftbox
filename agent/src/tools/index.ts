@@ -104,12 +104,14 @@ const fsTool: ToolSpec = {
       case "search": {
         const re = new RegExp(str(args, "pattern"));
         const hits: string[] = [];
+        const prefix = Buffer.allocUnsafe(maxRead);
         await ws.walk(target, async (file) => {
-          const lines = (await ws.read(file)).subarray(0, maxRead).toString("utf8").split("\n");
-          lines.forEach((line, i) => {
-            if (hits.length < 200 && re.test(line)) hits.push(`${file}:${i + 1}: ${line.slice(0, 300)}`);
-          });
-          return hits.length < 200;
+          const lines = (await ws.readPrefix(file, prefix)).toString("utf8").split("\n");
+          for (const [i, line] of lines.entries()) {
+            if (re.test(line)) hits.push(`${file}:${i + 1}: ${line.slice(0, 300)}`);
+            if (hits.length === 200) return false;
+          }
+          return true;
         });
         return text(hits.join("\n") || "no matches");
       }

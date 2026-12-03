@@ -6,12 +6,12 @@
 
 When a task succeeds, the user can save its useful method as a skill instead of remembering and retyping a long prompt. Examples include preparing a weekly update, checking a document against a checklist or formatting an analysis consistently.
 
-Today the composer and Marketplace expose skills provided by the active agent through ACP `available_commands` ([PRODUCT.md §7.5](../../PRODUCT.md#75-workspace-ui)). This proposal adds user-owned reusable instructions while preserving those upstream skills.
+Today the composer and Available tools expose skills provided by the active agent through ACP `available_commands` ([PRODUCT.md §7.5](../../PRODUCT.md#75-workspace-ui)). This proposal adds user-owned reusable instructions while preserving those upstream skills.
 
 ## First release
 
 - From a task or reply, offer **Save as skill**. Draft a name, purpose, editable instructions and any variable inputs; let the user review what is saved. Save the method, not the entire conversation, its credentials or private source data.
-- Find personal skills in the current Skills and apps experience alongside agent-provided skills, with clear ownership. Edit or remove a saved skill.
+- Find personal skills in the current Skills and connectors experience alongside agent-provided skills, with clear ownership. Edit or remove a saved skill.
 - Selecting a personal skill fills a new task's composer with its instructions and prompts for any needed input. No task starts just because a skill was selected or saved.
 - Use a plain, portable instruction format for personal skills. Continue using the active agent's native commands where offered, and make unavailable agent-specific capabilities explicit.
 

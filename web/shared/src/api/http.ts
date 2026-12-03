@@ -80,7 +80,7 @@ async function boundedText(response: Response, maxBytes: number): Promise<string
   }
 }
 
-async function send(url: string, init: RequestOptions, options?: ApiOptions): Promise<{ readonly response: Response; readonly raw: string }> {
+async function send(url: string, init: RequestOptions, options?: ApiOptions, allowNotModified = false): Promise<{ readonly response: Response; readonly raw: string }> {
   const fetcher = fetcherOf(options)
   const timeout = init.timeoutMs ?? options?.timeoutMs ?? DEFAULT_TIMEOUT_MS
   const response = await fetcher(url, {
@@ -92,7 +92,7 @@ async function send(url: string, init: RequestOptions, options?: ApiOptions): Pr
     signal: AbortSignal.timeout(timeout),
   })
   const raw = init.maxBytes !== undefined && response.ok ? await boundedText(response, init.maxBytes) : await response.text()
-  if (!response.ok) throw new HttpError(response.status, messageOf(raw, response.status, response.statusText))
+  if (!response.ok && !(allowNotModified && response.status === 304)) throw new HttpError(response.status, messageOf(raw, response.status, response.statusText))
   return { response, raw }
 }
 
@@ -108,7 +108,20 @@ export async function requestText(url: string, init?: RequestOptions, options?: 
 
 export async function requestJson<T>(url: string, init?: RequestOptions, options?: ApiOptions): Promise<T> {
   const { response, raw } = await send(url, init ?? {}, options)
+  return jsonBody<T>(url, raw, response.status)
+}
+
+function jsonBody<T>(url: string, raw: string, status: number): T {
   const parsed = parse(raw)
-  if (parsed === null) throw new HttpError(response.status, `${url} did not return JSON`)
+  if (parsed === null) throw new HttpError(status, `${url} did not return JSON`)
   return parsed as T
+}
+
+export type JsonSnapshot<T> = { readonly value: T; readonly etag: string | null }
+
+export async function revalidateJson<T>(url: string, previous?: JsonSnapshot<T>, options?: ApiOptions): Promise<JsonSnapshot<T>> {
+  const headers = previous?.etag ? { "If-None-Match": previous.etag } : undefined
+  const { response, raw } = await send(url, { headers }, options, headers !== undefined)
+  if (response.status === 304 && previous) return previous
+  return { value: jsonBody<T>(url, raw, response.status), etag: response.headers.get("etag") }
 }

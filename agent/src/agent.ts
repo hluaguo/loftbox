@@ -164,7 +164,7 @@ export class Agent {
       alwaysDenied: sendOpts.alwaysDenied ?? new Set(),
     };
     this.runs.set(id, run);
-    if (this.opts.store.messages(id, true).length === 0) {
+    if (this.opts.store.lastSequence(id) === 0) {
       this.opts.store.updateSession(id, { title: deriveTitle(input) });
     }
     this.emit(id, { type: "status", running: true });
@@ -423,7 +423,7 @@ export class Agent {
     const summary = await this.respond(session, model, () => context, run.controller.signal).result();
     if (summary.stopReason !== "stop") return;
     this.record(session.id, summary);
-    this.opts.store.hideThrough(session.id, this.opts.store.messages(session.id, true).at(-1)?.seq ?? 0);
+    this.opts.store.hideThrough(session.id, this.opts.store.lastSequence(session.id));
     const text = summary.content.flatMap((b) => (b.type === "text" ? [b.text] : [])).join("\n");
     for (const m of resume(text, messages.slice(cut), run.prompt)) this.opts.store.append(session.id, m);
   }

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
@@ -22,7 +23,14 @@ func runLint(ctx context.Context, e *env, args []string) error {
 	defer e.total("lint", start)
 	if only != "web" {
 		if err := e.timed("gofmt", func() error {
-			out, err := e.output(ctx, e.root, "gofmt", "-l", ".")
+			files, err := goSourceFiles(e.root)
+			if err != nil {
+				return err
+			}
+			if len(files) == 0 {
+				return nil
+			}
+			out, err := e.output(ctx, e.root, "gofmt", append([]string{"-l"}, files...)...)
 			if err != nil {
 				return err
 			}
@@ -112,4 +120,29 @@ func pnpm(ctx context.Context, e *env, pkg string, script string, args ...string
 
 func appTest(ctx context.Context, e *env, pkg string) error {
 	return pnpm(ctx, e, pkg, "test")
+}
+
+// Keep downloaded toolchains and dependencies out of the project formatter.
+func goSourceFiles(root string) ([]string, error) {
+	var files []string
+	err := filepath.WalkDir(root, func(path string, entry fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if entry.IsDir() {
+			if path != root && (strings.HasPrefix(entry.Name(), ".") || entry.Name() == "node_modules" || entry.Name() == "vendor") {
+				return filepath.SkipDir
+			}
+			return nil
+		}
+		if entry.Type().IsRegular() && strings.HasSuffix(entry.Name(), ".go") {
+			rel, err := filepath.Rel(root, path)
+			if err != nil {
+				return err
+			}
+			files = append(files, rel)
+		}
+		return nil
+	})
+	return files, err
 }

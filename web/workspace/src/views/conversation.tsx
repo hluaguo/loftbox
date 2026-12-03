@@ -23,8 +23,8 @@ import { DiffPreview, stepAction, type WorkItem, WorkBlock } from "./activity.ts
 import { connectedTool, fileFormat, fileName, toolCommand } from "./format.ts"
 import { BlockedNotice, blockedBy, cardOf, HandoffCard, handoffOf, LimitNotice, QuestionCard, questionOf, ScopePopover } from "./cards.tsx"
 import { RichText } from "./rich-text.tsx"
-import { appPrompt, type CatalogApp, withPrompt } from "../state/apps.ts"
-import { SKILL_PREFIX, skillIn, skillName, skillTitle, type ToolApps, ToolsMenu, withoutSkill } from "./tools-menu.tsx"
+import { connectorPrompt, type Connector, withPrompt } from "../state/connectors.ts"
+import { SKILL_PREFIX, skillIn, skillName, skillTitle, type ConnectorMenu, ToolsMenu, withoutSkill } from "./tools-menu.tsx"
 
 type FindMatch = { readonly element: HTMLElement }
 
@@ -862,7 +862,7 @@ export function Composer(props: {
   onCancel: () => void
   onConfigure: (configId: string, value: string) => void
   commands: readonly AvailableCommand[]
-  apps?: ToolApps
+  tools?: ConnectorMenu
   placeholder?: string
   autofocus?: boolean
   textareaRef?: (element: HTMLTextAreaElement) => void
@@ -967,8 +967,8 @@ export function Composer(props: {
     changeDraft(keepQuotes({ text: `/${command.name} ${rest}`, attachments: props.draft.attachments }))
     textarea()?.focus()
   }
-  const useApp = (app: CatalogApp) => {
-    changeDraft(keepQuotes({ text: withPrompt(props.draft.text, appPrompt(app)), attachments: props.draft.attachments }))
+  const useConnector = (connector: Connector) => {
+    changeDraft(keepQuotes({ text: withPrompt(props.draft.text, connectorPrompt(connector)), attachments: props.draft.attachments }))
     textarea()?.focus()
   }
   const model = () => props.config.find((o) => o.category === "model" && o.type === "select")
@@ -1057,7 +1057,7 @@ export function Composer(props: {
           >
             <Icon name="plus" />
           </FileInputTrigger>
-          <ToolsMenu showLabel={props.config.length === 0 && !props.running} commands={props.commands} apps={props.apps} onSkill={useSkill} onApp={useApp} />
+          <ToolsMenu showLabel={props.config.length === 0 && !props.running} commands={props.commands} tools={props.tools} onSkill={useSkill} onConnector={useConnector} />
           <Show when={mode()}>
             {(option) => (
               <div data-composer="mode" class="flex min-w-0 max-w-36 shrink-0 [&>button]:min-w-0 [&>button>span:first-child]:truncate">
@@ -1165,7 +1165,7 @@ export function Conversation(props: {
   onWatch: () => void
   awaitingApproval: boolean
   commands: readonly AvailableCommand[]
-  apps?: ToolApps
+  tools?: ConnectorMenu
   takeover: boolean
   onHandBack: () => void
   onTakeControl: () => void
@@ -1377,7 +1377,7 @@ export function Conversation(props: {
           </Show>
           <Composer
             commands={props.commands}
-            apps={props.apps}
+            tools={props.tools}
             agent={props.agent}
             running={props.running}
             config={props.view.config}
@@ -1431,7 +1431,7 @@ export function Welcome(props: {
   modelPicker?: JSX.Element
   agent: string
   commands: readonly AvailableCommand[]
-  apps?: ToolApps
+  tools?: ConnectorMenu
   draft: Draft
   currentDraft?: () => Draft
   onDraft: (draft: Draft) => void
@@ -1450,7 +1450,7 @@ export function Welcome(props: {
         <h1 class="text-center text-3xl font-medium tracking-tight text-ink">What should we work on?</h1>
         <Composer
           commands={props.commands}
-          apps={props.apps}
+          tools={props.tools}
           agent={props.agent}
           running={false}
           modelPicker={props.modelPicker}

@@ -17,7 +17,7 @@ import { createMemo, createSignal, createStore, Show, untrack } from "solid-js"
 import { useLoftd } from "./loftd-context.ts"
 import { needsYouReason, statusOf, vaultNeedsYou } from "./state/workspace.ts"
 import { createWorkspace, pendingPermission, type Prompt, type TimelineItem } from "./state/workspace.ts"
-import { appPrompt, marketplaceApps, type CatalogApp, readAddedApps, withPrompt, writeAddedApps } from "./state/apps.ts"
+import { connectorPrompt, withPrompt } from "./state/connectors.ts"
 import { readWorkspaceStorage, writeWorkspaceStorage } from "./state/storage.ts"
 import { savedFiles, type WorkItem } from "./views/activity.tsx"
 import { Conversation, type Draft, emptyDraft, Welcome } from "./views/conversation.tsx"
@@ -26,8 +26,7 @@ import { type SideTab, SidePane } from "./views/side-pane.tsx"
 import { MainTabs, TASK_TAB, VIEW_TAB } from "./views/main-tabs.tsx"
 import { skillIn, withoutSkill } from "./views/tools-menu.tsx"
 import { Settings } from "./views/settings.tsx"
-import { Routines } from "./views/routines.tsx"
-import { Marketplace } from "./views/marketplace.tsx"
+import { AvailableTools } from "./views/available-tools.tsx"
 import { Sidebar, type WorkspaceDestination } from "./views/sidebar.tsx"
 
 const NEW_TASK = "new"
@@ -91,7 +90,7 @@ function parsePlace(value: unknown): Place | null {
   const task = Reflect.get(value, "task")
   const agent = Reflect.get(value, "agent")
   const view = Reflect.get(value, "view")
-  const destination = view === "settings" || view === "connectors" || view === "routines" ? view : null
+  const destination = view === "settings" || view === "connectors" ? view : null
   const id = typeof task === "string" && task.length > 0 ? task : null
   const owner = typeof agent === "string" && agent.length > 0 ? agent : null
   if (id === null && destination === null) return null
@@ -152,7 +151,6 @@ export function App() {
   const [drafts, setDrafts] = createSignal(draftValues)
   const [view, setView] = createSignal<WorkspaceDestination | null>(null)
   const [viewShown, setViewShown] = createSignal(false)
-  const [addedApps, setAddedApps] = createSignal<readonly string[]>([])
   const [viewAgent, setViewAgent] = createSignal<string | null>(null)
   let storedPlace: Place | null = null
   let placeRestored = false
@@ -176,7 +174,6 @@ export function App() {
     setDrafts(draftValues)
     setDraftAgent(null)
     setPreferredAgent(null)
-    setAddedApps([])
     verifiedTenant = null
     setStorageTenant(null)
     workspace.setStorageTenant(null)
@@ -203,9 +200,6 @@ export function App() {
     writeDrafts(tenant, draftValues)
     setPreferredAgent(preferredAgent() ?? readWorkspaceStorage(tenant, DEFAULT_AGENT_KEY))
     if (preferredAgent() !== null) writeWorkspaceStorage(tenant, DEFAULT_AGENT_KEY, preferredAgent())
-    const pinned = [...new Set([...readAddedApps(tenant), ...addedApps()])]
-    setAddedApps(pinned)
-    writeAddedApps(tenant, pinned)
     storedPlace = readPlace(tenant)
     setIdentityLoaded(true)
   }
@@ -283,7 +277,10 @@ export function App() {
   }
   const agentChoices = () => state.agents.map((agent) => ({ value: agent.name, label: agent.label }))
   const defaultAgent = () => state.agents.find((a) => a.name === preferredAgent()) ?? state.agents.find((a) => a.default) ?? state.agents[0]
-  const active = createMemo(() => state.sessions.find((s) => s.id === state.activeId) ?? null)
+  const active = createMemo(() => {
+    const id = state.activeId
+    return id ? state.sessions.find((s) => s.id === id) ?? null : null
+  })
 
   const place = (): Place | null => {
     const destination = shownView()
@@ -320,8 +317,8 @@ export function App() {
     if (form instanceof HTMLFormElement && form.action.endsWith(LOGOUT_PATH)) {
       signingOut = true
       writePlace(verifiedTenant, null)
-      clearBrowserState()
-      setIdentityInvalid(true)
+      // Keep the form mounted until native submission navigates away. Removing
+      // it here cancels the POST, leaving the server sessions authenticated.
       loftd.sessions.close()
     }
   })
@@ -460,15 +457,9 @@ export function App() {
     const text = draft().text
     fillDraft(`/${command.name} ${skillIn(text, commands()) ? withoutSkill(text) : text}`)
   }
-  const apps = createMemo(() => marketplaceApps(status()?.connectors))
-  const setAppAdded = (app: CatalogApp, added: boolean) => {
-    const next = added ? [...addedApps(), app.id] : addedApps().filter((id) => id !== app.id)
-    setAddedApps(next)
-    writeAddedApps(verifiedTenant, next)
-  }
-  const toolApps = {
-    get added() {
-      return apps().filter((app) => addedApps().includes(app.id))
+  const connectorMenu = {
+    get connectors() {
+      return status()?.connectors ?? []
     },
     onBrowse: (opener: HTMLElement | undefined) => openView("connectors", null, opener),
   }
@@ -539,7 +530,7 @@ export function App() {
               }
               agent={agentLabel()}
               commands={commands()}
-              apps={toolApps}
+              tools={connectorMenu}
               draft={draftFor(NEW_TASK)}
               currentDraft={() => currentDraftFor(NEW_TASK)}
               onDraft={(value) => setDraftFor(NEW_TASK, value)}
@@ -579,7 +570,7 @@ export function App() {
                       onOpenFile={openFile}
                       onWatch={() => openSide("desktop")}
                       commands={commands()}
-                      apps={toolApps}
+                      tools={connectorMenu}
                       takeover={desktopControl() === "held"}
                       onHandBack={handBackDesktop}
                       onTakeControl={() => void takeDesktop()}
@@ -668,35 +659,16 @@ export function App() {
           )
         },
       }
-    if (destination === "routines")
-      return {
-        label: "Routines",
-        get body() {
-          return <Routines api={loftd.routines} onPrepare={(instruction) => {
-            setDraftAgent(null)
-            restoreNewComposer = false
-            workspace.clear()
-            hideView()
-            showTaskTab()
-            setDraftFor(NEW_TASK, { ...draftFor(NEW_TASK), text: withPrompt(draftFor(NEW_TASK).text, instruction) })
-            queueMicrotask(() => composerElement?.focus())
-          }} />
-        },
-      }
     if (destination === "connectors")
       return {
-        label: "Marketplace",
+        label: "Available tools",
         get body() {
           return (
-            <Marketplace
-              apps={apps()}
-              agent={agentLabel()}
+            <AvailableTools
+              connectors={status()?.connectors ?? []}
               commands={commands()}
-              added={addedApps()}
-              onAdded={setAppAdded}
-              onUseApp={(app, idea) => fillDraft(withPrompt(draft().text, appPrompt(app, idea)))}
+              onUseConnector={(connector) => fillDraft(withPrompt(draft().text, connectorPrompt(connector)))}
               onUseSkill={useSkill}
-              onSignIn={() => void takeDesktop()}
             />
           )
         },

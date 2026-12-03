@@ -3,7 +3,9 @@ package main
 import (
 	"context"
 	"errors"
+	"flag"
 	"fmt"
+	"io"
 	"net/http"
 	"os"
 	"os/exec"
@@ -15,6 +17,7 @@ import (
 
 	"loftbox/internal/shared/clock"
 	"loftbox/internal/shared/httpx"
+	"loftbox/internal/shared/secret"
 )
 
 const (
@@ -46,8 +49,9 @@ func (e *env) devPID() (int, bool) {
 }
 
 func runUp(ctx context.Context, e *env, args []string) error {
-	if len(args) != 0 {
-		return errors.New("usage: loftdev up")
+	keyFile, attr, err := parseUp(args)
+	if err != nil {
+		return err
 	}
 	if err := e.needRoot(); err != nil {
 		return err
@@ -76,8 +80,13 @@ func runUp(ctx context.Context, e *env, args []string) error {
 	if _, err := os.Stat(e.dev("disk.qcow2")); errors.Is(err, os.ErrNotExist) {
 		_ = os.Remove(e.dev("known_hosts"))
 	}
+	if keyFile != "" {
+		if err := stageDeepSeekKey(keyFile, e.dev("share", "deepseek.key")); err != nil {
+			return err
+		}
+	}
 	e.step("build the dev host VM")
-	if err := e.nixRun(ctx, "build", "--out-link", e.dev("vm"), devVMAttr); err != nil {
+	if err := e.nixRun(ctx, "build", "--out-link", e.dev("vm"), attr); err != nil {
 		return err
 	}
 	runners, err := filepath.Glob(e.dev("vm", "bin", "run-*-vm"))
@@ -207,4 +216,43 @@ func runSSH(ctx context.Context, e *env, args []string) error {
 	c := e.cmd(ctx, e.root, "ssh", e.sshArgs(args...)...)
 	c.Stdin = os.Stdin
 	return c.Run()
+}
+
+const upUsage = "up [--deepseek-key-file path]"
+
+func parseUp(args []string) (string, string, error) {
+	fs := flag.NewFlagSet("up", flag.ContinueOnError)
+	fs.SetOutput(io.Discard)
+	key := fs.String("deepseek-key-file", "", "Use real DeepSeek with one workspace slot")
+	if err := fs.Parse(args); err != nil || fs.NArg() != 0 {
+		return "", "", fmt.Errorf("usage: loftdev %s", upUsage)
+	}
+	supplied := false
+	fs.Visit(func(f *flag.Flag) { supplied = supplied || f.Name == "deepseek-key-file" })
+	if supplied && strings.TrimSpace(*key) == "" {
+		return "", "", errors.New("deepseek-key-file requires a nonempty path")
+	}
+	attr := devVMAttr
+	if *key != "" {
+		attr = ".#nixosConfigurations.dev-deepseek.config.system.build.vm"
+	}
+	return *key, attr, nil
+}
+
+func stageDeepSeekKey(source, destination string) error {
+	key, err := secret.ReadFile(source)
+	if err != nil {
+		return fmt.Errorf("DeepSeek credential: %w", err)
+	}
+	f, err := os.OpenFile(destination, os.O_CREATE|os.O_TRUNC|os.O_WRONLY, 0o600)
+	if err != nil {
+		return err
+	}
+	if err := f.Chmod(0o600); err != nil {
+		f.Close()
+		return err
+	}
+	_, err = key.WriteTo(f)
+	closeErr := f.Close()
+	return errors.Join(err, closeErr)
 }

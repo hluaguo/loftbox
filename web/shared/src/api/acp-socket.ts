@@ -8,17 +8,8 @@ const HEALTHY_MS = 30_000
 
 const browserTransport: AcpSocketTransport = (url) => new WebSocket(url)
 
-function parseServerMessage(data: unknown): ServerMessage | null {
-  if (typeof data !== "string") return null
-  let parsed: unknown
-  try {
-    parsed = JSON.parse(data)
-  } catch {
-    return null
-  }
-  if (typeof parsed !== "object" || parsed === null) return null
-  if (!("type" in parsed) || typeof parsed.type !== "string") return null
-  return parsed as ServerMessage
+function isMessage(value: unknown): value is ServerMessage {
+  return typeof value === "object" && value !== null && "type" in value && typeof value.type === "string" && value.type !== "replay.batch"
 }
 
 function isConnected(socket: WebSocket | null): boolean {
@@ -89,9 +80,22 @@ export function connectAcpSocket(url: string, transport: AcpSocketTransport = br
     })
     next.addEventListener("message", (event) => {
       if (closed || socket !== next) return
-      const message = parseServerMessage(event.data)
-      if (message === null) return
-      for (const listener of listeners) listener(message)
+      if (typeof event.data !== "string") return
+      let frame: unknown
+      try {
+        frame = JSON.parse(event.data)
+      } catch {
+        return
+      }
+      if (isMessage(frame)) {
+        for (const listener of listeners) listener(frame)
+      } else if (typeof frame === "object" && frame !== null && "type" in frame && frame.type === "replay.batch" && "events" in frame && Array.isArray(frame.events)) {
+        for (const event of frame.events) {
+          if (isMessage(event) && "replay" in event && event.replay === true) {
+            for (const listener of listeners) listener(event)
+          }
+        }
+      }
     })
     next.addEventListener("error", () => {
       if (socket !== next || closed) return
@@ -149,7 +153,7 @@ export function connectAcpSocket(url: string, transport: AcpSocketTransport = br
     send(message) {
       if (phase !== "live" || socket === null || socket.readyState !== WebSocket.OPEN) return false
       try {
-        socket.send(JSON.stringify(message))
+        socket.send(JSON.stringify(message.type === "session.attach" ? { ...message, batchReplay: true } : message))
         return true
       } catch {
         return false

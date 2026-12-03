@@ -71,7 +71,7 @@ test("the rail's secondary line reads on the row highlight", () => {
 
 test("a skill's description reads on the menu highlight", async () => {
   render(() => <ToolsMenu commands={[{ name: "weekly-update", description: "Draft the weekly update" }]} onSkill={noop} />)
-  fireEvent.click(screen.getByRole("button", { name: "Skills and apps" }))
+  fireEvent.click(screen.getByRole("button", { name: "Skills and connectors" }))
   expectReadsOnHover(await screen.findByText("Draft the weekly update"), "a skill description")
 })
 

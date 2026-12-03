@@ -255,3 +255,34 @@ test("signing out clears the stored place before the form leaves the page", asyn
   await waitFor(() => expect(storedPlace()).toBeNull())
   form.remove()
 })
+
+test("a retired routines view restores its task without sending work", async () => {
+  storePlace({ task: "s-sales", agent: "loft", view: "routines" })
+  const { api, sent, emit } = channel()
+  renderApp(api)
+  arrive(emit, [summary("s-sales", "Q3 sales summary")])
+  await waitFor(() => expect(selectedTaskTab(/Q3 sales summary/).getAttribute("aria-selected")).toBe("true"))
+  expect(screen.queryByRole("tab", { name: "Routines" })).toBeNull()
+  expect(sent.filter((message) => message.type === "prompt" || message.type === "session.new")).toEqual([])
+})
+
+test("large histories keep the restored task visible and searchable beyond the first page", async () => {
+  const sessions = Array.from({ length: 75 }, (_, i) => ({
+    ...summary(`s-${i}`, `History task ${i}`),
+    updated: new Date(Date.UTC(2026, 0, 1, 0, i)).toISOString(),
+  }))
+  storePlace({ task: "s-0", agent: "loft", view: null })
+  const { api, emit } = channel()
+  renderApp(api)
+  arrive(emit, sessions)
+  await taskRow(/^History task 0\b/)
+  expect(taskRows(/^History task /)).toHaveLength(31)
+  expect(taskRows(/^History task 40\b/)).toHaveLength(0)
+  fireEvent.click(screen.getByRole("button", { name: "Show more tasks" }))
+  await taskRow(/^History task 40\b/)
+  fireEvent.input(screen.getByRole("textbox", { name: "Search tasks" }), { target: { value: "History task 3" } })
+  await taskRow(/^History task 3\b/)
+  emit({ type: "sessions", sessions: [summary("new", "History task 300")] })
+  await taskRow(/^History task 300\b/)
+  expect(taskRows(/^History task /)).toHaveLength(1)
+})

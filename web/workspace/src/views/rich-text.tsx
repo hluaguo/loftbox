@@ -1,5 +1,5 @@
 import { Dynamic } from "@solidjs/web"
-import { For, Match, Show, Switch } from "solid-js"
+import { createMemo, For, Match, Show, Switch } from "solid-js"
 
 type Inline = { readonly kind: "text" | "strong" | "code"; readonly value: string }
 type HeadingLevel = 2 | 3 | 4
@@ -58,9 +58,28 @@ function Inlines(props: { source: string }) {
 }
 
 export function RichText(props: { source: string }) {
+  // A blank line closes a Markdown block. While streaming, only the open
+  // block can still change between a paragraph, a list, and a heading.
+  let prefix = ""
+  let completed: Block[] = []
+  const blocks = createMemo(() => {
+    const source = props.source
+    if (!source.startsWith(prefix)) {
+      prefix = ""
+      completed = []
+    }
+    let tail = source.slice(prefix.length)
+    const boundary = tail.lastIndexOf("\n\n")
+    if (boundary >= 0) {
+      completed = completed.concat(parseBlocks(tail.slice(0, boundary)))
+      prefix = source.slice(0, prefix.length + boundary + 2)
+      tail = tail.slice(boundary + 2)
+    }
+    return tail ? completed.concat(parseBlocks(tail)) : completed
+  })
   return (
     <div class="flex flex-col gap-3 text-[15px]/6 text-ink">
-      <For each={parseBlocks(props.source)} keyed={false}>
+      <For each={blocks()} keyed={false}>
         {(block) => (
           <Switch>
             <Match when={only(block(), "h")}>

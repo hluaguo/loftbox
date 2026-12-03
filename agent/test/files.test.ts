@@ -42,6 +42,24 @@ function textOf(outcome: ToolOutcome): string {
   return outcome.content.map((b) => (b.type === "text" ? b.text : "")).join("\n");
 }
 
+test("search reuses only the bytes read and preserves the byte and match limits in traversal order", async () => {
+  const workspace = new Workspace(await tempDir("loft-search-"));
+  const fs = baseTools.find((t) => t.tool.name === "fs");
+  assert.ok(fs);
+  const prefix = Buffer.alloc(256 * 1024, "x");
+  prefix.write("match one\n");
+  await workspace.write("a.log", Buffer.concat([prefix, Buffer.from("\nmatch outside the prefix")]));
+  await workspace.write("b.log", "");
+  await workspace.write("Z/first", "match two\n");
+  await workspace.write("nested/many", "match again\n".repeat(201));
+  const out = await fs.run({ action: "search", path: ".", pattern: "match" }, { workspace, signal: AbortSignal.timeout(5000) });
+  assert.deepEqual(textOf(out).split("\n"), [
+    "a.log:1: match one",
+    "Z/first:1: match two",
+    ...Array.from({ length: 198 }, (_, i) => `nested/many:${i + 1}: match again`),
+  ]);
+});
+
 test("an image is read as an image, whatever its extension", async () => {
   for (const name of ["photo.png", "photo.dat"]) {
     const outcome = await read(name, png);

@@ -85,22 +85,8 @@ type egressView struct {
 	ProviderHosts []string `json:"providerHosts"`
 }
 
-func (g *Gateway) getEgress(w http.ResponseWriter, r *http.Request) {
-	p, err := g.Egress(r.Context())
-	if err != nil {
-		httpx.Error(w, http.StatusInternalServerError, "egress policy unavailable")
-		return
-	}
-	catalog, err := g.Catalog(r.Context())
-	if err != nil {
-		httpx.Error(w, http.StatusInternalServerError, "catalog unavailable")
-		return
-	}
-	models := make([]Model, 0, len(catalog))
-	for _, m := range catalog {
-		models = append(models, m)
-	}
-	httpx.WriteJSON(w, http.StatusOK, egressView{EgressPolicy: p, ProviderHosts: ProviderHosts(models)})
+func (g *Gateway) getEgress(w http.ResponseWriter, _ *http.Request) {
+	httpx.WriteJSON(w, http.StatusOK, g.egress)
 }
 
 func (g *Gateway) issueKey(w http.ResponseWriter, r *http.Request) {

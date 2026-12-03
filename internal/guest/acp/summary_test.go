@@ -65,3 +65,55 @@ func TestSummaryMatchesReadOnATruncatedHeaderAndTitle(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestRepeatedListTracksRewrittenAndRemovedSessions(t *testing.T) {
+	dir := t.TempDir()
+	root, err := confined.Open(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer root.Close()
+	store, err := acp.NewSessionStore(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(dir, "one.jsonl")
+	stamp := time.Unix(1700000000, 0)
+	write := func(path, title string) {
+		t.Helper()
+		body := `{"type":"header","id":"one","title":"` + title + `"}` + "\n"
+		if err := os.WriteFile(path, []byte(body), 0600); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Chtimes(path, stamp, stamp); err != nil {
+			t.Fatal(err)
+		}
+	}
+	expect := func(title string) {
+		t.Helper()
+		rows, err := store.List()
+		if err != nil || len(rows) != 1 || rows[0].Title != title {
+			t.Fatalf("List = %+v, %v; want %q", rows, err, title)
+		}
+	}
+	write(path, "old")
+	expect("old")
+	expect("old")
+	write(path, "new")
+	expect("new")
+	write(path+".tmp", "two")
+	if err := os.Rename(path+".tmp", path); err != nil {
+		t.Fatal(err)
+	}
+	expect("two")
+	if err := store.AppendTitle("one", stamp, "appended"); err != nil {
+		t.Fatal(err)
+	}
+	expect("appended")
+	if err := os.Remove(path); err != nil {
+		t.Fatal(err)
+	}
+	if rows, err := store.List(); err != nil || len(rows) != 0 {
+		t.Fatalf("List after removal = %+v, %v", rows, err)
+	}
+}

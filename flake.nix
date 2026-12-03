@@ -41,7 +41,7 @@
               "gateway"
               "cmd/loftbox"
             ];
-            vendorHash = lib.fakeHash;
+            vendorHash = "sha256-DFO+P0lpzleY5Q25oXTDGn8GebB8Ty5ytOZd8wHDGJU=";
             subPackages = [ "cmd/loftbox" ];
             testPackages = [ "./..." ];
             webDist = {
@@ -56,7 +56,7 @@
               "gateway"
               "cmd/loftdev"
             ];
-            vendorHash = lib.fakeHash;
+            vendorHash = "sha256-D98QANcsDqMjsEp+GeSee0VPBhDNb64BuL7ca/9q30g=";
             subPackages = [ "cmd/loftdev" ];
             testPackages = [ "./cmd/loftdev" ];
           };
@@ -67,7 +67,7 @@
               "internal/shared"
               "cmd/loftd"
             ];
-            vendorHash = lib.fakeHash;
+            vendorHash = "sha256-NjuHgp7v8UEPeb78CDbkXDakYUwEfqFa//EA9jTIBmE=";
             subPackages = [ "cmd/loftd" ];
             testPackages = [
               "./cmd/loftd"
@@ -138,6 +138,21 @@
         in
         {
           inherit dev;
+          dev-deepseek = lib.nixosSystem {
+            system = "x86_64-linux";
+            modules = [
+              (import ./nix/modules/host {
+                inherit self microvm;
+                fixtures = args: (import ./cmd/loftdev/fixtures.nix args) // {
+                  providers = [ ];
+                  models = [ ];
+                  units = { };
+                };
+              })
+              ./nix/modules/targets/dev-vm.nix
+              ./nix/modules/targets/dev-deepseek.nix
+            ];
+          };
           example-google = host [
             self.nixosModules.targets.ssh
             self.nixosModules.agents.claude

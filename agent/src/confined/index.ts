@@ -47,12 +47,31 @@ export class Workspace {
     }
   }
 
-  async read(rel: string, maxBytes?: number): Promise<Buffer> {
+  private async openRead(rel: string, flags = 0) {
     const file = await this.resolve(rel);
-    const handle = await open(file, constants.O_RDONLY | constants.O_NOFOLLOW | (maxBytes === undefined ? 0 : constants.O_NONBLOCK)).catch((err: NodeJS.ErrnoException) => {
+    return open(file, constants.O_RDONLY | constants.O_NOFOLLOW | flags).catch((err: NodeJS.ErrnoException) => {
       if (err.code === "ELOOP") throw new EscapeError(`${rel} is a symbolic link`);
       throw err;
     });
+  }
+
+  async readPrefix(rel: string, buffer: Buffer): Promise<Buffer> {
+    const handle = await this.openRead(rel);
+    try {
+      let used = 0;
+      while (used < buffer.length) {
+        const { bytesRead } = await handle.read(buffer, used, buffer.length - used);
+        if (bytesRead === 0) break;
+        used += bytesRead;
+      }
+      return buffer.subarray(0, used);
+    } finally {
+      await handle.close();
+    }
+  }
+
+  async read(rel: string, maxBytes?: number): Promise<Buffer> {
+    const handle = await this.openRead(rel, maxBytes === undefined ? 0 : constants.O_NONBLOCK);
     try {
       if (maxBytes === undefined) return await handle.readFile();
       const info = await handle.stat();
@@ -113,12 +132,13 @@ export class Workspace {
 
   async walk(rel: string, visit: (file: string) => Promise<boolean>): Promise<void> {
     const queue = [rel];
-    while (queue.length > 0) {
-      const next = queue.shift() ?? ".";
-      for (const entry of await this.list(next)) {
+    for (const next of queue) {
+      const entries = await readdir(await this.resolve(next), { withFileTypes: true });
+      entries.sort((a, b) => a.name < b.name ? -1 : a.name > b.name ? 1 : 0);
+      for (const entry of entries) {
         if (entry.name === ".git" || entry.name === "node_modules") continue;
         const child = path.join(next, entry.name);
-        if (entry.dir) {
+        if (entry.isDirectory()) {
           queue.push(child);
         } else if (!(await visit(child))) {
           return;

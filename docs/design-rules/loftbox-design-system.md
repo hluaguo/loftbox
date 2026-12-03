@@ -75,7 +75,6 @@ Navigation index, surface inventory, and shared UI component map. Rules and visu
 | `QuestionCard`, `HandoffCard`, `ScopePopover`, `BlockedNotice`, `LimitNotice` | cards.tsx | see DESIGN.md §4 | Questions, the desktop handoff, the workspace scope, and blocked or limited turns |
 | `SidePane`, `FilePreview` | side-pane.tsx, file-preview.tsx | `SplitView`, `PaneTabs` | Desktop, Files and Terminal; the in-app viewer for a file |
 | `MainTabs` | main-tabs.tsx | `Tabs` | Task, file and view tabs in the header strip |
-| `Marketplace`, `AppMark`, `ToolsMenu` | marketplace.tsx, app-mark.tsx, tools-menu.tsx | see DESIGN.md §4 | Skills, web apps and admin connectors; the composer's Skills and apps menu |
-| `Routines` | routines.tsx | see DESIGN.md §4 | Saved instructions and schedule reminders |
+| `AvailableTools`, `ToolsMenu` | available-tools.tsx, tools-menu.tsx | see DESIGN.md §4 | Agent skills and configured connectors; the composer's Skills and connectors menu |
 | `Settings`, `SignInCardBody` | settings.tsx, sign-in.tsx | see DESIGN.md §4 | Account, default agent and agent accounts |
 | `RichText` | rich-text.tsx | — | Markdown in replies and previews |

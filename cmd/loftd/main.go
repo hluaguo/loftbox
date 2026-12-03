@@ -216,7 +216,6 @@ func serve(ctx context.Context, log *slog.Logger, args []string) error {
 	client := httpx.Client(30 * time.Second)
 	desktop := &loftd.Desktop{Socket: *socket, Control: control, Clock: clock.Real{}}
 	srv, err := loftd.New(loftd.Config{
-		Routines:   loftd.NewRoutineStore(sessRoot),
 		Tenant:     cfg.Identity.Tenant,
 		Connectors: available,
 		Account: loftd.Account{

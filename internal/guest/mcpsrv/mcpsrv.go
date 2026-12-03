@@ -102,7 +102,7 @@ var tools = []toolSpec{
 		},
 	},
 	{
-		Name: "computer_key", Description: "Press a key such as Return or ctrl+l.",
+		Name: "computer_key", Description: "Press one key. Use lowercase Linux key names such as enter, esc, tab, backspace, delete, space, up, down, left or right, or a single character. For combinations, use computer_hotkey.",
 		InputSchema: schemaObj(map[string]any{"key": map[string]any{"type": "string"}}, "key"),
 		Annotations: map[string]any{"readOnlyHint": false}, command: "press_key",
 		buildParams: func(args map[string]any) (map[string]any, error) {
@@ -114,7 +114,7 @@ var tools = []toolSpec{
 		},
 	},
 	{
-		Name: "computer_hotkey", Description: "Press a combination of keys simultaneously.",
+		Name: "computer_hotkey", Description: "Press keys simultaneously. Use lowercase Linux key names; for example [\"ctrl\", \"l\"] or [\"ctrl\", \"shift\", \"t\"].",
 		InputSchema: schemaObj(map[string]any{"keys": map[string]any{"type": "array", "items": map[string]any{"type": "string"}}}, "keys"),
 		Annotations: map[string]any{"readOnlyHint": false}, command: "hotkey",
 		buildParams: func(args map[string]any) (map[string]any, error) {

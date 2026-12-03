@@ -528,6 +528,31 @@ func TestStatusReportsProbeErrors(t *testing.T) {
 	}
 }
 
+func TestDirectoryRevalidationTracksFileEdits(t *testing.T) {
+	e := newEnv(t)
+	if resp, _ := e.req(t, "PUT", "/files/notes/a.txt", "hello", true); resp.StatusCode != 201 {
+		t.Fatalf("create file: %d", resp.StatusCode)
+	}
+	resp, _ := e.req(t, "GET", "/files/notes", "", true)
+	tag := resp.Header.Get("ETag")
+	if tag == "" {
+		t.Fatal("missing directory ETag")
+	}
+	headers := http.Header{"If-None-Match": {tag}}
+	resp, body := e.reqWith(t, "GET", "/files/notes", "", headers, true)
+	if resp.StatusCode != http.StatusNotModified || body != "" || resp.Header.Get("Cache-Control") != "no-store" {
+		t.Fatalf("unchanged directory: %d, %q, %v", resp.StatusCode, body, resp.Header)
+	}
+	// An in-place write leaves the containing directory's mtime unchanged.
+	if err := os.WriteFile(filepath.Join(e.ws, "notes", "a.txt"), []byte("longer"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	resp, body = e.reqWith(t, "GET", "/files/notes", "", headers, true)
+	if resp.StatusCode != http.StatusOK || !strings.Contains(body, `"size":6`) || resp.Header.Get("ETag") == tag {
+		t.Fatalf("edited file: %d, %q, %v", resp.StatusCode, body, resp.Header)
+	}
+}
+
 func TestFiles(t *testing.T) {
 	e := newEnv(t)
 	if resp, body := e.req(t, "PUT", "/files/notes/a.txt", "hello", true); resp.StatusCode != 201 {

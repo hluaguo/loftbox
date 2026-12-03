@@ -71,7 +71,7 @@ type Gateway struct {
 
 	settings  Defaults
 	toolPrice map[HostedTool]float64
-	egress    EgressPolicy
+	egress    egressView
 	mu        sync.Mutex
 	catalog   map[string]Model
 }
@@ -170,10 +170,16 @@ func New(ctx context.Context, cfg Config, opts Options) (*Gateway, error) {
 	if g.toolPrice == nil {
 		g.toolPrice = map[HostedTool]float64{}
 	}
-	g.egress = cfg.Egress.unique()
-	if _, err := g.Catalog(ctx); err != nil {
+	catalog, err := g.Catalog(ctx)
+	if err != nil {
+		store.Close()
 		return nil, err
 	}
+	models := make([]Model, 0, len(catalog))
+	for _, m := range catalog {
+		models = append(models, m)
+	}
+	g.egress = egressView{EgressPolicy: cfg.Egress.unique(), ProviderHosts: ProviderHosts(models)}
 	return g, nil
 }
 
@@ -280,7 +286,7 @@ func (g *Gateway) toolPrices(_ context.Context) (map[HostedTool]float64, error) 
 }
 
 func (g *Gateway) Egress(_ context.Context) (EgressPolicy, error) {
-	return g.egress, nil
+	return g.egress.EgressPolicy, nil
 }
 
 func (g *Gateway) effective(k Key, reset Period, now time.Time) Key {

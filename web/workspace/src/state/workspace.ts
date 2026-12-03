@@ -53,6 +53,8 @@ export type QueuedPrompt = Prompt & { readonly key: string }
 
 export type SessionView = {
   items: TimelineItem[]
+  // Earlier items have no actionable permissions. A repeated live prompt can reopen one.
+  permissionScanStart: number
   plan: PlanEntry[] | null
   planExpired: boolean
   config: SessionConfigOption[]
@@ -142,7 +144,7 @@ function pendingCard(view: SessionView | undefined, kind: string): boolean {
 }
 
 export function emptyView(): SessionView {
-  return { items: [], plan: null, planExpired: false, config: [], usage: null, running: false, queue: [], commands: [], outcomeUnknown: null, actionError: null, chunkBoundary: true }
+  return { items: [], permissionScanStart: 0, plan: null, planExpired: false, config: [], usage: null, running: false, queue: [], commands: [], outcomeUnknown: null, actionError: null, chunkBoundary: true }
 }
 
 let keySeq = 0
@@ -152,7 +154,9 @@ function nextKey(prefix: string): string {
 }
 
 function requestKey(): string {
-  return crypto.randomUUID()
+  if (typeof crypto.randomUUID === "function") return crypto.randomUUID()
+  const bytes = crypto.getRandomValues(new Uint8Array(16))
+  return Array.from(bytes, (byte) => byte.toString(16).padStart(2, "0")).join("")
 }
 
 function enqueue(value: Prompt): QueuedPrompt {
@@ -305,13 +309,19 @@ export function endTurn(view: SessionView, status: TurnEnd, at = Date.now()): vo
 }
 
 function closePermissions(view: SessionView, keep?: ReadonlySet<string>) {
-  for (const item of view.items) {
-    if (item.kind !== "permission" || item.answer !== null || item.closed !== null) continue
-    if (keep?.has(item.requestId)) continue
+  let nextStart = view.items.length
+  for (let index = view.permissionScanStart; index < view.items.length; index++) {
+    const item = view.items[index]
+    if (item?.kind !== "permission" || item.answer !== null || item.closed !== null) continue
+    if (keep?.has(item.requestId)) {
+      nextStart = Math.min(nextStart, index)
+      continue
+    }
     const tool = view.items.find((t) => t.kind === "tool" && t.call.toolCallId === item.toolCall.toolCallId)
     const status = tool && tool.kind === "tool" ? tool.call.status : null
     item.closed = status === "completed" ? "allowed" : status === "failed" ? "declined" : "unanswered"
   }
+  view.permissionScanStart = nextStart
 }
 
 export type ChangedInReply = {
@@ -339,8 +349,13 @@ export function changedInReply(items: readonly TimelineItem[]): ChangedInReply {
 }
 
 export function pendingPermission(view: SessionView | undefined): Extract<TimelineItem, { kind: "permission" }> | null {
-  const found = view?.items.findLast((item) => item.kind === "permission" && item.answer === null && item.closed === null)
-  return found && found.kind === "permission" ? found : null
+  if (view) {
+    for (let index = view.items.length - 1; index >= view.permissionScanStart; index--) {
+      const item = view.items[index]
+      if (item?.kind === "permission" && item.answer === null && item.closed === null) return item
+    }
+  }
+  return null
 }
 
 export function waitingCard(view: SessionView | undefined): boolean {
@@ -557,15 +572,16 @@ export function createWorkspace(channel: AcpChannel, keys: VaultKeys = createVau
     }
   }
 
-  const upsertSummary = (draft: WorkspaceState, summary: SessionSummary) => {
-    const wasBusy = draft.sessions.find((s) => s.id === summary.id)?.busy === true
-    const saved = { ...summary, pendingPermission: summary.pendingPermission ? { ...summary.pendingPermission } : undefined }
-    reconcile([saved, ...draft.sessions.filter((s) => s.id !== summary.id)].toSorted((a, b) => b.updated.localeCompare(a.updated)), "id")(draft.sessions)
+  const applySummaryStatus = (draft: WorkspaceState, summary: SessionSummary, wasBusy: boolean) => {
     const v = draft.views[summary.id]
     if (v) {
       v.running = summary.busy
-      for (const item of v.items) {
-        if (item.kind === "permission" && item.answer === null && item.closed === null && !summary.pendingPermission) item.closed = "unanswered"
+      if (!summary.pendingPermission) {
+        for (let i = v.permissionScanStart; i < v.items.length; i++) {
+          const item = v.items[i]
+          if (item?.kind === "permission" && item.answer === null && item.closed === null) item.closed = "unanswered"
+        }
+        v.permissionScanStart = v.items.length
       }
     }
     const decision = admitUnread({
@@ -580,6 +596,17 @@ export function createWorkspace(channel: AcpChannel, keys: VaultKeys = createVau
       delete draft.settled[summary.id]
       saveSettled(draft)
     }
+  }
+
+  const copySummary = (summary: SessionSummary) => ({
+    ...summary, pendingPermission: summary.pendingPermission ? { ...summary.pendingPermission } : undefined,
+  })
+
+  const upsertSummary = (draft: WorkspaceState, summary: SessionSummary) => {
+    const wasBusy = draft.sessions.find((s) => s.id === summary.id)?.busy === true
+    const next = [copySummary(summary), ...draft.sessions.filter((s) => s.id !== summary.id)]
+    reconcile(next.sort((a, b) => b.updated.localeCompare(a.updated)), "id")(draft.sessions)
+    applySummaryStatus(draft, summary, wasBusy)
   }
 
   const vaultViews = new Map<string, VaultView>()
@@ -704,16 +731,21 @@ export function createWorkspace(channel: AcpChannel, keys: VaultKeys = createVau
           return
         }
         case "sessions": {
-          const ids = new Set(message.sessions.map((s) => s.id))
-          for (const summary of message.sessions) upsertSummary(draft, summary)
-          for (let index = draft.sessions.length - 1; index >= 0; index -= 1) {
-            const session = draft.sessions[index]
-            if (session && !ids.has(session.id)) draft.sessions.splice(index, 1)
+          const busy = new Map(draft.sessions.map((s) => [s.id, s.busy]))
+          const summaries = new Map<string, SessionSummary>()
+          for (const summary of message.sessions) {
+            applySummaryStatus(draft, summary, busy.get(summary.id) === true)
+            busy.set(summary.id, summary.busy)
+            summaries.delete(summary.id)
+            summaries.set(summary.id, copySummary(summary))
           }
+          // A single summary moves ahead of equal timestamps. Preserve that order for snapshots.
+          const ordered = [...summaries.values()].reverse().sort((a, b) => b.updated.localeCompare(a.updated))
+          reconcile(ordered, "id")(draft.sessions)
           draft.sessionsLoaded = true
           if (awaitingSessions) {
             awaitingSessions = false
-            if (draft.activeId && ids.has(draft.activeId)) reattach = draft.activeId
+            if (draft.activeId && summaries.has(draft.activeId)) reattach = draft.activeId
             else resyncing = false
           }
           return
@@ -745,6 +777,7 @@ export function createWorkspace(channel: AcpChannel, keys: VaultKeys = createVau
             firstDispatch = undefined
           } else {
             v.items = []
+            v.permissionScanStart = 0
             v.plan = null
             v.planExpired = false
             v.usage = null
@@ -783,9 +816,9 @@ export function createWorkspace(channel: AcpChannel, keys: VaultKeys = createVau
             }
             else applyUpdate(v, message.update, messageTime(message.at, message.replay))
           }
-          const owner = draft.sessions.find((s) => s.id === message.id)?.agent
-          if (owner && message.update.sessionUpdate === "available_commands_update") {
-            draft.commands[owner] = message.update.availableCommands.map((command) => ({ ...command }))
+          if (message.update.sessionUpdate === "available_commands_update") {
+            const owner = draft.sessions.find((s) => s.id === message.id)?.agent
+            if (owner) draft.commands[owner] = message.update.availableCommands.map((command) => ({ ...command }))
           }
           return
         }
@@ -803,11 +836,13 @@ export function createWorkspace(channel: AcpChannel, keys: VaultKeys = createVau
             })
             replayPending.get(message.id)?.add(message.requestId)
           }
-          const item = v.items.find((existing) => existing.kind === "permission" && existing.requestId === message.requestId)
+          const index = v.items.findIndex((existing) => existing.kind === "permission" && existing.requestId === message.requestId)
+          const item = v.items[index]
           if (item?.kind === "permission") {
             if (!message.replay) {
               item.answer = null
               item.closed = null
+              v.permissionScanStart = Math.min(v.permissionScanStart, index)
             }
             return
           }
@@ -1054,7 +1089,7 @@ export function createWorkspace(channel: AcpChannel, keys: VaultKeys = createVau
       setState((draft) => {
         draft.phase = next
         for (const session of draft.sessions) {
-          clearPending(draft.sessions, session.id)
+          if (session.pendingPermission) Object.assign(session, { pendingPermission: undefined })
           const existing = draft.views[session.id]
           if (existing) {
             closePermissions(existing)

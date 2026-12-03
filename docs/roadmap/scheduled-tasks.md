@@ -8,7 +8,7 @@ The user can delegate recurring work, such as preparing a weekly report from sal
 
 ## Implemented foundation
 
-Routines currently save instructions and once, daily or weekly reminders in the tenant volume. They survive VM sleep and sign-out; users can mark a due reminder handled, inspect reminder history, or prepare a normal task draft. No reminder wakes a VM or submits a prompt automatically.
+Scheduling is deferred. The former reminder-only Routines UI and API have been removed; legacy tenant files are retained without being read or executed. This proposal describes future behavior, not a shipped feature.
 
 The intended standing authorization has no time-based expiry: it persists until the user pauses or deletes the routine, or the admin suspends the tenant. This is a future execution policy, not a change to the current eight-hour interactive login. IdP removal alone is not yet a revocation signal.
 

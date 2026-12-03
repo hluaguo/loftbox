@@ -455,7 +455,7 @@ test("a settled file step names the action instead of the raw tool", async () =>
 
 test("the Skills menu says what it is when the agent offers none", async () => {
   render(composerHarness(createTestLoftd({ delayScale: 0 }), emptyDraft, noop))
-  fireEvent.click(screen.getByRole("button", { name: "Skills and apps" }))
+  fireEvent.click(screen.getByRole("button", { name: "Skills and connectors" }))
   expect(await screen.findByText("No skills yet.")).toBeTruthy()
   expect(screen.getByText(/Skills come from your agent/)).toBeTruthy()
 })

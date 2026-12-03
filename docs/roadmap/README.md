@@ -1,6 +1,6 @@
 # Roadmap
 
-Loftbox has the foundations of an isolated, persistent AI workspace: agents, files, a desktop, a terminal, app discovery and admin governance. These proposals extend the private AI workplace described in the [product strategy](../product-rules/STRATEGY.md), helping employees repeat useful work and keep its context and results. The strategy’s deployment and validation milestones take precedence over this feature ranking.
+Loftbox has the foundations of an isolated, persistent AI workspace: agents, files, a desktop, a terminal, configured connectors and operator policy. These proposals extend the private AI workplace described in the [product strategy](../product-rules/STRATEGY.md), helping employees repeat useful work and keep its context and results. The strategy’s deployment and validation milestones take precedence over this feature ranking.
 
 This directory contains proposals, in priority order, not promises of dates or descriptions of shipped behaviour. [PRODUCT.md](../../PRODUCT.md) remains the source of truth for what exists. Each proposal answers the [feature gate](../product-rules/PRINCIPLES.md#1-serve-real-work-pursue-excellence) and records the first useful release, boundaries and acceptance criteria. Resolve its remaining design decisions and update the product and design rules when implementing it.
 
@@ -12,7 +12,7 @@ The [native Pi harness, progressive MCP discovery and Office tools](../architect
 
 | Priority | Feature | Outcome | Status |
 |---|---|---|---|
-| 1 | [Scheduled tasks](scheduled-tasks.md) | Delegate work that starts even when Loftbox is closed. | Reminder foundation implemented — unattended execution exploratory |
+| 1 | [Scheduled tasks](scheduled-tasks.md) | Delegate work that starts even when Loftbox is closed. | Deferred — unattended execution exploratory |
 | 2 | [Connected apps](connected-apps.md) | Connect existing work accounts and use their data without manual connector setup. | Proposed |
 | 3 | [Reusable skills](reusable-skills.md) | Save a successful way of working and reuse it in a new task. | Proposed |
 | 4 | [Notifications](notifications.md) | Know when work finishes, fails or needs a decision without watching a tab. | Proposed |

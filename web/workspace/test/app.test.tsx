@@ -292,7 +292,7 @@ test("chooses the draft agent in the composer and remembers an explicit default"
 test("a skill from the composer menu shows as a chip and sends as its command", async () => {
   renderApp()
   await openableTask(/Q3 sales summary/)
-  screen.getByRole("button", { name: "Skills and apps" }).click()
+  screen.getByRole("button", { name: "Skills and connectors" }).click()
   const skills = await screen.findByRole("region", { name: "Skills" })
   expect(within(skills).getByText(/From your admin/)).toBeTruthy()
   within(skills).getByRole("button", { name: /Meeting notes/ }).click()

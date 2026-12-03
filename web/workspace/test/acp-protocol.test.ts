@@ -3,7 +3,7 @@ import type { AcpChannel, ClientMessage, ConnectionPhase, ServerMessage } from "
 import { createMemoryVaultKeys } from "@loftbox/shared/api"
 import { createRoot, flush } from "solid-js"
 import { expect, test, vi } from "vitest"
-import { createWorkspace, needsYouReason, statusOf, type Workspace } from "../src/state/workspace.ts"
+import { createWorkspace, needsYouReason, pendingPermission, statusOf, type Workspace } from "../src/state/workspace.ts"
 
 class FakeChannel implements AcpChannel {
   readonly sent: ClientMessage[] = []
@@ -91,6 +91,26 @@ test("agents carries the default agent and the per-agent sign-in state", () => {
   expect(workspace.state.agents.find((agent) => agent.default)?.name).toBe("claude")
   expect(workspace.state.agents[1]).toMatchObject({ signIn: "user", ready: false, connected: false })
   dispose()
+})
+
+test("new tasks receive distinct request IDs on private HTTP origins", () => {
+  const channel = new FakeChannel()
+  const { workspace, dispose } = mount(channel)
+  const getRandomValues = crypto.getRandomValues.bind(crypto)
+  vi.stubGlobal("crypto", { getRandomValues })
+  try {
+    workspace.start("loft", { text: "First task", attachments: [] })
+    const first = channel.last("session.new").requestId
+    channel.deliver({ type: "session", id: "first", session: meta("first", "First task"), requestId: first })
+    workspace.start("loft", { text: "Second task", attachments: [] })
+    const second = channel.last("session.new").requestId
+    expect(first).toBeTruthy()
+    expect(second).toBeTruthy()
+    expect(second).not.toBe(first)
+  } finally {
+    vi.unstubAllGlobals()
+    dispose()
+  }
 })
 
 test("session.new swaps the pending task for the created session and sends the queued prompt", () => {
@@ -459,6 +479,26 @@ test("reconnect resynchronizes all task summaries and replays outcomes without s
   expect(workspace.state.sessions.find((s) => s.id === "s2")).toMatchObject({ busy: false })
   expect(workspace.state.sessions.find((s) => s.id === "s2")?.pendingPermission).toBeUndefined()
   expect(channel.sent.filter((m) => m.type === "prompt")).toHaveLength(0)
+  dispose()
+})
+
+test("a pending live permission can reopen an earlier replayed card and survive replay.done", () => {
+  const channel = new FakeChannel()
+  const { workspace, dispose } = mount(channel)
+  channel.deliver({ type: "session", id: "s1", session: meta("s1", "Pricing"), replay: true })
+  const prompt = { type: "permission", id: "s1", requestId: "p1", toolCall: { toolCallId: "t1" }, options: [] } as const
+  channel.deliver({ ...prompt, replay: true })
+  channel.deliver({ type: "turn", id: "s1", status: "finished", replay: true })
+  flush()
+  expect(pendingPermission(workspace.state.views.s1)).toBeNull()
+  channel.deliver(prompt)
+  channel.deliver({ type: "replay.done", id: "s1" })
+  flush()
+  expect(pendingPermission(workspace.state.views.s1)?.requestId).toBe("p1")
+  expect(workspace.state.views.s1?.items).toHaveLength(1)
+  channel.deliver({ type: "permission.resolved", id: "s1", requestId: "p1", outcome: { outcome: "cancelled" } })
+  flush()
+  expect(pendingPermission(workspace.state.views.s1)).toBeNull()
   dispose()
 })
 

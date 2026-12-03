@@ -74,3 +74,47 @@ func TestSubscriberPopAllReleasesTheBudget(t *testing.T) {
 		t.Fatal("an empty queue pops nil")
 	}
 }
+
+func TestSubscriberReplayPrecedesLiveEventsWithBoundedBatches(t *testing.T) {
+	sub := newSubscriber()
+	sub.enqueue(wsServerMsg{Type: "agents"})
+	events := make([]SessionEvent, maxQueuedMessages+1)
+	for i := range events {
+		events[i].Update = json.RawMessage(`{"sessionUpdate":"agent_message_chunk"}`)
+	}
+	sub.startReplay(wsServerMsg{Type: "session", ID: "s"}, events, nil, wsServerMsg{Type: "replay.done", ID: "s"}, false)
+	sub.enqueue(wsServerMsg{Type: "turn", ID: "s", Status: "finished"})
+	seen, updates := 0, 0
+	done := false
+	for batch := sub.popAll(); len(batch) > 0; batch = sub.popAll() {
+		size := 0
+		for _, msg := range batch {
+			size += msg.sizeBytes()
+			if seen == 0 && msg.Type != "agents" {
+				t.Fatal("agents must precede replay")
+			}
+			if seen == 1 && msg.Type != "session" {
+				t.Fatal("session header must precede history")
+			}
+			if msg.Type == "update" {
+				if done {
+					t.Fatal("history after replay.done")
+				}
+				updates++
+			}
+			if msg.Type == "replay.done" {
+				done = true
+			}
+			if msg.Type == "turn" && !done {
+				t.Fatal("live turn overtook replay")
+			}
+			seen++
+		}
+		if size > maxQueuedBytes || len(batch) > maxQueuedMessages {
+			t.Fatal("replay writer batch exceeded queue bounds")
+		}
+	}
+	if updates != len(events) || seen != len(events)+4 || !done || isClosed(sub) {
+		t.Fatalf("incomplete replay: updates=%d messages=%d done=%v closed=%v", updates, seen, done, isClosed(sub))
+	}
+}

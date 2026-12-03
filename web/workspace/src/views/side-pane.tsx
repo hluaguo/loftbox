@@ -10,7 +10,7 @@ import { PaneTabs } from "@loftbox/shared/ui/tabs"
 import { FileInput, FileInputTrigger } from "@ui-sdk/solid/file-input"
 import { Button as BaseButton } from "@ui-sdk/solid/button"
 import { Input } from "@ui-sdk/solid/input"
-import { createSignal, For, Show, untrack } from "solid-js"
+import { createMemo, createSignal, For, Show, untrack } from "solid-js"
 import { useLoftd } from "../loftd-context.ts"
 import { fileName, formatBytes, relativeTime } from "./format.ts"
 
@@ -99,9 +99,12 @@ function recent(entry: WorkspaceEntry): boolean {
 
 type FileFailure = { readonly path: string; readonly details: string }
 
+const FILE_PAGE = 40
+
 type FileListProps = {
   readonly label: string
   readonly entries: readonly WorkspaceEntry[]
+  readonly filter: string
   readonly highlight: string | null
   readonly confirmingPath: string | null
   readonly class?: string
@@ -114,18 +117,49 @@ type FileListProps = {
 
 function FileList(props: FileListProps) {
   const { files } = useLoftd()
+  const [limit, setLimit] = createSignal(FILE_PAGE)
+  const [focusedPath, setFocusedPath] = createSignal<string | undefined>()
+  useTrackedEffect(() => props.filter, () => { setLimit(FILE_PAGE) })
+  const visible = createMemo(() => {
+    if (props.entries.length <= limit()) return props.entries
+    const rows = props.entries.slice(0, limit())
+    const pinned = new Set([props.highlight, props.confirmingPath, focusedPath()].filter(Boolean))
+    for (const entry of rows) pinned.delete(entry.path)
+    for (let index = limit(); pinned.size && index < props.entries.length; index++) {
+      const entry = props.entries[index]
+      if (entry && pinned.delete(entry.path)) rows.push(entry)
+    }
+    return rows
+  })
+  let focusPath: string | undefined
+  const showMore = () => {
+    const shown = new Set(visible().map((entry) => entry.path))
+    focusPath = props.entries.slice(limit(), limit() + FILE_PAGE).find((entry) => !shown.has(entry.path))?.path
+    setLimit(limit() + FILE_PAGE)
+  }
   return (
-    <ul aria-label={props.label} class={cls("p-2", props.class)}>
-      <For each={props.entries} keyed={(entry) => entry.path}>
+    <ul
+      aria-label={props.label}
+      class={cls("p-2", props.class)}
+      onFocusIn={(event) => setFocusedPath(event.target.closest<HTMLElement>("[data-file-path]")?.dataset.filePath)}
+      onFocusOut={(event) => { if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setFocusedPath(undefined) }}
+    >
+      <For each={visible()} keyed={(entry) => entry.path}>
         {(entry) => {
           let rowButton: HTMLButtonElement | undefined
           let deleteButton: HTMLButtonElement | undefined
           let restoring = false
           return (
-            <li class={cls("group flex flex-col rounded-lg transition-colors hover:bg-hover focus-within:bg-hover motion-reduce:transition-none", entry().path === props.highlight && "bg-accent-soft")}>
+            <li data-file-path={entry().path} class={cls("group flex flex-col rounded-lg transition-colors hover:bg-hover focus-within:bg-hover motion-reduce:transition-none", entry().path === props.highlight && "bg-accent-soft")}>
               <div class="flex min-w-0 items-center">
                 <BaseButton
-                  ref={(element) => { rowButton = element }}
+                  ref={(element) => {
+                    rowButton = element
+                    if (focusPath === entry().path) {
+                      focusPath = undefined
+                      queueMicrotask(() => element.focus())
+                    }
+                  }}
                   aria-label={`Open ${entry().path}`}
                   class="flex min-w-0 flex-1 cursor-pointer items-center gap-3 rounded-lg px-2 py-2 text-start"
                   onClick={() => (entry().kind === "dir" ? props.onNavigate(entry().path) : props.onOpen(entry().path))}
@@ -179,6 +213,9 @@ function FileList(props: FileListProps) {
           )
         }}
       </For>
+      <Show when={visible().length < props.entries.length}>
+        <li><Button size="sm" variant="ghost" aria-label={`Show more files in ${props.label}`} onClick={showMore}>Show more files</Button></li>
+      </Show>
     </ul>
   )
 }
@@ -199,6 +236,7 @@ function FilesPane(props: { highlight: string | null; highlightAttempt?: number;
   const initial = untrack(() => parentOf(props.highlight ?? ""))
   const [current, setCurrent] = createSignal(initial)
   const [entries, setEntries] = createSignal<readonly WorkspaceEntry[]>([])
+  const [filter, setFilter] = createSignal("")
   const [loading, setLoading] = createSignal(true)
   const [listError, setListError] = createSignal<string | null>(null)
   const [confirmingPath, setConfirmingPath] = createSignal<string | null>(null)
@@ -259,6 +297,7 @@ function FilesPane(props: { highlight: string | null; highlightAttempt?: number;
   const navigate = (path: string) => {
     if (path === directory) return
     directory = path
+    setFilter("")
     setCurrent(path)
     setConfirmingPath(null)
     setFailure(null)
@@ -268,17 +307,18 @@ function FilesPane(props: { highlight: string | null; highlightAttempt?: number;
     syncWatch(props.visible)
   }
   useTrackedEffect(() => [props.highlight, props.highlightAttempt] as const, ([path]) => {
-    if (path !== null) navigate(parentOf(path))
+    if (path !== null) {
+      setFilter("")
+      navigate(parentOf(path))
+    }
   })
-  const outputs = () => {
-    const wanted = new Set(props.taskFiles ?? [])
-    return entries().filter((entry) => wanted.has(entry.path))
-  }
-  const others = () => {
-    const wanted = new Set(props.taskFiles ?? [])
-    return entries().filter((entry) => !wanted.has(entry.path))
-  }
-  const grouped = () => outputs().length > 0
+  const matching = createMemo(() => {
+    const query = filter().toLowerCase()
+    return query ? entries().filter((entry) => fileName(entry.path).toLowerCase().includes(query)) : entries()
+  })
+  const wanted = createMemo(() => new Set(props.taskFiles ?? []))
+  const outputs = createMemo(() => wanted().size ? matching().filter((entry) => wanted().has(entry.path)) : [])
+  const others = createMemo(() => outputs().length ? matching().filter((entry) => !wanted().has(entry.path)) : matching())
   const askDelete = (path: string) => {
     setFailure(null)
     setConfirmingPath(path)
@@ -383,6 +423,9 @@ function FilesPane(props: { highlight: string | null; highlightAttempt?: number;
           </FileInputTrigger>
         </FileInput>
       </div>
+      <Show when={entries().length > FILE_PAGE || filter()}>
+        <Input aria-label="Filter files in this folder" placeholder="Filter files in this folder" value={filter()} onValueChange={setFilter} class="mx-3 mb-1 h-8 shrink-0 rounded-lg border border-edge bg-raised px-2 text-[13px] text-ink" />
+      </Show>
       <Show when={uploading()}>
         <output class="flex shrink-0 items-center gap-2 px-4 py-2 text-xs text-ink-muted">
           <Spinner /> Uploading files…
@@ -434,21 +477,24 @@ function FilesPane(props: { highlight: string | null; highlightAttempt?: number;
         }
       >
         <Show
-          when={entries().length > 0}
+          when={matching().length > 0}
           fallback={
-            <EmptyState icon="folder" title={current().length > 0 ? "This folder is empty" : "No files yet"}>
-              {current().length > 0
-                ? "Upload files here, or ask your agent to save something in this folder."
-                : "Files you upload or your agent creates show up here."}
-            </EmptyState>
+            <Show when={!filter()} fallback={<EmptyState icon="search" title="No matching files" />}>
+              <EmptyState icon="folder" title={current().length > 0 ? "This folder is empty" : "No files yet"}>
+                {current().length > 0
+                  ? "Upload files here, or ask your agent to save something in this folder."
+                  : "Files you upload or your agent creates show up here."}
+              </EmptyState>
+            </Show>
           }
         >
           <Show
-            when={grouped()}
+            when={outputs().length > 0}
             fallback={
               <FileList
                 label="Workspace files"
-                entries={entries()}
+                entries={matching()}
+                filter={filter()}
                 highlight={props.highlight}
                 confirmingPath={confirmingPath()}
                 class="min-h-0 flex-1 overflow-y-auto"
@@ -466,6 +512,7 @@ function FilesPane(props: { highlight: string | null; highlightAttempt?: number;
                 <FileList
                   label="This task's outputs"
                   entries={outputs()}
+                  filter={filter()}
                   highlight={props.highlight}
                   confirmingPath={confirmingPath()}
                   onOpen={props.onOpen}
@@ -481,6 +528,7 @@ function FilesPane(props: { highlight: string | null; highlightAttempt?: number;
                   <FileList
                     label="Other workspace files"
                     entries={others()}
+                    filter={filter()}
                     highlight={props.highlight}
                     confirmingPath={confirmingPath()}
                     onOpen={props.onOpen}

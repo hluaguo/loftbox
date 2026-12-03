@@ -45,6 +45,11 @@ func measureList(t *testing.T, sessions, updates int) listCost {
 	if _, err := store.List(); err != nil {
 		t.Fatalf("warm list: %v", err)
 	}
+	// Warm the filesystem above, but measure decoding without a prior summary snapshot.
+	store, err = acp.NewSessionStore(root)
+	if err != nil {
+		t.Fatal(err)
+	}
 	var before, after runtime.MemStats
 	runtime.GC()
 	runtime.ReadMemStats(&before)

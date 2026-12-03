@@ -7,7 +7,6 @@ import (
 	"errors"
 	"net/http"
 	"sync"
-	"time"
 
 	"github.com/coder/websocket"
 )
@@ -28,6 +27,8 @@ type wsClientMsg struct {
 	MethodID  string             `json:"methodId,omitempty"`
 	Action    string             `json:"action,omitempty"`
 	Key       string             `json:"key,omitempty"`
+
+	BatchReplay bool `json:"batchReplay,omitempty"`
 }
 
 func (m wsClientMsg) targetID() string {
@@ -96,6 +97,7 @@ type wsServerMsg struct {
 	Code          string             `json:"code,omitempty"`
 	Replay        bool               `json:"replay,omitempty"`
 	At            string             `json:"at,omitempty"`
+	Events        []wsServerMsg      `json:"events,omitempty"`
 }
 
 const (
@@ -107,6 +109,7 @@ const (
 type wsSubscriber struct {
 	attachedSession string
 	mu              sync.Mutex
+	replay          *wsReplay
 	queue           []wsServerMsg
 	queued          int
 	notify          chan struct{}
@@ -191,6 +194,9 @@ func (s *wsSubscriber) enqueue(msg wsServerMsg) {
 func (s *wsSubscriber) popAll() []wsServerMsg {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if s.replay != nil {
+		return s.popReplay()
+	}
 	if len(s.queue) == 0 {
 		return nil
 	}
@@ -344,7 +350,7 @@ func (m *Manager) handleWSMessage(ctx context.Context, sub *wsSubscriber, req ws
 			return
 		}
 		meta := snap.Meta
-		sub.enqueue(wsServerMsg{
+		header := wsServerMsg{
 			Type:          "session",
 			ID:            meta.ID,
 			Session:       &meta,
@@ -355,39 +361,8 @@ func (m *Manager) handleWSMessage(ctx context.Context, sub *wsSubscriber, req ws
 			Pending:       snap.Pending,
 			RequestID:     req.RequestID,
 			Replay:        true,
-		})
-		for _, event := range snap.Events {
-			msg := wsServerMsg{Type: "update", ID: meta.ID, Update: event.Update, Replay: true}
-			if !event.At.IsZero() {
-				msg.At = event.At.Format(time.RFC3339Nano)
-			}
-			if event.Status != "" {
-				msg.Type = "turn"
-				msg.Status = event.Status
-				msg.StopReason = event.StopReason
-				msg.Error = event.Error
-			} else if event.Permission != nil {
-				msg.Type = "permission"
-				msg.RequestID = event.Permission.RequestID
-				msg.ToolCall = event.Permission.ToolCall
-				msg.Options = event.Permission.Options
-			} else if event.Outcome != nil {
-				msg.Type = "permission.resolved"
-				msg.RequestID = event.RequestID
-				msg.Outcome = event.Outcome
-			}
-			sub.enqueue(msg)
 		}
-		for _, pp := range snap.PendingPerms {
-			sub.enqueue(wsServerMsg{
-				Type:      "permission",
-				ID:        pp.ID,
-				RequestID: pp.RequestID,
-				ToolCall:  pp.ToolCall,
-				Options:   pp.Options,
-			})
-		}
-		sub.enqueue(wsServerMsg{Type: "replay.done", ID: meta.ID, RequestID: req.RequestID})
+		sub.startReplay(header, snap.Events, snap.PendingPerms, wsServerMsg{Type: "replay.done", ID: meta.ID, RequestID: req.RequestID}, req.BatchReplay)
 		m.mu.Unlock()
 
 	case "prompt":

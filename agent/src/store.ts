@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { DatabaseSync } from "node:sqlite";
+import { DatabaseSync, type StatementSync } from "node:sqlite";
 
 import type { ToolKind } from "@agentclientprotocol/sdk";
 import type { Message } from "@earendil-works/pi-ai";
@@ -24,6 +24,13 @@ export type Usage = { input: number; output: number; cacheRead: number; cacheWri
 
 type SessionRow = { id: string; title: string; model: string; mode: string; system_prompt: string; created: number; updated: number };
 
+// Index the small billing record in sequence order, including hidden history.
+// Keep damaged JSON for the reader to report without preventing other sessions from opening.
+const billedUsage = `case
+  when not json_valid(message) then message
+  when json_extract(message, '$.role') = 'assistant' then coalesce(message -> '$.usage', 'null')
+end`;
+
 const schema = `
 create table if not exists sessions (
   id text primary key,
@@ -41,6 +48,8 @@ create table if not exists messages (
   hidden integer not null default 0,
   primary key (session_id, seq)
 );
+create index if not exists visible_messages on messages (session_id, seq) where hidden = 0;
+create index if not exists message_usage on messages (session_id, seq, ${billedUsage}) where (${billedUsage}) is not null;
 create table if not exists mcp_disclosures (
   session_id text not null references sessions(id) on delete cascade,
   server text not null,
@@ -67,12 +76,19 @@ function toSession(r: SessionRow): Session {
 export class Store {
   readonly db: DatabaseSync;
   readonly now: () => number;
+  private readonly insertMessage: StatementSync;
+  private readonly touchSession: StatementSync;
 
   constructor(file: string, now: () => number = Date.now) {
     this.db = new DatabaseSync(file);
     this.now = now;
     this.db.exec("pragma journal_mode = wal; pragma foreign_keys = on;");
     this.db.exec(schema);
+    this.insertMessage = this.db.prepare(`
+      insert into messages (session_id, seq, message)
+      select ?, coalesce(max(seq), 0) + 1, ? from messages where session_id = ?
+      returning seq`);
+    this.touchSession = this.db.prepare("update sessions set updated = ? where id = ?");
     const toolColumns = this.db.prepare("pragma table_info(tool_calls)").all() as { name: string }[];
     if (!toolColumns.some((column) => column.name === "kind")) this.db.exec("alter table tool_calls add column kind text");
   }
@@ -97,6 +113,10 @@ export class Store {
     return (this.db.prepare("select * from sessions order by updated desc").all() as SessionRow[]).map(toSession);
   }
 
+  sessionSummaries(): Pick<Session, "id" | "title" | "updated">[] {
+    return this.db.prepare("select id, title, updated from sessions order by updated desc").all() as Pick<Session, "id" | "title" | "updated">[];
+  }
+
   updateSession(id: string, patch: { title?: string; model?: string; mode?: Mode }): Session | undefined {
     const s = this.session(id);
     if (s === undefined) return undefined;
@@ -109,11 +129,24 @@ export class Store {
     return this.db.prepare("delete from sessions where id = ?").run(id).changes > 0;
   }
 
+  lastSequence(id: string): number {
+    const row = this.db.prepare("select coalesce(max(seq), 0) as seq from messages where session_id = ?").get(id) as { seq: number };
+    return row.seq;
+  }
+
   append(id: string, message: Message): number {
-    const row = this.db.prepare("select coalesce(max(seq), 0) + 1 as next from messages where session_id = ?").get(id) as { next: number };
-    this.db.prepare("insert into messages (session_id, seq, message) values (?, ?, ?)").run(id, row.next, JSON.stringify(message));
-    this.db.prepare("update sessions set updated = ? where id = ?").run(this.now(), id);
-    return row.next;
+    const json = JSON.stringify(message);
+    const updated = this.now();
+    this.db.exec("savepoint append_message");
+    try {
+      const row = this.insertMessage.get(id, json, id) as { seq: number };
+      this.touchSession.run(updated, id);
+      this.db.exec("release append_message");
+      return row.seq;
+    } catch (error) {
+      if (this.db.isTransaction) this.db.exec("rollback to append_message; release append_message");
+      throw error;
+    }
   }
 
   messages(id: string, includeHidden = false): StoredMessage[] {
@@ -126,7 +159,7 @@ export class Store {
   }
 
   hideThrough(id: string, seq: number): void {
-    this.db.prepare("update messages set hidden = 1 where session_id = ? and seq <= ?").run(id, seq);
+    this.db.prepare("update messages set hidden = 1 where session_id = ? and hidden = 0 and seq <= ?").run(id, seq);
   }
 
   recordToolCall(id: string, callId: string, name: string, args: unknown, status: ToolCallStatus, kind?: ToolKind): void {
@@ -154,13 +187,14 @@ export class Store {
 
   usage(id: string): Usage {
     const total: Usage = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, costUsd: 0 };
-    for (const { message } of this.messages(id, true)) {
-      if (message.role !== "assistant") continue;
-      total.input += message.usage.input;
-      total.output += message.usage.output;
-      total.cacheRead += message.usage.cacheRead;
-      total.cacheWrite += message.usage.cacheWrite;
-      total.costUsd += message.usage.cost.total;
+    const rows = this.db.prepare(`select ${billedUsage} as usage from messages where session_id = ? and (${billedUsage}) is not null order by seq`).iterate(id);
+    for (const row of rows) {
+      const usage = JSON.parse(row.usage as string) as Extract<Message, { role: "assistant" }>["usage"];
+      total.input += usage.input;
+      total.output += usage.output;
+      total.cacheRead += usage.cacheRead;
+      total.cacheWrite += usage.cacheWrite;
+      total.costUsd += usage.cost.total;
     }
     return total;
   }

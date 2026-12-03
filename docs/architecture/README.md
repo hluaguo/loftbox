@@ -21,9 +21,9 @@ Where each part of Loftbox lives, how the parts talk to each other, and the trap
 | Path | Contents |
 | --- | --- |
 | `cmd/loftbox`, `internal/host` | host binary: portal, egress proxy, slot QEMU args (`slotvm`), and the operator commands `init`, `deploy`, `rollback`, `secrets` |
-| `cmd/loftd`, `internal/guest` | guest binary: `loftd` (workspace UI, files, desktop, Cua gate, routines), `acp` (the ACP client), `mcpsrv` (computer MCP), `pty`, `setup` (tenant binding), `vault` (encrypted agent homes) |
+| `cmd/loftd`, `internal/guest` | guest binary: `loftd` (workspace UI, files, desktop, Cua gate), `acp` (the ACP client), `mcpsrv` (computer MCP), `pty`, `setup` (tenant binding), `vault` (encrypted agent homes) |
 | `cmd/loftdev` | local development tooling, the stub provider and the dev host's fixtures (`fixtures.nix`) |
-| `internal/shared` | addr, clock, confined, httpx, metrics, secret, sessionarchive, tenant; browsertest and reporoot for tests and tooling |
+| `internal/shared` | addr, clock, confined, httpx, metrics, secret, tenant; reporoot for tests and tooling |
 | `gateway/` | headless pass-through proxy, budgets, `prices.json` (generated from pi-ai) |
 | `agent/` | `loft-agent`: the default ACP agent, Node 24 type stripping, no build step, `tsc` for typecheck only |
 | `claude/` | `loft-claude`: Claude Code through Anthropic's Agent SDK, optional and unfree, same Node setup |
@@ -34,4 +34,4 @@ Where each part of Loftbox lives, how the parts talk to each other, and the trap
 
 ## Properties
 
-The table in `PRODUCT.md` §1 (P1–P10) holds until it is changed there. Changing one needs an explicit recorded decision. The static ones are Nix assertions, `loftbox-vet` analyzers or `loft-oxlint` rules; keep them that way rather than restating them here.
+The table in `PRODUCT.md` §1 (P1–P10) holds until it is changed there. Changing one needs an explicit recorded decision. Nix assertions and automated tests cover these boundaries; keep the checks aligned with the specification.

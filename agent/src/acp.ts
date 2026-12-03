@@ -79,7 +79,7 @@ export function createAcpApp(opts: AcpServerOptions): { app: AgentApp; mcp: McpR
       },
     }))
     .onRequest("session/list", async ({ params }) => ({
-      sessions: params.cwd && path.resolve(params.cwd) !== path.resolve(opts.workspaceDir) ? [] : opts.store.sessions().map((session) => ({
+      sessions: params.cwd && path.resolve(params.cwd) !== path.resolve(opts.workspaceDir) ? [] : opts.store.sessionSummaries().map((session) => ({
         sessionId: session.id,
         cwd: opts.workspaceDir,
         title: session.title,

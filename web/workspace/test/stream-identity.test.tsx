@@ -87,3 +87,18 @@ test("streamed prose grows in place", async () => {
   for (const element of kept) expect(element.isConnected).toBe(true)
   expect(kept[2]?.textContent).toBe("two and a half")
 })
+
+test("a streamed block can change shape and a replacement discards earlier paragraphs", async () => {
+  const [source, setSource] = createSignal("# Original\n\n- First")
+  render(() => <RichText source={source()} />)
+  const heading = screen.getByRole("heading", { name: "Original" })
+  expect(screen.getByRole("listitem").textContent).toBe("First")
+  setSource("# Original\n\n- First\nPlain line\n")
+  await waitFor(() => expect(screen.queryByRole("list")).toBeNull())
+  setSource("# Original\n\n- First\nPlain line\n\n# Next")
+  expect(await screen.findByRole("heading", { name: "Next" })).toBeTruthy()
+  expect(heading.isConnected).toBe(true)
+  setSource("Replacement")
+  expect(await screen.findByText("Replacement")).toBeTruthy()
+  expect(screen.queryByRole("heading")).toBeNull()
+})

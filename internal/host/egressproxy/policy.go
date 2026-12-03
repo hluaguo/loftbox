@@ -23,6 +23,8 @@ type Policy struct {
 	Mode          string   `json:"mode"`
 	Rules         []Rule   `json:"rules"`
 	ProviderHosts []string `json:"providerHosts"`
+	exactRules    map[string][]Rule
+	wildcardRules map[string][]Rule
 }
 
 const (
@@ -58,19 +60,10 @@ func (p Policy) decide(host, identity string, signInHosts []string) (string, str
 			return deny, "provider_host"
 		}
 	}
-	allowed := false
-	for _, r := range p.Rules {
-		if (r.Agent != "" && r.Agent != identity) || !matches(r.Host, host) {
-			continue
-		}
-		if r.Action == deny {
-			return deny, "rule"
-		}
-		allowed = true
+	if action := p.ruleAction(host, identity); action != "" {
+		return action, "rule"
 	}
 	switch {
-	case allowed:
-		return allow, "rule"
 	case isIP(host):
 		return deny, "ip_literal"
 	case p.Mode == "allowlist":
@@ -79,6 +72,49 @@ func (p Policy) decide(host, identity string, signInHosts []string) (string, str
 		return allow, "default"
 	}
 	return deny, "no_policy"
+}
+
+func (p *Policy) indexRules() {
+	p.exactRules = make(map[string][]Rule)
+	p.wildcardRules = make(map[string][]Rule)
+	for _, r := range p.Rules {
+		if strings.HasPrefix(r.Host, "*.") {
+			suffix := r.Host[1:] // Include the dot so a wildcard skips its apex.
+			p.wildcardRules[suffix] = append(p.wildcardRules[suffix], r)
+		} else {
+			p.exactRules[r.Host] = append(p.exactRules[r.Host], r)
+		}
+	}
+}
+
+func (p Policy) ruleAction(host, identity string) string {
+	action := ""
+	consider := func(rules []Rule) {
+		for _, r := range rules {
+			if (r.Agent != "" && r.Agent != identity) || !matches(r.Host, host) {
+				continue
+			}
+			if r.Action == deny {
+				action = deny
+				return
+			}
+			action = allow
+		}
+	}
+	if p.exactRules == nil {
+		consider(p.Rules)
+		return action
+	}
+	consider(p.exactRules[host])
+	if len(p.wildcardRules) == 0 {
+		return action
+	}
+	for i := 0; i < len(host) && action != deny; i++ {
+		if host[i] == '.' {
+			consider(p.wildcardRules[host[i:]])
+		}
+	}
+	return action
 }
 
 func isIP(host string) bool {
@@ -130,6 +166,7 @@ func (g *GatewayPolicy) Refresh(ctx context.Context) error {
 	if p.Mode != "denylist" && p.Mode != "allowlist" {
 		return fmt.Errorf("egress policy mode %q", p.Mode)
 	}
+	p.indexRules()
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	g.cur, g.ok = p, true

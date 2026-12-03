@@ -278,6 +278,23 @@ describe("connectAcpSocket", () => {
     expect(received.map((message) => message.type)).toEqual(["agents", "sessions"])
   })
 
+  test("requests grouped history and delivers its events in order before live traffic", () => {
+    const channel = connect()
+    const received: ServerMessage[] = []
+    channel.subscribe((message) => received.push(message))
+    latest().open()
+    channel.send({ type: "session.attach", id: "s", requestId: "open" })
+    expect(JSON.parse(latest().sent[0]!)).toEqual({ type: "session.attach", id: "s", requestId: "open", batchReplay: true })
+    const first = { type: "turn", id: "s", status: "started", replay: true }
+    const last = { type: "turn", id: "s", status: "finished", replay: true }
+    const done = { type: "replay.done", id: "s", requestId: "open" }
+    const live = { type: "turn", id: "s", status: "started" }
+    latest().deliver({ type: "replay.batch", events: [first, null, live, last] })
+    latest().deliver(done)
+    latest().deliver(live)
+    expect(received).toEqual([first, last, done, live])
+  })
+
   test("retries an unexpected close with capped jittered exponential backoff", () => {
     connect()
     latest().open()

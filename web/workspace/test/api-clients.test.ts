@@ -190,6 +190,38 @@ test("a file created after the initial listing is observed on the very first pol
   }
 })
 
+test("directory polls validate the prior listing and deliver a change with a single request", async () => {
+  vi.useFakeTimers()
+  let revision = 1
+  const tags: (string | null)[] = []
+  const files = createFilesApi({ pollMs: 100, fetch: async (_url, init) => {
+    const tag = new Headers(init?.headers).get("If-None-Match")
+    tags.push(tag)
+    const current = `"revision-${revision}"`
+    if (tag === current) return new Response(null, { status: 304, headers: { ETag: current } })
+    return new Response(JSON.stringify([{ name: "entry", dir: false, size: revision, mtime: FILE_TIME }]), { headers: { ETag: current } })
+  } })
+  const updates: number[] = []
+  const stop = files.subscribe(() => { void files.listDir("").then((rows) => updates.push(rows[0]!.size)) })
+  try {
+    expect(await files.listDir("")).toMatchObject([{ size: 1 }])
+    await vi.advanceTimersByTimeAsync(100)
+    expect(updates).toEqual([])
+    revision++
+    await vi.advanceTimersByTimeAsync(200)
+    expect(updates).toEqual([2])
+    expect(tags).toEqual([null, '"revision-1"', '"revision-1"', '"revision-2"'])
+    // An independent read still observes edits immediately between polls.
+    revision++
+    expect(await files.listDir("")).toMatchObject([{ size: 3 }])
+    await vi.advanceTimersByTimeAsync(100)
+    expect(updates).toEqual([2, 3])
+  } finally {
+    stop()
+    vi.useRealTimers()
+  }
+})
+
 test("previews are checked separately from downloads and versioned across updates", async () => {
   const fetch = recorder(() => new Response(null, { status: 200 }))
   const files = createFilesApi({ fetch })

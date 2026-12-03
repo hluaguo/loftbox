@@ -1,4 +1,3 @@
-import type { RoutinesApi } from "./routines.ts"
 import type {
   AuthMethod,
   ContentBlock,
@@ -254,7 +253,6 @@ export interface SignInApi {
 }
 
 export interface Loftd {
-  readonly routines?: RoutinesApi
   readonly sessions: AcpChannel
   readonly files: FilesApi
   readonly desktop: DesktopApi

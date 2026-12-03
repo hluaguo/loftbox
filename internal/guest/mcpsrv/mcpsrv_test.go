@@ -38,6 +38,28 @@ func runMCP(t *testing.T, gateURL string, requests ...string) []map[string]any {
 	return resps
 }
 
+func TestKeyboardSchemaUsesLinuxKeyNames(t *testing.T) {
+	response := runMCP(t, "http://unused", `{"jsonrpc":"2.0","id":1,"method":"tools/list"}`)[0]
+	list := response["result"].(map[string]any)["tools"].([]any)
+	for _, item := range list {
+		tool := item.(map[string]any)
+		if tool["name"] != "computer_key" {
+			continue
+		}
+		// Cua's Linux handler passes special keys to pynput.keyboard.Key.
+		// X11 names (Return/Escape) and chord strings (ctrl+l) are rejected.
+		description := tool["description"].(string)
+		if !strings.Contains(description, "enter") || !strings.Contains(description, "esc") || !strings.Contains(description, "computer_hotkey") {
+			t.Fatalf("keyboard guidance omits Linux names or chord tool: %s", description)
+		}
+		if strings.Contains(description, "Return") || strings.Contains(description, "ctrl+l") {
+			t.Fatalf("keyboard guidance advertises unsupported input: %s", description)
+		}
+		return
+	}
+	t.Fatal("computer_key missing")
+}
+
 func TestComputerMCPToolsAndGateDenials(t *testing.T) {
 	cua := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		var req struct {

@@ -6,7 +6,7 @@ Why Loftbox exists and what it is for, in the terms the product is judged by. `P
 |---|---|
 | [STRATEGY.md](STRATEGY.md) | The intended customer, product positioning, commercial open-source model, and development priorities |
 | [PRINCIPLES.md](PRINCIPLES.md) | The four principles, and the seven-question feature gate every new capability has to pass |
-| [userflows.md](userflows.md) | The nine end-to-end flows, from sign-in to admin governance and routines |
+| [userflows.md](userflows.md) | The end-to-end flows, from sign-in to workspace tools and settings |
 
 ## Where these fit
 

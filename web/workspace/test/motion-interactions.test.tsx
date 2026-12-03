@@ -274,7 +274,7 @@ test("the scope, workspace and skills popovers share one origin-aware motion", a
   rail.unmount()
 
   mount(() => <ToolsMenu commands={[{ name: "weekly-update", description: "Draft the weekly update" }]} onSkill={noop} />)
-  fireEvent.click(screen.getByRole("button", { name: "Skills and apps" }))
+  fireEvent.click(screen.getByRole("button", { name: "Skills and connectors" }))
   const skillsContent = (await screen.findByText("Draft the weekly update")).closest('[data-slot="popover-content"]')
   expect(classes(skillsContent)).toContain("ui-popover-motion")
 })

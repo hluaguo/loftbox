@@ -45,6 +45,14 @@ test("sign out is a post, because a link would be a sign-out any page could trig
   expect(form?.getAttribute("method")).toBe("post")
 })
 
+test("sign out keeps its form connected so the browser can submit the logout POST", async () => {
+  await renderSettings(ada)
+  const form = screen.getByRole("button", { name: "Sign out" }).closest("form")!
+  expect(fireEvent.submit(form)).toBe(true)
+  await new Promise((resolve) => setTimeout(resolve, 0))
+  expect(form.isConnected).toBe(true)
+})
+
 test("an older guest without an account renders settings without an empty account section", async () => {
   await renderSettings(undefined)
   expect(screen.queryByRole("region", { name: "Account" })).toBeNull()

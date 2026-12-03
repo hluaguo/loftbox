@@ -1,4 +1,4 @@
-import { request, requestJson, requestText, type ApiOptions } from "./http.ts"
+import { request, requestJson, requestText, revalidateJson, type ApiOptions, type JsonSnapshot } from "./http.ts"
 import type { FilesApi, WorkspaceEntry } from "./protocol.ts"
 
 const DEFAULT_ENTRY_LIMIT = 400
@@ -60,13 +60,21 @@ function byDirectory(entries: readonly WorkspaceEntry[]): readonly WorkspaceEntr
   })
 }
 
-function fingerprintOf(entries: readonly ServerEntry[]): string {
-  return entries.toSorted((a, b) => a.name.localeCompare(b.name)).map((entry) => `${entry.name}\u0000${entry.dir}\u0000${entry.size}\u0000${entry.mtime}`).join("\n")
+function sameListing(before: readonly ServerEntry[], after: readonly ServerEntry[]): boolean {
+  if (before.length !== after.length) return false
+  const byName = new Map(before.map((entry) => [entry.name, entry]))
+  return after.every((entry) => {
+    const old = byName.get(entry.name)
+    return old !== undefined && old.dir === entry.dir && old.size === entry.size && old.mtime === entry.mtime
+  })
 }
+
+type DirectorySnapshot = JsonSnapshot<readonly ServerEntry[]>
 
 type Watch = {
   readonly listeners: Set<() => void>
-  seen: string | null
+  seen?: DirectorySnapshot
+  delivering?: DirectorySnapshot
   refreshing: boolean
   failed: boolean
 }
@@ -110,14 +118,19 @@ export function createFilesApi(options?: FilesApiOptions): FilesApi {
   const listDir = async (path: string): Promise<readonly WorkspaceEntry[]> => {
     const directory = segmentsOf(path).join("/")
     const watch = watchers.get(directory)
-    const listing = await readDirectory(directory)
-    if (watch && watchers.get(directory) === watch && watch.seen === null && !watch.failed) watch.seen = fingerprintOf(listing)
-    return byDirectory(listing.map((item) => entryOf(joinPath(directory, item.name), item)))
+    const listing = watch?.delivering ?? await revalidateJson<readonly ServerEntry[]>(filesUrl(directory), undefined, options)
+    if (watch && watchers.get(directory) === watch && !watch.seen && !watch.failed) watch.seen = listing
+    return byDirectory(listing.value.map((item) => entryOf(joinPath(directory, item.name), item)))
   }
 
-  const notify = (watch: Watch) => {
-    const listeners = Array.from(watch.listeners)
-    for (const listener of listeners) listener()
+  const notify = (watch: Watch, listing?: DirectorySnapshot) => {
+    // A folder pane reading in response to this poll can use the bytes we just received.
+    watch.delivering = listing
+    try {
+      for (const listener of Array.from(watch.listeners)) listener()
+    } finally {
+      watch.delivering = undefined
+    }
   }
 
   const notifyAll = () => {
@@ -129,12 +142,12 @@ export function createFilesApi(options?: FilesApiOptions): FilesApi {
     if (watch.refreshing) return
     watch.refreshing = true
     try {
-      const next = fingerprintOf(await readDirectory(directory))
+      const next = await revalidateJson(filesUrl(directory), watch.seen, options)
       if (watchers.get(directory) !== watch) return
-      const changed = watch.failed || watch.seen !== next
+      const changed = watch.failed || !watch.seen || (next !== watch.seen && !sameListing(watch.seen.value, next.value))
       watch.seen = next
       watch.failed = false
-      if (changed) notify(watch)
+      if (changed) notify(watch, next)
     } catch (error) {
       void error
       if (watchers.get(directory) !== watch || watch.failed) return
@@ -170,7 +183,7 @@ export function createFilesApi(options?: FilesApiOptions): FilesApi {
       const path = segmentsOf(directory).join("/")
       let watch = watchers.get(path)
       if (!watch) {
-        watch = { listeners: new Set(), seen: null, refreshing: false, failed: false }
+        watch = { listeners: new Set(), refreshing: false, failed: false }
         watchers.set(path, watch)
       }
       const current = watch

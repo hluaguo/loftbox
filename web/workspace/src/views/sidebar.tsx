@@ -14,7 +14,7 @@ import { createMemo, createSignal, For, Match, Show, Switch } from "solid-js"
 import { foldNeedsYou, type TaskStatus } from "../state/attention.ts"
 import { formatBytes, formatDuration, relativeTime } from "./format.ts"
 
-export type WorkspaceDestination = "settings" | "connectors" | "routines"
+export type WorkspaceDestination = "settings" | "connectors"
 
 const SETTLE_UNDO_MS = 5000
 
@@ -141,12 +141,37 @@ function TaskList(props: { sessions: readonly SessionSummary[]; row: (session: S
   )
 }
 
-function TaskSection(props: { title: string; sessions: readonly SessionSummary[]; row: (session: SessionSummary) => RowProps }) {
+const TASK_PAGE = 30
+
+function PagedTaskList(props: { sessions: readonly SessionSummary[]; activeId: string | null; row: (session: SessionSummary) => RowProps }) {
+  const [limit, setLimit] = createSignal(TASK_PAGE)
+  const visible = createMemo(() => {
+    const rows = props.sessions.slice(0, limit())
+    const activeId = props.activeId
+    if (activeId && !rows.some((s) => s.id === activeId)) {
+      const active = props.sessions.find((s) => s.id === activeId)
+      if (active) rows.push(active)
+    }
+    return rows
+  })
+  return (
+    <>
+      <TaskList sessions={visible()} row={props.row} />
+      <Show when={visible().length < props.sessions.length}>
+        <BaseButton class="mt-1 px-2 text-start text-xs text-ink-muted" onClick={() => setLimit(limit() + TASK_PAGE)}>
+          Show more tasks
+        </BaseButton>
+      </Show>
+    </>
+  )
+}
+
+function TaskSection(props: { title: string; activeId: string | null; sessions: readonly SessionSummary[]; row: (session: SessionSummary) => RowProps }) {
   return (
     <Show when={props.sessions.length > 0}>
       <section aria-label={props.title} class="flex flex-col">
         <h2 class="px-2 pt-4 pb-1 text-xs text-ink-subtle">{props.title}</h2>
-        <TaskList sessions={props.sessions} row={props.row} />
+        <PagedTaskList sessions={props.sessions} activeId={props.activeId} row={props.row} />
       </section>
     </Show>
   )
@@ -176,7 +201,7 @@ function NeedsYouSection(props: { sessions: readonly SessionSummary[]; activeId:
   )
 }
 
-function SettledSection(props: { sessions: readonly SessionSummary[]; row: (session: SessionSummary) => RowProps }) {
+function SettledSection(props: { activeId: string | null; sessions: readonly SessionSummary[]; row: (session: SessionSummary) => RowProps }) {
   return (
     <Show when={props.sessions.length > 0}>
       <Collapsible class="group/settled flex flex-col pt-3">
@@ -188,7 +213,7 @@ function SettledSection(props: { sessions: readonly SessionSummary[]; row: (sess
           Settled ({props.sessions.length})
         </CollapsibleTrigger>
         <CollapsiblePanel class="ui-collapsible-panel">
-          <TaskList sessions={props.sessions} row={props.row} />
+          <PagedTaskList sessions={props.sessions} activeId={props.activeId} row={props.row} />
         </CollapsiblePanel>
       </Collapsible>
     </Show>
@@ -297,8 +322,28 @@ export function Sidebar(props: {
   const undo = useExpiries(SETTLE_UNDO_MS)
   const undoSettle = (session: SessionSummary) => undo.active().includes(session.id) && props.statusOf(session) === "settled"
   const stagedStatus = (session: SessionSummary): TaskStatus => (undoSettle(session) ? "idle" : props.statusOf(session))
-  const withStatus = (statuses: readonly TaskStatus[]) => matching().filter((s) => statuses.includes(stagedStatus(s)))
-  const needsYou = () => withStatus(["approval", "waiting-user", "unknown", "failed"])
+  const groups = createMemo(() => {
+    const groups: Record<"needsYou" | "working" | "recent" | "settled", SessionSummary[]> = {
+      needsYou: [], working: [], recent: [], settled: [],
+    }
+    for (const session of matching()) {
+      switch (stagedStatus(session)) {
+        case "idle":
+        case "unread":
+          groups.recent.push(session)
+          break
+        case "working":
+          groups.working.push(session)
+          break
+        case "settled":
+          groups.settled.push(session)
+          break
+        default:
+          groups.needsYou.push(session)
+      }
+    }
+    return groups
+  })
   const row = (session: SessionSummary): RowProps => ({
     session,
     active: session.id === props.activeId,
@@ -307,7 +352,7 @@ export function Sidebar(props: {
     settled: props.settled(session) && !undoSettle(session),
     undoSettle: undoSettle(session),
     agentLabel: agentLabel(session.agent),
-    now: now(),
+    get now() { return now() },
     onOpen: props.onOpen,
     onSettle: (id) => {
       props.onSettle(id)
@@ -358,22 +403,14 @@ export function Sidebar(props: {
           )}
         >
           <Icon name="plug" class="text-ink-muted" />
-          Marketplace
-        </BaseButton>
-        <BaseButton
-          onClick={(event) => props.onOpenView("routines", event.currentTarget)}
-          aria-current={props.view === "routines" ? "page" : undefined}
-          class={cls("flex h-8 items-center gap-2 rounded-lg px-2 text-[13px] transition-colors motion-reduce:transition-none", props.view === "routines" ? "bg-hover font-medium text-ink" : "text-ink-muted hover:bg-hover hover:text-ink")}
-        >
-          <Icon name="refresh" class="text-ink-muted" />
-          Routines
+          Available tools
         </BaseButton>
       </div>
       <div class="ui-scroll-fade min-h-0 flex-1 overflow-y-auto px-2 pb-6">
-        <NeedsYouSection sessions={needsYou()} activeId={props.activeId} row={row} />
-        <TaskSection title="Working" sessions={withStatus(["working"])} row={row} />
-        <TaskSection title="Recent" sessions={withStatus(["unread", "idle"])} row={row} />
-        <SettledSection sessions={withStatus(["settled"])} row={row} />
+        <NeedsYouSection sessions={groups().needsYou} activeId={props.activeId} row={row} />
+        <TaskSection activeId={props.activeId} title="Working" sessions={groups().working} row={row} />
+        <TaskSection activeId={props.activeId} title="Recent" sessions={groups().recent} row={row} />
+        <SettledSection activeId={props.activeId} sessions={groups().settled} row={row} />
         <Show when={query().trim() && matching().length === 0}>
           <p class="px-2 pt-4 text-xs text-ink-subtle">No tasks match "{query().trim()}".</p>
         </Show>

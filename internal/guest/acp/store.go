@@ -11,6 +11,7 @@ import (
 	"regexp"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 
 	"loftbox/internal/shared/confined"
@@ -72,8 +73,15 @@ type storeLine struct {
 	Outcome        *PermissionOutcome `json:"outcome,omitempty"`
 }
 
+type cachedSummary struct {
+	info os.FileInfo
+	meta SessionMeta
+}
+
 type SessionStore struct {
-	root *confined.Root
+	root      *confined.Root
+	listMu    sync.Mutex
+	summaries map[string]cachedSummary
 }
 
 func NewSessionStore(root *confined.Root) (*SessionStore, error) {
@@ -283,6 +291,10 @@ const (
 )
 
 func (s *SessionStore) Summary(id string) (SessionMeta, error) {
+	return s.summary(id, nil)
+}
+
+func (s *SessionStore) summary(id string, cache map[string]cachedSummary) (SessionMeta, error) {
 	if !validID(id) {
 		return SessionMeta{}, fmt.Errorf("invalid session id %q", id)
 	}
@@ -294,6 +306,11 @@ func (s *SessionStore) Summary(id string) (SessionMeta, error) {
 	info, err := f.Stat()
 	if err != nil {
 		return SessionMeta{}, fmt.Errorf("stat session %s: %w", id, err)
+	}
+	// Check the opened file, including inode and change time. A replacement or
+	// same-length edit may preserve the visible modification time.
+	if old, ok := cache[id]; ok && sameSummaryFile(old.info, info) {
+		return old.meta, nil
 	}
 	meta := SessionMeta{ID: id, Updated: info.ModTime()}
 	reader := bufio.NewReaderSize(f, 4096)
@@ -352,25 +369,36 @@ func (s *SessionStore) Summary(id string) (SessionMeta, error) {
 			}
 		}
 	}
+	if cache != nil {
+		cache[id] = cachedSummary{info: info, meta: meta}
+	}
 	return meta, nil
 }
 
 func (s *SessionStore) List() ([]SessionMeta, error) {
+	s.listMu.Lock()
+	defer s.listMu.Unlock()
 	ids, err := s.sessionIDs()
 	if err != nil {
 		return nil, err
 	}
+	next := make(map[string]cachedSummary, len(ids))
 	out := make([]SessionMeta, 0, len(ids))
 	for _, id := range ids {
-		meta, err := s.Summary(id)
+		if prev, ok := s.summaries[id]; ok {
+			next[id] = prev
+		}
+		meta, err := s.summary(id, next)
 		if err != nil {
 			if errors.Is(err, os.ErrNotExist) || errors.Is(err, errCorrupt) {
+				delete(next, id)
 				continue
 			}
 			return nil, err
 		}
 		out = append(out, meta)
 	}
+	s.summaries = next
 	sort.Slice(out, func(i, j int) bool {
 		if !out[i].Updated.Equal(out[j].Updated) {
 			return out[i].Updated.After(out[j].Updated)
@@ -384,14 +412,19 @@ func (s *SessionStore) List() ([]SessionMeta, error) {
 }
 
 func (s *SessionStore) sessionIDs() ([]string, error) {
-	entries, err := s.root.ReadDir(".")
+	dir, err := s.root.Open(".")
+	if err != nil {
+		return nil, fmt.Errorf("open sessions directory: %w", err)
+	}
+	defer dir.Close()
+	entries, err := dir.ReadDir(-1)
 	if err != nil {
 		return nil, fmt.Errorf("list sessions: %w", err)
 	}
 	var ids []string
 	for _, entry := range entries {
-		if !entry.IsDir() && strings.HasSuffix(entry.Name, ".jsonl") {
-			id := strings.TrimSuffix(entry.Name, ".jsonl")
+		if !entry.IsDir() && strings.HasSuffix(entry.Name(), ".jsonl") {
+			id := strings.TrimSuffix(entry.Name(), ".jsonl")
 			if validID(id) {
 				ids = append(ids, id)
 			}
