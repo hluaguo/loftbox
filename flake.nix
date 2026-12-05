@@ -138,21 +138,6 @@
         in
         {
           inherit dev;
-          dev-deepseek = lib.nixosSystem {
-            system = "x86_64-linux";
-            modules = [
-              (import ./nix/modules/host {
-                inherit self microvm;
-                fixtures = args: (import ./cmd/loftdev/fixtures.nix args) // {
-                  providers = [ ];
-                  models = [ ];
-                  units = { };
-                };
-              })
-              ./nix/modules/targets/dev-vm.nix
-              ./nix/modules/targets/dev-deepseek.nix
-            ];
-          };
           example-google = host [
             self.nixosModules.targets.ssh
             self.nixosModules.agents.claude

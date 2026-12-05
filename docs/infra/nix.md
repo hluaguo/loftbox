@@ -9,7 +9,7 @@ One flake builds the host binary, the guest binary, the agents, the web UIs and 
 | `packages.<system>` | `loftbox`, `loftdev`, `loftd`, `web-workspace`, `web-portal`, `web-desktop`, `loft-agent`, `loft-codex`, `cua-computer-server`; `default` is `loftbox` |
 | `devShells.<system>.default` | Go 1.27, Node 24, pnpm 12, Chromium for headless browser checks |
 | `nixosModules` | `host`, `guest`, `targets.ssh`, `agents.claude`, `agents.codex`; `default` is `host` |
-| `nixosConfigurations` | `dev` (the qemu-vm dev host), `dev-deepseek` (one workspace slot and live DeepSeek, runtime key required), `example-google`, `example-entra` |
+| `nixosConfigurations` | `dev` (the qemu-vm dev host), `example-google`, `example-entra` |
 | `checks.<system>` | `loftbox`, `loftd`, `loftdev`, the three web apps, `loft-agent`, `loft-codex`, the host source boundary, and the `prices.json` pin. `cua-computer-server` is a package but not a check |
 
 ## Packages

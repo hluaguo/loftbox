@@ -17,7 +17,7 @@
 | `gateway/store.go` | SQLite `gateway.db`: keys, requests, pricing overrides, hosted tools, egress policy |
 | `gateway/control.go` | the control API and its two roles |
 | `gateway/settings.go` | defaults: budget, reset period, RPM |
-| `gateway/stub/` | shared dev upstream encoders for all three formats and a scripted DeepSeek fixture |
+| `gateway/stub/` | shared dev upstream encoders for all three formats |
 
 ## Request path
 

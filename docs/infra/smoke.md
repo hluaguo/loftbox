@@ -1,13 +1,13 @@
-# Live one-slot smoke test
+# Workspace smoke test
 
-Use `loftdev up --deepseek-key-file /private/path/key` with Nix, KVM, Go and pinned pnpm available. See [tooling](tooling.md) for credential handling. This boots a local host VM and one nested tenant workspace slot, not a production server. Demo Dex accounts are local test identities. Real DeepSeek calls incur provider charges.
+Start the local demo with `loftdev up`. It includes a stub provider and three demo users. For checks that need live model output or provider billing, use a test deployment configured with your chosen model and credentials. [Local tooling](tooling.md) · [Deployment guide](deploy.md)
 
 A passing unit suite, stub response or static screenshot is not evidence that a live flow passed. Record the commit/worktree, model, viewport, browser, test account, exact outcome and relevant logs for each run. Keep credentials and session cookies out of reports and captures.
 
 ## Functional pass
 
 - **Identity:** admitted login, denied outsider, invalid password, redirects between portal/workspace origins, account name, refresh, session expiry, logout, and refusal of authenticated APIs after logout.
-- **Capacity and isolation:** Alice occupies the sole slot; Bob queues. Finish Alice's work and release the slot, then enter Bob's workspace. Confirm Alice's tasks/files are absent. Return to Alice and confirm her data persists. Check both normal idle shutdown and a deliberate guest restart.
+- **Capacity and isolation:** In the default two-slot demo, start workspaces as Alice and Bob in separate browser profiles. Sign in as Carol and verify she queues. Release one slot and confirm Carol can enter and sees only her own files and tasks. Sign back in as the first user and confirm their data persists. Check both normal idle shutdown and a deliberate guest restart.
 - **Chat:** new task, model selection, streamed text/reasoning, long multiline response, scroll anchoring while at the bottom and while reading earlier content, cancellation, follow-up, task switching, reload and replay, and reconnect without duplicate prompts.
 - **Tools and approvals:** allow once, deny, remembered approval, cancel during an approval, shell execution, workspace file write/read, failed tool, and readable outcome. Verify provider usage and gateway spend for live requests.
 - **Documents and files:** upload, duplicate-name protection, nested directories, text editing, generated DOCX/XLSX/PPTX, preview and download, PDF/image/HTML previews, unsupported or oversized content, and deletion confirmation. Open downloaded Office files with an independent reader where available.

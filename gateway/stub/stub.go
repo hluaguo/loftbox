@@ -59,9 +59,7 @@ type turn struct {
 	model      string
 	stream     bool
 	tool       string
-	toolID     string
 	toolArgs   string
-	text       string
 	hosted     []string
 	mcpBlock   bool
 	toolResult bool
@@ -162,9 +160,6 @@ func startSSE(w http.ResponseWriter) {
 }
 
 func reply(t turn) string {
-	if t.text != "" {
-		return t.text
-	}
 	if t.toolResult {
 		return ToolResultReply
 	}
@@ -328,12 +323,8 @@ func (completions) write(w http.ResponseWriter, t turn) {
 	msg := map[string]any{"role": "assistant", "content": reply(t)}
 	finish := "stop"
 	if t.tool != "" {
-		callID := t.toolID
-		if callID == "" {
-			callID = "call_stub"
-		}
 		msg = map[string]any{"role": "assistant", "content": nil, "tool_calls": []any{map[string]any{
-			"index": 0, "id": callID, "type": "function",
+			"index": 0, "id": "call_stub", "type": "function",
 			"function": map[string]string{"name": t.tool, "arguments": t.toolArgs},
 		}}}
 		finish = "tool_calls"

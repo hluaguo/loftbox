@@ -23,7 +23,7 @@ var commands = map[string]command{
 	"check":         {checkUsage, "Run lint and every Go and JS test suite; --nix also runs nix flake check.", runCheck},
 	"gen":           {"gen prices -from <pi-ai package dir> [-check]", "Regenerate gateway/prices.json from the pinned pi-ai package, or check it.", runGen},
 	"slots":         {"slots [-n 254]", "Print the slot table: TAP name, host and guest IP, MAC and hostfwd.", runSlots},
-	"up":            {upUsage, "Boot the dev host VM; optionally use real DeepSeek with one workspace slot.", runUp},
+	"up":            {"up", "Boot the dev host VM with the local stub provider.", runUp},
 	"down":          {"down", "Power off the dev host VM.", runDown},
 	"status":        {"status", "Show the dev VM, its host units and portal health.", runStatus},
 	"ssh":           {"ssh [command...]", "Run a command in the dev host VM.", runSSH},

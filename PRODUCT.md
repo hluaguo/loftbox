@@ -103,7 +103,7 @@ Provider wire formats are pi-ai's job: Loftbox writes no provider adapters, and 
 | `loftdev lint [--only go\|web]` | `gofmt`, `go vet` and the TypeScript typechecks (§13) |
 | `loftdev check [--nix]` | lint, then every Go and JS test suite; `--nix` adds `nix flake check` (§14) |
 | `loftdev test <pkg\|app>` | one Go package or one app's test suite |
-| `loftdev up` / `down` / `status` / `ssh <cmd>` | dev host VM lifecycle (stub by default; `up --deepseek-key-file <path>` selects one workspace slot and real DeepSeek Flash with a $2 per-tenant default budget) and Dex demo accounts (`alice`, `bob`, `carol` @ `loftbox.test`, password `loftbox`). `up` and `status` print the portal and workspace URLs, the running `microvm@slot-*` slots, and the `/etc/hosts` lines for the two origins when the host cannot resolve them. |
+| `loftdev up` / `down` / `status` / `ssh <cmd>` | dev host VM lifecycle with the local stub model provider and Dex demo accounts (`alice`, `bob`, `carol` @ `loftbox.test`, password `loftbox`). `up` and `status` print the portal and workspace URLs, the running `microvm@slot-*` slots, and the `/etc/hosts` lines for the two origins when the host cannot resolve them. |
 | `loftdev web <app>` | Vite dev server for one `web/` app on its real hostname at port 5173, with the backend paths proxied to the dev host VM |
 | `loftdev stub-provider` | standalone server for the shared local model fixture; the dev VM uses `cmd/loftdev/stub-models.json`. The dev configuration also supplies Dex demo accounts. |
 | `loftbox init` / `deploy` / `rollback` | deployment from `loftbox.yaml` (§11) |
